@@ -235,6 +235,11 @@ installed from the vendor's cloud image: classic `sudo`, `sshd` with no socket a
 (in `wheel` on the RHEL family) with the sudoers file the cloud-init seed writes. On the RHEL family firewalld
 runs in the container; SELinux doesn't (containers have none), so the SSH port's SELinux label isn't covered
 here: the pre-release checklist runs the baseline on real RHEL-family VMs.
+The CentOS Stream stages are pinned by digest, and quay.io deletes the image a Stream tag left within days of
+moving it: Renovate updates those digests daily, and before the CentOS Stream baseline and updates jobs CI
+runs `tests/repin-centos-stream.sh`, which builds from the tag's current digest (with a warning) when the
+pinned one is gone. Locally, `make repin-centos` does the same and leaves the change to commit
+([dependencies](dependencies.md#tracking-dependencies)).
 It uses `tests/inventory/hosts.yml` and `tests/verify-baseline.yml` as `tests/run.sh` does, and the same
 container name and ports, so only one of the two runs at a time. The steps: check mode on the fresh server
 changes nothing; a first run, a second that changes nothing, and the checks; check mode again; the

@@ -137,6 +137,12 @@ jobs:
             fi
           done
 
+      # quay.io deletes the image a CentOS Stream tag left behind within days of the tag moving. Until Renovate's
+      # daily digest update has merged, build from the tag's current digest instead of failing (with a warning).
+      - name: Repin a CentOS Stream digest quay.io no longer serves
+        if: startsWith(matrix.os, 'centos-stream-')
+        run: tests/repin-centos-stream.sh
+
       # Builds the test image for the release with a signed apt or dnf repository of test updates, runs the updates
       # playbook against two of them (check, apply, reboots, health checks, refusals), checks the results and
       # idempotence, and fails below 80% task coverage of the updates role.
@@ -194,6 +200,12 @@ jobs:
               printf %s "$profile" | sudo tee /sys/kernel/security/apparmor/.remove >/dev/null
             fi
           done
+
+      # quay.io deletes the image a CentOS Stream tag left behind within days of the tag moving. Until Renovate's
+      # daily digest update has merged, build from the tag's current digest instead of failing (with a warning).
+      - name: Repin a CentOS Stream digest quay.io no longer serves
+        if: startsWith(matrix.os, 'centos-stream-')
+        run: tests/repin-centos-stream.sh
 
       # Builds the stand-in server for the release, runs the baseline against it (check mode, two runs, the
       # result, the reboot check, a move to port 2222) and fails below 80% task coverage of the baseline roles.

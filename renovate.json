@@ -210,13 +210,6 @@
       "enabled": false
     },
     {
-      "description": "Dependabot's auto-merge workflow is the only user of dependabot/fetch-metadata and stays idle now: Renovate leaves its pin alone",
-      "matchPackageNames": [
-        "dependabot/fetch-metadata"
-      ],
-      "enabled": false
-    },
-    {
       "description": "The test target image is checked daily, as Dependabot did: quay.io deletes the digest a CentOS Stream tag left within days",
       "matchFileNames": [
         "tests/images/ubuntu-target/Dockerfile"

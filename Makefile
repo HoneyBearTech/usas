@@ -7,7 +7,7 @@ LIMIT_ARG := $(if $(LIMIT),--limit $(LIMIT),)
 CLUSTER_INVENTORY ?= $(wildcard inventory/pve.usas_pve.yml)
 CLUSTER_ARG := $(if $(CLUSTER_INVENTORY),-i $(CLUSTER_INVENTORY),)
 
-.PHONY: help deps app lint syntax test test-updates test-baseline test-kubernetes catalog catalog-check k3s-catalog k3s-catalog-check catalog-test fuzz webui-test webui-browser image smoke webui-vms ui site prepare-node build-installer provision baseline keys updates updates-check kubernetes kubernetes-upgrade
+.PHONY: help deps app lint syntax test test-updates test-baseline test-kubernetes repin-centos catalog catalog-check k3s-catalog k3s-catalog-check catalog-test fuzz webui-test webui-browser image smoke webui-vms ui site prepare-node build-installer provision baseline keys updates updates-check kubernetes kubernetes-upgrade
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -39,6 +39,9 @@ test-baseline: ## The baseline on one OS (needs Docker; OS=debian-12 picks the r
 
 test-kubernetes: ## k3s on four containers, three servers and an agent (needs Docker; OS=debian-13 or rocky-9, ubuntu-26.04 by default)
 	tests/kubernetes.sh
+
+repin-centos: ## Repin the test image's CentOS Stream digests that quay.io no longer serves (needs Docker)
+	tests/repin-centos-stream.sh
 
 catalog: ## Pin the newest image of every supported release in the OS catalog (vendor signatures checked; needs gpgv)
 	python3 tools/update_os_catalog.py
