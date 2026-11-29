@@ -16,7 +16,10 @@
 # uncordoned once, servers first, the API answering on the VIP throughout, a second upgrade that changes nothing,
 # and going back refused. OS picks the release (ubuntu-26.04 by default; CI also runs debian-13
 # and rocky-9). Needs Docker (privileged containers, for systemd and k3s), Python with requirements-ci.txt and the
-# Ansible collections, and on Linux the br_netfilter and overlay modules loaded on the host. Run it with
+# Ansible collections, and on Linux the br_netfilter and overlay modules loaded on the host. First of all it reads
+# redis' image from Argo CD's pinned chart and downloads it from Docker Hub, not from the chart's registry (Amazon's,
+# which limits anonymous downloads by address, and GitHub's runners share addresses), then loads it on k3s-a1 before
+# the Argo CD step. Run it with
 # make test-kubernetes OS=<id>. See docs/testing.md.
 set -euo pipefail
 
@@ -157,6 +160,56 @@ none_has() {
     if docker exec "$node" test -e "$1"; then echo "ERROR: $node has $1" >&2; return 1; fi
   done
 }
+
+step "Argo CD's chart, and its redis image from Docker Hub"
+# The chart takes redis from Amazon's public registry, which limits anonymous downloads by address, and GitHub's
+# runners share addresses: redis then never starts on k3s-a1 and the Argo CD step fails after Helm's 10 minutes.
+# The same official image is on Docker Hub, so the runner downloads it under the chart's name, and the test loads it
+# on k3s-a1 before the Argo CD step. This stops here if the chart no longer takes redis from there, or would
+# download it again anyway (imagePullPolicy Always). Only the test does this: real servers download what the chart
+# names.
+python3 - "$TEST_TMP/argocd-chart.txt" <<'EOF'
+import sys, yaml
+chart = yaml.safe_load(open("roles/k3s/vars/catalog.yml"))["k3s_argocd_chart"]
+open(sys.argv[1], "w").write(f"{chart['url']} {chart['sha256']}\n")
+EOF
+read -r chart_url chart_sha256 <"$TEST_TMP/argocd-chart.txt"
+scripts/retry.sh curl -fsSL --max-time 120 -o "$TEST_TMP/argocd-chart.tgz" "$chart_url"
+redis_image="$(python3 - "$TEST_TMP/argocd-chart.tgz" "$chart_sha256" <<'EOF'
+import hashlib, sys, tarfile, yaml
+data = open(sys.argv[1], "rb").read()
+digest = hashlib.sha256(data).hexdigest()
+if digest != sys.argv[2]:
+    sys.exit(f"ERROR: Argo CD's chart has SHA-256 {digest}, not the catalog's {sys.argv[2]}")
+with tarfile.open(sys.argv[1]) as chart:
+    values = yaml.safe_load(chart.extractfile("argo-cd/values.yaml"))
+    deployment = chart.extractfile("argo-cd/templates/redis/deployment.yaml").read().decode()
+redis = values["redis"]
+image = f"{redis['image']['repository']}:{redis['image']['tag']}"
+policy = redis["image"].get("imagePullPolicy") or values["global"]["image"].get("imagePullPolicy") or ""
+fail = "ERROR: tests/kubernetes.sh loads redis from Docker Hub on k3s-a1, which no longer works for this chart:"
+if not redis["enabled"] or values["redis-ha"]["enabled"]:
+    sys.exit(f"{fail} its single redis Deployment is off")
+if "image: {{ .Values.redis.image.repository }}:{{ .Values.redis.image.tag }}" not in deployment or \
+        "imagePullPolicy: {{ default .Values.global.image.imagePullPolicy .Values.redis.image.imagePullPolicy }}" \
+        not in deployment:
+    sys.exit(f"{fail} its redis Deployment takes the image or its pull policy from elsewhere")
+if not image.startswith("ecr-public.aws.com/docker/library/redis:"):
+    sys.exit(f"{fail} redis is {image}, not from ecr-public.aws.com/docker/library/")
+if policy == "Always" or (not policy and image.endswith(":latest")):
+    sys.exit(f"{fail} redis' imagePullPolicy is Always, so k3s would download it again")
+print(image)
+EOF
+)"
+redis_tag="${redis_image##*:}"
+if scripts/retry.sh docker pull -q "docker.io/library/redis:$redis_tag" >/dev/null; then
+  docker tag "docker.io/library/redis:$redis_tag" "$redis_image"
+elif ! docker pull -q "$redis_image" >/dev/null; then
+  echo "ERROR: couldn't download redis:$redis_tag from Docker Hub (4 tries) or as $redis_image (once): most likely" \
+    "a download limit (toomanyrequests) for this address; try again later" >&2
+  exit 1
+fi
+echo "redis for Argo CD: $redis_image"
 
 step "Setting up keys, tokens, the network and the containers"
 ssh-keygen -q -t ed25519 -N '' -C test@ubuntu-server-auto-setup -f "$TEST_TMP/id_ed25519"
@@ -356,6 +409,16 @@ refused "k8s_bootstrap_repo_url must be the Git repository's" playbooks/kubernet
 refused "k8s_bootstrap_path a folder in it" playbooks/kubernetes.yml "${ARGOCD[@]}" -e k8s_bootstrap_path=../etc
 none_has /usr/local/bin/helm
 cool_down
+
+step "redis from Docker Hub is loaded on k3s-a1, where Argo CD's redis runs"
+# Into k3s' containerd, in k8s.io, the namespace Kubernetes uses; it stays on the node's volume through the upgrade.
+# With Docker's containerd image store, the saved image is an index of every platform with only this one's
+# content, so the import takes this platform only.
+platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+docker save "$redis_image" | docker exec -i k3s-a1 k3s ctr -n k8s.io images import --platform "$platform" - >/dev/null
+[ -n "$(docker exec k3s-a1 k3s crictl images -q "$redis_image")" ] \
+  || { echo "ERROR: k3s-a1 doesn't list $redis_image after the import" >&2; exit 1; }
+echo "k3s-a1 has $redis_image"
 
 step "the Argo CD bootstrap: Helm, Argo CD and the root Application, which syncs the test repository"
 play playbooks/kubernetes.yml "${ARGOCD[@]}"
