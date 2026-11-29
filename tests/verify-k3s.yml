@@ -73,8 +73,9 @@
 
     # Every add-on pod reaches the API and its peers: running and ready (or a finished job), and a minute later with
     # no more restarts, so a crash loop or a node firewall in the way can't pass as healthy. k3s may still be
-    # replacing an add-on's pods on its own (traefik, on a new cluster), so the check first waits until every
-    # Deployment has finished updating, then reads the pods, leaving out those on their way out (both times).
+    # installing or replacing an add-on on its own (traefik, on a new cluster), so the check first waits until every
+    # Job (k3s' helm-install ones) has finished and every Deployment has finished updating, then reads the pods until
+    # they're all ready again, leaving out those on their way out (both times).
     - name: Wait until every pod in kube-system is ready
       ansible.builtin.command:
         argv:
@@ -95,8 +96,30 @@
       retries: 60
       delay: 5
 
+    # A Job still running (k3s' helm-install ones, with their pods running and ready) can still change an add-on.
+    - name: Wait until every Job in kube-system has finished
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - --namespace=kube-system
+          - get
+          - jobs
+          - -o
+          - >-
+            jsonpath={range .items[*]}{.metadata.name} succeeded={.status.succeeded} active={.status.active}
+            completed={.status.completionTime}{"\n"}{end}
+      register: verify_jobs
+      changed_when: false
+      until: >-
+        verify_jobs.rc == 0 and verify_jobs.stdout_lines
+        | reject('match', '^\S+ succeeded=[1-9]\d* active=0? completed=\S+$') | list | length == 0
+      retries: 60
+      delay: 5
+
     # Kubernetes has seen the latest version (observedGeneration), every copy is the new one and available, and no
-    # old copy is left (replicas). A Deployment scaled to none reports no copies at all.
+    # old copy is left (replicas). A Deployment scaled to none reports no copies at all. k3s' add-ons have
+    # Deployments, so an empty list means something is wrong.
     - name: Wait until every Deployment in kube-system has finished updating
       ansible.builtin.command:
         argv:
@@ -113,7 +136,7 @@
       register: verify_deployments
       changed_when: false
       until: >-
-        verify_deployments.rc == 0 and verify_deployments.stdout_lines
+        verify_deployments.rc == 0 and verify_deployments.stdout_lines | length > 0 and verify_deployments.stdout_lines
         | reject('match', '^\S+ generation=(\d+) observed=\1 (wanted=(\d+) replicas=\3 updated=\3 available=\3'
                  ~ '|wanted=0 replicas=0? updated=0? available=0?)$') | list | length == 0
       retries: 60
@@ -133,6 +156,11 @@
             {.status.containerStatuses[*].restartCount} deleting={.metadata.deletionTimestamp}{"\n"}{end}
       register: verify_pods
       changed_when: false
+      until: >-
+        verify_pods.rc == 0 and verify_pods.stdout_lines | reject('search', ' deleting=\S')
+        | reject('search', ' Succeeded ') | select('search', '( false|^\S+ (?!Running ))') | list | length == 0
+      retries: 60
+      delay: 5
 
     - name: Give the pods a minute to show a crash loop
       ansible.builtin.pause:
