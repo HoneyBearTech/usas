@@ -292,23 +292,29 @@ the binary's hash, `config.yaml` 0600 and which tokens each member has (an agent
 and three etcd members, the servers tainted and the agent not, no ServiceLB, one kube-vip DaemonSet per server
 with that server's interface, Traefik with an address from the
 pool, the admin kubeconfig 0600, and that the read-only kubeconfig may list nodes and pods but not create pods,
-read Secrets or delete nodes. It also checks that no kube-system pod restarts or goes unready in a minute (kube-vip's
-excepted, which restart to hand the VIP over). It first waits until every pod is running and ready and every
-Deployment has finished updating: k3s may still be replacing an add-on's pods on its own, as it does with Traefik on
-a new cluster. Pods on their way out are left out of both lists. From the control node, the API answers on the VIP and Traefik on its pool address
-(so kube-vip announces both). With the other two servers' kube-vip kept off their nodes, the third server takes
-the lease and puts the VIP on its `ens18`, where it answers too.
+read Secrets or delete nodes. It also checks that no kube-system pod restarts or goes unready in a minute
+(kube-vip's excepted, which restart to hand the VIP over). It first waits until every pod is running and ready,
+every Job has finished (k3s installs its add-ons with Helm jobs) and every Deployment has finished updating: k3s
+may still be installing or replacing an add-on on its own, as it does with Traefik on a new cluster. Then it reads
+the pods until they're all ready again. Pods on their way out are left out of both lists. From the control node,
+the API answers on the VIP and Traefik on its pool address (so kube-vip announces both). With the other two
+servers' kube-vip kept off their nodes, the third server takes the lease and puts the VIP on its `ens18`, where it
+answers too.
 
-Then the Argo CD handoff. In the test, Argo CD's redis comes from Docker Hub. The chart takes it from Amazon's
-public registry (`ecr-public.aws.com/docker/library/redis`), which limits anonymous downloads by address, and
-GitHub's runners share addresses: redis then never started on the agent and the step failed after Helm's 10
-minutes. Docker Hub has the same official image, with the same digest. So before the cluster is built, the test
-downloads the pinned chart (checked against the catalog's SHA-256) and reads redis' image from it. It stops if
-redis no longer comes from that registry, or if the chart would download it again anyway (`imagePullPolicy:
-Always`). It downloads `docker.io/library/redis` with the same tag (four tries, then the chart's registry once) and
-gives it the chart's name. Just before the Argo CD step, it loads the image on the agent, into k3s' containerd
-(`k3s ctr -n k8s.io images import`), and checks that `k3s crictl images` lists it. Real servers still download what
-the chart names. A Git server container (`tests/images/ubuntu-target`, stage `git-server`:
+In the test, Argo CD's redis comes from Docker Hub. The chart takes it from Amazon's public registry
+(`ecr-public.aws.com/docker/library/redis`), which limits anonymous downloads by address, and GitHub's runners
+share addresses: redis then never started on the agent and the step failed after Helm's 10 minutes. Docker Hub has
+the same official image, with the same digest. So before the cluster is built, the test downloads the pinned chart
+(checked against the catalog's SHA-256) and reads redis' image from it. It stops if redis no longer comes from that
+registry, or if the chart would download it again anyway (`imagePullPolicy: Always`). It downloads
+`docker.io/library/redis` with the same tag (four tries, then the chart's registry once) and gives it the chart's
+name. If the chart's registry answers a single request for that tag's index
+(`docker buildx imagetools inspect --raw`, no layers), the two digests must match, or the test stops; if it doesn't
+answer, the test says so and goes on. Just before the Argo CD step, it loads the image on the agent, into k3s'
+containerd (`k3s ctr -n k8s.io images import`), and checks that `k3s crictl images` lists it. Real servers still
+download what the chart names.
+
+Then the Argo CD handoff. A Git server container (`tests/images/ubuntu-target`, stage `git-server`:
 `git-server.py`, Git's smart HTTP protocol through `git http-backend`, on HTTPS with a certificate made for the
 run) serves a test repository whose `apps/` holds one ConfigMap. Settings that must be refused are, before
 anything changes: an `http://` URL, one with a user name and password, a path with `..`. Then the run with
