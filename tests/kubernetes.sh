@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# k3s on one OS: builds cluster ci (tests/inventory/k3s.yml) from four containers that stand in for freshly
-# installed servers of that release (tests/images/ubuntu-target, stage "target"): three servers and an agent on the
-# test's own Docker network, each with a volume for k3s' data. The baseline prepares them (firewall and the
-# Kubernetes node profile), then playbooks/kubernetes.yml builds the cluster. Checks: the refusals before anything
-# changes (an unprepared member, a missing token, an unknown release, a binary that doesn't match the catalog), a
-# server that can't reach etcd's peer port stopped with the hosts named, a kube-vip interface one server lacks, then
-# the cluster itself (tests/verify-k3s.yml: once every add-on's Deployment has finished updating, no pod restarts in a
-# minute), kube-vip's addresses from the control node, a hard failover of the VIP
-# to k3s-s3, whose card is ens18 where the others' are eth0 (as Ubuntu's and Rocky Linux's cloud images differ), the Argo CD bootstrap (its settings checked, then
-# Argo CD and a root Application that syncs a test repository from a Git server container, tests/verify-argocd.yml),
-# the tokens and Argo CD's initial password in no log, a second run that changes nothing (and leaves the root
-# Application alone when its settings change), a cluster with the single kube-vip DaemonSet of before moved to one
-# per server with the VIP answering throughout, an updates run (playbooks/updates.yml) that reboots the server holding
-# the VIP and hands it over first; then the upgrade to the catalog's next release (--tags upgrade): the
+# k3s on one OS: builds cluster ci (tests/inventory/k3s.yml) from four containers that stand in for freshly installed
+# servers of that release (tests/images/ubuntu-target, stage "target"): three servers and an agent on the test's own
+# Docker network, each with a volume for k3s' data. The baseline prepares them (firewall and the Kubernetes node
+# profile), then playbooks/kubernetes.yml builds the cluster. Checks: the refusals before anything changes (an
+# unprepared member, a missing token, an unknown release, a binary that doesn't match the catalog), a server that can't
+# reach etcd's peer port stopped with the hosts named, a kube-vip interface one server lacks, then the cluster itself
+# (tests/verify-k3s.yml: once k3s' install Jobs have finished and every add-on's Deployment has finished updating, no
+# pod restarts in a minute), kube-vip's addresses from the control node, a hard failover of the VIP to k3s-s3, whose
+# card is ens18 where the others' are eth0 (as Ubuntu's and Rocky Linux's cloud images differ), the Argo CD bootstrap
+# (its settings checked, then Argo CD and a root Application that syncs a test repository from a Git server container,
+# tests/verify-argocd.yml), the tokens and Argo CD's initial password in no log, a second run that changes nothing (and
+# leaves the root Application alone when its settings change), a cluster with the single kube-vip DaemonSet of before
+# moved to one per server with the VIP answering throughout, an updates run (playbooks/updates.yml) that reboots the
+# server holding the VIP and hands it over first; then the upgrade to the catalog's next release (--tags upgrade): the
 # refusals (without the tag, a minor skipped, another run's lock), every node cordoned, drained, upgraded and
-# uncordoned once, servers first, the API answering on the VIP throughout, a second upgrade that changes nothing,
-# and going back refused. OS picks the release (ubuntu-26.04 by default; CI also runs debian-13
-# and rocky-9). Needs Docker (privileged containers, for systemd and k3s), Python with requirements-ci.txt and the
-# Ansible collections, and on Linux the br_netfilter and overlay modules loaded on the host. First of all it reads
-# redis' image from Argo CD's pinned chart and downloads it from Docker Hub, not from the chart's registry (Amazon's,
-# which limits anonymous downloads by address, and GitHub's runners share addresses), then loads it on k3s-a1 before
-# the Argo CD step. Run it with
+# uncordoned once, servers first, the API answering on the VIP throughout, a second upgrade that changes nothing, and
+# going back refused. OS picks the release (ubuntu-26.04 by default; CI also runs debian-13 and rocky-9). Needs Docker
+# (privileged containers, for systemd and k3s), Python with requirements-ci.txt and the Ansible collections, and on
+# Linux the br_netfilter and overlay modules loaded on the host. First of all it reads redis' image from Argo CD's
+# pinned chart and downloads it from Docker Hub, not from the chart's registry (Amazon's, which limits anonymous
+# downloads by address, and GitHub's runners share addresses), stops if its digest isn't the one the chart's registry
+# serves (when that registry answers), then loads it on k3s-a1 before the Argo CD step. Run it with
 # make test-kubernetes OS=<id>. See docs/testing.md.
 set -euo pipefail
 
@@ -204,6 +204,22 @@ EOF
 )"
 redis_tag="${redis_image##*:}"
 if scripts/retry.sh docker pull -q "docker.io/library/redis:$redis_tag" >/dev/null; then
+  # Docker Hub's copy must be the very image the chart's registry serves for that tag: its index digest, against the
+  # digest of the index that registry answers with (one request, no layers). Tried once, as the registry may be
+  # limiting this address: then the digests aren't compared and the test goes on.
+  pulled="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+    "docker.io/library/redis:$redis_tag" | awk -F@ '($1 == "redis" || $1 == "docker.io/library/redis") && !found {
+      print $2; found = 1 }')"
+  [ -n "$pulled" ] || { echo "ERROR: Docker reports no digest for docker.io/library/redis:$redis_tag" >&2; exit 1; }
+  if served="$(docker buildx imagetools inspect --raw "$redis_image" 2>"$TEST_TMP/redis-digest.err" \
+      | python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"; then
+    [ "$served" = "$pulled" ] || { echo "ERROR: Docker Hub's redis:$redis_tag is $pulled, but ${redis_image%%/*}" \
+      "serves $served for that tag: not the same image" >&2; exit 1; }
+    echo "redis:$redis_tag from Docker Hub is $pulled, as on ${redis_image%%/*}"
+  else
+    echo "notice: couldn't compare redis:$redis_tag's digest with ${redis_image%%/*}'s ($(tail -n 1 \
+      "$TEST_TMP/redis-digest.err")); going on with Docker Hub's $pulled"
+  fi
   docker tag "docker.io/library/redis:$redis_tag" "$redis_image"
 elif ! docker pull -q "$redis_image" >/dev/null; then
   echo "ERROR: couldn't download redis:$redis_tag from Docker Hub (4 tries) or as $redis_image (once): most likely" \
