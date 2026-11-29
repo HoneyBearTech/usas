@@ -267,7 +267,7 @@
       "minimumReleaseAge": null
     },
     {
-      "description": "requirements.txt and requirements-dev.txt are included (-r) by the two pip-compile inputs, so pip-compile sees their packages as indirect dependencies of the lock files, which Renovate turns off by default. Turn them on: every pin in requirements-ci.txt and requirements-webui.txt may move (the .in files and the hand-set floors never change)",
+      "description": "The packages the lock files pin only because something else needs them are indirect dependencies to Renovate, which it turns off by default. Turn them on: every pin in requirements-ci.txt and requirements-webui.txt may move (the .in files and the hand-set floors never change)",
       "matchManagers": [
         "pip-compile"
       ],

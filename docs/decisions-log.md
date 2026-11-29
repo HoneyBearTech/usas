@@ -4,6 +4,25 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-11-29: name every pip-compile input on the command line
+
+Job `pip-compile-sources`, this pull request.
+
+**Decision:** the pip-compile commands for `requirements-ci.txt` and `requirements-webui.txt` name
+`requirements.txt` and `requirements-dev.txt` as inputs, next to the `.in` files that include them (`-r`).
+**Why:** Renovate's Dependency Dashboard (#222) warned that `requirements-ci.in` and `requirements-webui.in`
+reference files "which do not appear to be a requirements file managed by pip-compile". Renovate only knows a
+lock file's inputs from the command in its header, so the files they include were invisible to it.
+
+- **Nothing pinned moves:** the lock files were regenerated with the new commands (python:3.12-slim, as the comments in the `.in` files say)
+  and only their header lines changed.
+- **Renovate's updates don't change:** a local `renovate --platform=local --dry-run=lookup` before and after
+  proposes the same packages at the same versions, all as lock-file updates with every range unchanged. It
+  could edit a range in `requirements.txt` only for a release outside it; the one capped pin, ansible-core
+  `<2.21`, is held there by `allowedVersions` too.
+- **Kept:** the `-r` lines in the `.in` files, so `make deps` (`pip install -r requirements-webui.in`) and the
+  floors check are unchanged.
+
 ## 2026-11-21: fix the wcmatch advisory in the lint tools
 
 Job `wcmatch-advisory`, [#217](https://github.com/HoneyBearTech/ubuntu-server-auto-setup/pull/217).
