@@ -29,6 +29,9 @@ clusters built, upgraded and kept updated from the inventory
   AlmaLinux 10, on each pull request ([testing.md](testing.md)).
 - Done: a documented end-to-end test on real Proxmox VE before every release
   ([release-checklist.md](release-checklist.md)).
+- Done: the Kubernetes integration test no longer fails at random: Argo CD's redis comes from Docker Hub in the
+  test, past the chart registry's download limit, and the pod check waits for k3s' own add-on updates to finish
+  ([testing.md](testing.md)).
 
 **Provisioning**
 - Done: Ubuntu's GPG signature on `SHA256SUMS` is verified, with its CD image signing key pinned by
