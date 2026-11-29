@@ -110,7 +110,12 @@ stay in the image's build stage.
   and the image smoke test, still gates the merge. A security fix skips the wait and merges the same way, as Dependabot's did, only if it is a
   patch or minor update. Related packages (a monorepo's) arrive in one pull request. The CentOS Stream digests of the test target
   image (`tests/images/ubuntu-target/Dockerfile`) merge the same way with no wait, because quay.io deletes the
-  old digest within days and the integration tests break on CentOS Stream until the new one is in.
+  old digest within days and the integration tests break on CentOS Stream until the new one is in. As a
+  fallback for the days that pull request hasn't merged, the CentOS Stream integration jobs run
+  [`tests/repin-centos-stream.sh`](../tests/repin-centos-stream.sh) first: a digest quay.io no longer serves is
+  replaced, for that run only and with a warning on the run, by the digest the tag points at now. The committed
+  pins stay digests (OpenSSF Scorecard's Pinned-Dependencies check reads the Dockerfile), and `make
+  repin-centos` repins them by hand if Renovate is ever stuck.
 
   **What waits for the maintainer.** Major updates; every other image update (all the other images, their
   digests and tags, including the web UI image's Python and Node.js base images and the tool images in the
