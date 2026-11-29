@@ -42,13 +42,11 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   digests of the test image, with no wait; major updates and every other image update wait for the maintainer
   ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)). Dependabot's alerts stay on; its update
   pull requests and `.github/dependabot.yml` are gone.
-
 - **Fleet updates, Kubernetes members:** before rebooting a server that holds its cluster's API address
   (`k8s_api_vip`), the updates playbook hands the address to another server and waits until the API answers
   there, as `make kubernetes-upgrade` does, instead of leaving the API unanswered for a few seconds during the
   reboot. A handover that fails uncordons the node and fails the server without a reboot
   ([docs/updates.md](docs/updates.md#kubernetes-members)).
-
 - **OS catalog:** newer cloud images pinned for Debian 12 (20261026-2643) and 13 (20261103-2651), CentOS Stream 9
   and 10 (20261103.0) and AlmaLinux 9 (9.8-20261102), each checked against the vendor's signed checksums.
 - **OS catalog:** the newest cloud images pinned again for Ubuntu 22.04 (20261109) and 26.04 (20261108), Debian 12
