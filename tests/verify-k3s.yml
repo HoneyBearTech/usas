@@ -72,7 +72,9 @@
       delay: 5
 
     # Every add-on pod reaches the API and its peers: running and ready (or a finished job), and a minute later with
-    # no more restarts, so a crash loop or a node firewall in the way can't pass as healthy.
+    # no more restarts, so a crash loop or a node firewall in the way can't pass as healthy. k3s may still be
+    # replacing an add-on's pods on its own (traefik, on a new cluster), so the check first waits until every
+    # Deployment has finished updating, then reads the pods, leaving out those on their way out (both times).
     - name: Wait until every pod in kube-system is ready
       ansible.builtin.command:
         argv:
@@ -85,13 +87,52 @@
           - >-
             jsonpath={range .items[*]}{.metadata.name} {.status.phase} {.status.containerStatuses[*].ready}
             {.status.containerStatuses[*].restartCount}{"\n"}{end}
-      register: verify_pods
+      register: verify_pods_ready
       changed_when: false
       until: >-
-        verify_pods.rc == 0 and verify_pods.stdout_lines | reject('search', ' Succeeded ')
+        verify_pods_ready.rc == 0 and verify_pods_ready.stdout_lines | reject('search', ' Succeeded ')
         | select('search', '( false|^\S+ (?!Running ))') | list | length == 0
       retries: 60
       delay: 5
+
+    # Kubernetes has seen the latest version (observedGeneration), every copy is the new one and available, and no
+    # old copy is left (replicas). A Deployment scaled to none reports no copies at all.
+    - name: Wait until every Deployment in kube-system has finished updating
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - --namespace=kube-system
+          - get
+          - deployments
+          - -o
+          - >-
+            jsonpath={range .items[*]}{.metadata.name} generation={.metadata.generation}
+            observed={.status.observedGeneration} wanted={.spec.replicas} replicas={.status.replicas}
+            updated={.status.updatedReplicas} available={.status.availableReplicas}{"\n"}{end}
+      register: verify_deployments
+      changed_when: false
+      until: >-
+        verify_deployments.rc == 0 and verify_deployments.stdout_lines
+        | reject('match', '^\S+ generation=(\d+) observed=\1 (wanted=(\d+) replicas=\3 updated=\3 available=\3'
+                 ~ '|wanted=0 replicas=0? updated=0? available=0?)$') | list | length == 0
+      retries: 60
+      delay: 5
+
+    - name: Read the pods
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - --namespace=kube-system
+          - get
+          - pods
+          - -o
+          - >-
+            jsonpath={range .items[*]}{.metadata.name} {.status.phase} {.status.containerStatuses[*].ready}
+            {.status.containerStatuses[*].restartCount} deleting={.metadata.deletionTimestamp}{"\n"}{end}
+      register: verify_pods
+      changed_when: false
 
     - name: Give the pods a minute to show a crash loop
       ansible.builtin.pause:
@@ -104,15 +145,20 @@
       changed_when: false
 
     # kube-vip exits and restarts when it misses a lease renewal, which is how it hands the VIP over: its pods only
-    # have to be ready (above).
+    # have to be ready (above). A pod marked for removal is left out of both lists.
     - name: Check that no pod restarted or went unready in that minute
       ansible.builtin.assert:
         that:
-          - verify_pods_later.stdout_lines | reject('match', '^kube-vip-ds-') | sort
-            == verify_pods.stdout_lines | reject('match', '^kube-vip-ds-') | sort
+          - pods_later == pods
         fail_msg: >-
-          kube-system's pods changed (name, phase, ready, restarts): {{ verify_pods.stdout_lines }}, a minute later
-          {{ verify_pods_later.stdout_lines }}
+          kube-system's pods changed (name, phase, ready, restarts): {{ pods }}, a minute later {{ pods_later }}
+      vars:
+        pods: >-
+          {{ verify_pods.stdout_lines | reject('search', ' deleting=\S') | map('regex_replace', ' deleting=$', '')
+             | reject('match', '^kube-vip-ds-') | sort }}
+        pods_later: >-
+          {{ verify_pods_later.stdout_lines | reject('search', ' deleting=\S') | map('regex_replace', ' deleting=$', '')
+             | reject('match', '^kube-vip-ds-') | sort }}
 
     - name: Look at the admin kubeconfig
       ansible.builtin.stat:

@@ -5,7 +5,8 @@
 # Kubernetes node profile), then playbooks/kubernetes.yml builds the cluster. Checks: the refusals before anything
 # changes (an unprepared member, a missing token, an unknown release, a binary that doesn't match the catalog), a
 # server that can't reach etcd's peer port stopped with the hosts named, a kube-vip interface one server lacks, then
-# the cluster itself (tests/verify-k3s.yml), kube-vip's addresses from the control node, a hard failover of the VIP
+# the cluster itself (tests/verify-k3s.yml: once every add-on's Deployment has finished updating, no pod restarts in a
+# minute), kube-vip's addresses from the control node, a hard failover of the VIP
 # to k3s-s3, whose card is ens18 where the others' are eth0 (as Ubuntu's and Rocky Linux's cloud images differ), the Argo CD bootstrap (its settings checked, then
 # Argo CD and a root Application that syncs a test repository from a Git server container, tests/verify-argocd.yml),
 # the tokens and Argo CD's initial password in no log, a second run that changes nothing (and leaves the root
