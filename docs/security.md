@@ -292,7 +292,8 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   and nothing is remembered for it. Its answer can hold the Vault's values decrypted: it is read in memory only, all that is kept is
   which key settings each server sets, and neither the answer nor what `ansible-inventory` prints about an error
   reaches a page, the audit log or the web UI's log. If it fails, takes longer than 30 seconds, answers
-  something unreadable or more than 32 MB, or a file it would read can't be read, the page says it couldn't
+  something unreadable or more than 32 MB, a file it would read can't be read, or its folders hold more than
+  20,000 entries (each real folder is read once, however many links lead to it), the page says it couldn't
   check, a real run needs the tick, and nothing is remembered for that run. Whatever it started is ended when it
   fails or times out. Files that aren't regular files (a FIFO, a socket, a device) are never opened, so they
   can't hold the check up. The tick covers which servers the keys apply to: a change to that after the page

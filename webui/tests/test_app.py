@@ -1,5 +1,6 @@
 """The web UI over HTTP: the page shell, sign-in, the guards, the API behind every page and form, and runs."""
 
+import asyncio
 import importlib
 import json
 import re
@@ -2739,3 +2740,22 @@ def test_a_vars_folder_link_moved_to_another_folder_gives_a_fresh_answer(real_in
     assert r.status_code == 409 and "settings changed while the SSH keys were downloaded" in r.json()["error"]
     run = keys_run(ui, monkeypatch, "keys")
     assert run.status == "succeeded" and server_keys(ui) == before  # their own keys: nothing remembered
+
+
+def test_the_runs_start_reads_the_folders_off_the_event_loop(ui, monkeypatch):
+    configure(ui)
+    check = ui.app_state.key_settings
+    original = check.fingerprint
+    loops = []
+
+    def fingerprint(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            loops.append(True)
+        except RuntimeError:  # a worker thread has none
+            loops.append(False)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(check, "fingerprint", fingerprint)
+    run = keys_run(ui, monkeypatch, "keys")
+    assert run.status == "succeeded" and loops and not any(loops)

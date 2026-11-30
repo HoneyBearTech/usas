@@ -417,3 +417,48 @@ def test_no_hosts_yml_with_a_run_inventory_isnt_no_servers(check, env, tmp_path)
     extra.write_text("all:\n  hosts:\n    vm-101:\n")
     assert check.check((extra,)).own(["vm-101"]) is None  # fails safe: no hosts.yml to compare with
     assert check.check().own(["web-00"]) == []  # nothing saved and no run: no servers
+
+
+def linked_levels(folder, depth):
+    """definitions/level-00..level-<depth>, each with links a and b to the next: 2^depth paths to the last."""
+    base = folder / "definitions"
+    for i in range(depth + 1):
+        (base / f"level-{i:02d}").mkdir(parents=True)
+    for i in range(depth):
+        for name in ("a", "b"):
+            (base / f"level-{i:02d}" / name).symlink_to(base / f"level-{i + 1:02d}")
+    last = base / f"level-{depth:02d}" / "keys.yml"
+    last.write_text("github_user: a\n")
+    return last
+
+
+def test_a_repeated_linked_subtree_is_read_once(check, env):
+    folder = check.settings.inventory_file.parent
+    last = linked_levels(folder, 24)  # 16 million paths to the last level
+    started = time.monotonic()
+    before = check.fingerprint()
+    assert time.monotonic() - started < 2
+    last.write_text("github_user: b\n")  # still seen at the bottom
+    assert check.fingerprint() != before
+    (folder / "group_vars").mkdir()
+    (folder / "group_vars" / "servers").symlink_to(folder / "definitions" / "level-20")
+    linked = check.fingerprint()
+    (folder / "group_vars" / "servers").unlink()
+    (folder / "group_vars" / "servers").symlink_to(folder / "definitions" / "level-21")
+    assert check.fingerprint() != linked
+    assert check.check().checked and len(calls(env)) == 2
+
+
+def test_too_many_entries_fail_the_check(check, env, monkeypatch, caplog):
+    monkeypatch.setattr(ks, "MAX_ENTRIES", 50)
+    folder = check.settings.inventory_file.parent / "host_vars"
+    folder.mkdir()
+    for i in range(45):
+        (folder / f"web-{i:02d}.yml").write_text("vm_cores: 2\n")
+    assert check.check().checked  # 47 entries
+    for i in range(45, 60):
+        (folder / f"web-{i:02d}.yml").write_text("vm_cores: 2\n")
+    with caplog.at_level(logging.WARNING, logger="usas_web"):
+        assert check.check().own(["web-00"]) is None
+    assert caplog.messages == [f"{ks.FAILED} ansible-inventory wasn't asked: its folders hold more than 50 entries."]
+    assert len(calls(env)) == 2  # asked the first time only

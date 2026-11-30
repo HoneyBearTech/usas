@@ -42,10 +42,15 @@ SSH_KEY_VARS = frozenset({"github_user", "github_keys_url", "admin_extra_ssh_key
 TIMEOUT = 30  # longest ansible-inventory may take, both answers together
 MAX_OUTPUT = 32 * 1024 * 1024  # an answer longer than this fails the check
 STOP_WAIT = 2  # how long to wait for a stopped ansible-inventory to end
+MAX_ENTRIES = 20000  # files and folders the fingerprint may look at; more fails the check
 FAILED_TTL = 30  # a failed check may be shown again for this long when the answer is only shown
 KEPT = 4  # answers kept: the saved inventory's, and a few with a VMs page run's own inventory
 FAILED = "The web UI couldn't check which servers set their own SSH key settings."
 log = logging.getLogger("usas_web")
+
+
+class TooMany(Exception):
+    """The fingerprint would look at more than MAX_ENTRIES entries."""
 
 
 class CheckFailed(Exception):
@@ -170,81 +175,104 @@ class KeySettingsCheck:
         and folders are followed, as Ansible does."""
         return self._fingerprint(inventories)[0]
 
-    def _fingerprint(self, inventories: tuple[Path, ...]) -> tuple[str, bool]:
-        """The fingerprint, and whether something it should read couldn't be read (then the check fails)."""
+    def _fingerprint(self, inventories: tuple[Path, ...]) -> tuple[str, str]:
+        """The fingerprint, and why the check can't be trusted to ask ("" if it can): something it should read
+        couldn't be read, or the folders hold more than MAX_ENTRIES entries."""
         digest = hashlib.sha256()
         unreadable = False
+        entries = 0
+        # Each real folder's contents, hashed once however many links lead to it (a tree of links to links
+        # would otherwise be read once per path through it).
+        folders: dict[str, str] = {}
 
         def note(label: str, kind: str, data: bytes = b"") -> None:
             digest.update(f"{label}\0{kind}\0{len(data)}\0".encode())
             digest.update(data)
 
-        def add_file(label: str, path: Path) -> None:
+        def file_kind(path: Path) -> str:
+            """A file as its fingerprint holds it: where it resolves to, and its contents' hash."""
             nonlocal unreadable
+            # Where a link leads counts too, not only what it leads to.
+            real = os.path.realpath(path)
             try:
                 data = read_regular(path)
             except OSError as exc:
                 unreadable = True
-                note(label, f"unreadable {exc.errno}")
-                return
-            # Where a link leads counts too, not only what it leads to.
-            real = os.path.realpath(path)
+                return f"unreadable {exc.errno} {real}"
             if data is None:
-                note(label, f"special {real}")  # not read: Ansible reads only files
-            else:
-                note(label, f"file {real}", data)
+                return f"special {real}"  # not read: Ansible reads only files
+            return f"file {real} {hashlib.sha256(data).hexdigest()}"
 
-        def add_tree(label: str, folder: Path, required: bool, ancestors: tuple[str, ...] = ()) -> None:
-            """Every folder and file under folder, each under the path it is reached by and with the path it
-            resolves to: a folder reached twice through links is read twice, and a link moved from one folder
-            to another changes the fingerprint even if both were read already. Only a link back up to a folder
-            it is inside (ancestors) isn't followed again."""
-            nonlocal unreadable
-            if not os.path.lexists(folder):
-                if required:
-                    note(label, "missing")
-                return
+        def folder_hash(folder: Path, real: str, ancestors: tuple[str, ...]) -> str:
+            """The hash of a real folder's contents, each entry with the path it resolves to (and a folder's own
+            hash); worked out once per real folder. A link back up to a folder it is inside (ancestors) is
+            noted, not followed."""
+            nonlocal unreadable, entries
+            if real in folders:
+                return folders[real]
+            inner = hashlib.sha256()
             try:
-                if not os.path.isdir(folder):  # a broken link, or not a folder
-                    raise NotADirectoryError(20, "not a folder")
-                real = os.path.realpath(folder)
-                if real in ancestors:
-                    note(label, f"loop {real}")
-                    return
                 names = sorted(os.listdir(folder))
             except OSError as exc:
                 unreadable = True
-                note(label, f"unreadable {exc.errno}")
-                return
-            note(label, f"folder {real}")
+                names = []
+                inner.update(f"unreadable {exc.errno}\0".encode())
             for name in names:
+                entries += 1
+                if entries > MAX_ENTRIES:
+                    raise TooMany
                 path = folder / name
                 try:
                     mode = os.stat(path).st_mode  # follows links
                 except OSError as exc:  # a broken link, or no access
                     unreadable = True
-                    note(f"{label}/{name}", f"unreadable {exc.errno}")
-                    continue
-                if stat.S_ISDIR(mode):
-                    add_tree(f"{label}/{name}", path, False, (*ancestors, real))
+                    kind = f"unreadable {exc.errno}"
                 else:
-                    add_file(f"{label}/{name}", path)
+                    if stat.S_ISDIR(mode):
+                        child = os.path.realpath(path)
+                        if child in ancestors or child == real:
+                            kind = f"loop {child}"
+                        else:
+                            kind = f"folder {child} {folder_hash(path, child, (*ancestors, real))}"
+                    else:
+                        kind = file_kind(path)
+                inner.update(f"{name}\0{kind}\0".encode())
+            folders[real] = inner.hexdigest()
+            return folders[real]
 
-        add_tree("inventory", self.settings.inventory_file.parent, True)
-        for name in ("group_vars", "host_vars"):
-            add_tree(f"playbooks {name}", self.playbook_dir / name, False)
-        for path in inventories:
-            add_file(f"-i {path}", path)
+        def add_tree(label: str, folder: Path, required: bool) -> None:
+            """A folder under the path it is reached by, with the path it resolves to and its contents' hash:
+            moving a link from one folder to another changes the fingerprint even if both were read already."""
+            nonlocal unreadable
+            if not os.path.lexists(folder):
+                if required:
+                    note(label, "missing")
+                return
+            if not os.path.isdir(folder):  # a broken link, or not a folder
+                unreadable = True
+                note(label, "not a folder")
+                return
+            real = os.path.realpath(folder)
+            note(label, f"folder {real} {folder_hash(folder, real, ())}")
+
+        try:
+            add_tree("inventory", self.settings.inventory_file.parent, True)
             for name in ("group_vars", "host_vars"):
-                add_tree(f"-i {path} {name}", path.parent / name, False)
-        add_file("vault password", self.settings.vault_password_file)
-        return digest.hexdigest(), unreadable
+                add_tree(f"playbooks {name}", self.playbook_dir / name, False)
+            for path in inventories:
+                note(f"-i {path}", file_kind(path))
+                for name in ("group_vars", "host_vars"):
+                    add_tree(f"-i {path} {name}", path.parent / name, False)
+            note("vault password", file_kind(self.settings.vault_password_file))
+        except TooMany:
+            return f"too many {MAX_ENTRIES}", f"wasn't asked: its folders hold more than {MAX_ENTRIES} entries"
+        return digest.hexdigest(), "wasn't asked: a file it would read can't be read" if unreadable else ""
 
     def check(self, inventories: tuple[Path, ...] = (), fresh: bool = False) -> KeySettings:
         """Which hosts of the saved inventory (and inventories, such as a VMs page run's) set their own SSH key
         settings. fresh: always ask ansible-inventory again."""
         with self._lock:
-            key, unreadable = self._fingerprint(inventories)
+            key, problem = self._fingerprint(inventories)
             hit = self._kept.get(key)
             if hit is not None and not fresh and (hit[1].checked or self.clock() - hit[0] <= FAILED_TTL):
                 return hit[1]
@@ -252,8 +280,8 @@ class KeySettingsCheck:
                 answer = KeySettings({})  # nothing saved yet: no servers
             else:
                 try:
-                    if unreadable:
-                        raise CheckFailed("wasn't asked: a file it would read can't be read")
+                    if problem:
+                        raise CheckFailed(problem)
                     answer = self._ask(inventories)
                 except CheckFailed as exc:
                     log.warning("%s ansible-inventory %s.", FAILED, exc.why)

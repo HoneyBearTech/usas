@@ -1735,13 +1735,14 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             # The keys it installs, for each VM's record; if they can't be downloaded the run goes ahead as before,
             # and nothing is recorded for it. Settings saved during the download fail the check below; a new UI
             # key only means the keys downloaded aren't recorded.
-            bound = key_binding()
+            bound = await key_binding()
             found = await asyncio.to_thread(key_set, store.load(), False)
+            now = await key_binding()  # before the checks below: nothing is awaited between them and the start
             problem = apply_problem(check)
             if problem:
                 audit.record("run.refused", **who(request), check=check.id, reason=problem)
                 return reply(422, error=problem)
-            if not found.error and key_binding() == bound:
+            if not found.error and now == bound:
                 installed = {"fingerprints": found.fingerprints, "github_user": found.github_user, "url": found.url}
         try:
             started = start_run(installed, VM_RUNS[check.kind], False, check.kind == "vms", check.limit,
@@ -1882,10 +1883,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 pending_keys.pop(run_id, None)
             raise
 
-    def key_binding() -> tuple[str, str, str]:
+    async def key_binding() -> tuple[str, str, str]:
         """What the keys a run installs depend on besides the downloads: the saved inventory, the UI's key, and
-        everything else that decides which servers set their own key settings (group_vars/, host_vars/)."""
-        return runner.settings_digest(), keys.public_key() or "", own_keys_check.fingerprint()
+        everything else that decides which servers set their own key settings (group_vars/, host_vars/). The
+        folders' fingerprint is worked out in a thread; the saved inventory and the UI's key are read after it,
+        so a Save made meanwhile still shows, and nothing is awaited between them and the caller's check."""
+        folders = await asyncio.to_thread(own_keys_check.fingerprint)
+        return runner.settings_digest(), keys.public_key() or "", folders
 
     def run_keys(config: Config, reuse: bool) -> dict[str, Any]:
         """What a key-writing run would install (key_set), with the warnings that need a tick in "These are my keys"
@@ -1998,9 +2002,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             # Downloaded again, as the playbook will: the keys checked are the keys the run installs. Settings saved
             # meanwhile (another GitHub user, keys URL, extra keys, the UI's key) refuse it: the run would install
             # other keys than those checked. Nothing is awaited between this check and the start.
-            bound = key_binding()
+            bound = await key_binding()
             found = await asyncio.to_thread(run_keys, store.load(), False)
-            if key_binding() != bound:
+            if await key_binding() != bound:
                 return reply(409, error="The settings changed while the SSH keys were downloaded: check the keys "
                                         "this run installs now, then start it again.",
                              keys=await asyncio.to_thread(run_keys, store.load(), True))

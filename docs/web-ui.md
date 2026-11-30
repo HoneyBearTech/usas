@@ -355,7 +355,8 @@ The overview lists the steps and whether each is done.
    doesn't read a `group_vars/all.yml` file beside the `group_vars/all/` folder, which holds the Vault.) The
    answer is reused until a file it depends on changes (in the inventory folder, the playbooks' `group_vars/`
    and `host_vars/`, or the Vault password file), and asked again when a run starts. If `ansible-inventory`
-   fails, takes longer than 30 seconds or answers more than 32 MB, or one of those files can't be read, the
+   fails, takes longer than 30 seconds or answers more than 32 MB, or one of those files can't be read, or the
+   folders hold more than 20,000 files and folders, the
    page says it couldn't check which servers set their own, a real run needs the tick, nothing is remembered
    for that run, and **Try again** asks again. The tick covers which servers the keys apply to as well: if that
    changes between showing the page and starting the run, the run is refused and the page shows the new
