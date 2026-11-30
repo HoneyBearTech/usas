@@ -341,10 +341,15 @@ The overview lists the steps and whether each is done.
    the web UI (with the fingerprints added and removed, and which servers), and when some servers never had
    keys from the web UI (the first time, every server). It also names the servers that set their own SSH key
    settings (`github_user`, `github_keys_url`, `admin_extra_ssh_keys`, `ssh_keys_exclusive` or
-   `authorize_ui_key` in `host_vars/<server>`, or in the inventory on the server's entry or in the vars of a
-   group that lists it, such as each Kubernetes cluster it is in): the playbook uses theirs, so the keys shown
-   don't apply to them, and the web UI never remembers what they get. Hand-written `group_vars` files next to
-   the inventory aren't checked. With a
+   `authorize_ui_key`) anywhere but the Defaults page: on the server's entry in the inventory, in a group it is
+   in (each Kubernetes cluster included), in `group_vars/<group>` or in `host_vars/<server>`. The playbook uses
+   theirs, so the keys shown don't apply to them, and the web UI never remembers what they get. The web UI asks
+   `ansible-inventory` which servers these are, so it reads the inventory exactly as a run does: a setting that
+   ends up the same as the Defaults page's (because it repeats it, or because `group_vars/all` overrides it)
+   doesn't count. The answer is reused until a file in the inventory folder or the Vault password file changes,
+   and asked again when a run starts. If `ansible-inventory` fails or takes longer than 30 seconds, the page says
+   it couldn't check which servers set their own, a real run needs the tick, nothing is remembered for that run,
+   and **Try again** asks again. With a
    warning, a real run needs a tick in **These are my keys**: the server downloads the keys again when the run
    starts and refuses it, showing the new keys, if they aren't the ones you ticked for, or if a setting was
    saved while it downloaded them. Check runs never need the tick. If the keys can't be downloaded while a

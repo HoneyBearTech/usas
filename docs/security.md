@@ -282,9 +282,15 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   real run with a warning (no keys on GitHub, keys different from the servers' last run, servers that never
   had keys from the web UI) starts only after **These are my keys** is ticked for the keys the server
   downloads again at that moment, and a setting saved while it downloads them refuses the run, so the keys
-  checked are the keys the run installs. Servers that set their own key settings (in `host_vars`, or in the
-  inventory on their entry or in a group that lists them, every Kubernetes cluster included) are named, need the
-  tick, and are never remembered; hand-written `group_vars` files next to the inventory aren't checked. The web UI keeps each server's fingerprints from its last successful run in
+  checked are the keys the run installs. Which servers set their own key settings is asked of Ansible itself:
+  `ansible-inventory` reads the saved inventory as a run does (with the Vault password file, never the password
+  on its command line), `group_vars` and `host_vars` included, and a server whose key settings end up other than
+  the Defaults page's (all's own variables and `group_vars/all`) is named, needs the tick, and is never
+  remembered. Its answer can hold the Vault's values decrypted: it is read in memory only, all that is kept is
+  which key settings each server sets, and neither the answer nor what `ansible-inventory` prints about an error
+  reaches a page, the audit log or the web UI's log. If it fails, takes longer than 30 seconds or answers
+  something unreadable, the page says it couldn't check, a real run needs the tick, and nothing is remembered for
+  that run. The web UI keeps each server's fingerprints from its last successful run in
   `/data/keys/servers.json` (`0600`): no key material and no comments, and the Keys URL without a user name,
   password, query or fragment (which may hold a token), as the pages show it. The status API, the audit log and the
   web UI's log get no keys, fingerprints or comments; the audit log notes only that the keys were confirmed,

@@ -15,8 +15,10 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   comment, titled by where they come from. The Run page shows them for `keys`, `baseline`, `site` and
   `provision`, warns when the GitHub account has no keys, when they differ from the keys the servers got at
   their last run from the web UI, and when servers never had keys from it, and then needs a tick in
-  **These are my keys** before a real run (check runs don't). It names the servers whose `host_vars` (or
-  inventory groups, such as every Kubernetes cluster they are in) set their own key settings, which the keys shown don't apply to. A typo that names
+  **These are my keys** before a real run (check runs don't). It names the servers that set their own key
+  settings anywhere in the inventory (on their entry, in any group they are in, in `group_vars` or `host_vars`),
+  as `ansible-inventory` reads it, which the keys shown don't apply to; if that can't be checked, the page says so
+  and a real run needs the tick. A typo that names
   another real GitHub account no longer replaces your keys unnoticed. The fingerprints each server got are kept in `/data/keys/servers.json`
   (no keys, no comments); the status API and the audit log get none of them.
 
