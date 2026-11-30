@@ -12,8 +12,9 @@ repository signs each chart's provenance file: their hashes are taken only from 
 tools/k3s-catalog-keys/ (gpgv checks it).
 
     update_k3s_catalog.py            add the newest patch release of k3s' two newest minor lines, and pin the newest
-                                     kube-vip, cloud provider, Helm and Argo CD chart; pinned k3s releases are kept
-                                     (remove them by hand)
+                                     kube-vip, cloud provider and Helm; pinned k3s releases are kept (remove them by
+                                     hand), and so is Argo CD's pinned chart
+    update_k3s_catalog.py --chart V  the same, and pin Argo CD's chart V (1.2.3), or its newest with --chart newest
     update_k3s_catalog.py --check    verify every pin against upstream again (checksum, download, digest) and list
                                      newer releases; exit 1 if a pin fails
 
@@ -500,9 +501,21 @@ def build_helm(upstream: Upstream, version: str) -> dict:
         arch: {"url": helm_url(version, arch), "sha256": upstream.helm_sha256(version, arch)} for arch in FILES}}
 
 
-def build(upstream: Upstream, catalog: dict) -> dict:
-    """The catalog with the releases wanted_versions names added (pinned ones are kept), the newest images, and the
-    newest Helm and Argo CD chart."""
+def build_chart(upstream: Upstream, version: str) -> dict:
+    """The pin of the chart version asked for ("newest": the newest release): signed, and there to download."""
+    if version == "newest":
+        version = newest_chart(upstream.releases(CHART_REPO))
+    pin = upstream.chart(version)
+    if not upstream.downloadable(pin["url"]):
+        raise CatalogError(f"{pin['url']} can't be downloaded")
+    return pin
+
+
+def build(upstream: Upstream, catalog: dict, chart: str | None = None) -> dict:
+    """The catalog with the releases wanted_versions names added (pinned ones are kept), the newest images and Helm,
+    and Argo CD's chart as pinned, unless chart names another version (or "newest")."""
+    if chart is not None and chart != "newest":
+        chart_key(chart)  # refused before anything is downloaded
     have = {r["version"] for r in catalog["k3s_catalog"]}
     releases = list(catalog["k3s_catalog"])
     for version in wanted_versions(upstream.releases(K3S_REPO)):
@@ -514,7 +527,7 @@ def build(upstream: Upstream, catalog: dict) -> dict:
         tag = newest_tag(upstream.releases(repo))
         result[key] = {"name": name, "tag": tag, "digest": upstream.digest(name, tag)}
     result["k3s_helm"] = build_helm(upstream, newest_tag(upstream.releases(HELM_REPO)))
-    result["k3s_argocd_chart"] = upstream.chart(newest_chart(upstream.releases(CHART_REPO)))
+    result["k3s_argocd_chart"] = catalog["k3s_argocd_chart"] if chart is None else build_chart(upstream, chart)
     validate(result)
     return result
 
@@ -596,7 +609,9 @@ def report(failures: list[str], newer: list[str]) -> str:
         out += [f"- {line}" for line in failures] + [""]
     if newer:
         out += ["**Newer releases:**", ""] + [f"- {line}" for line in newer] + [""]
-    out += ["Run `make k3s-catalog`, review the diff and open a pull request (docs/testing.md, \"The k3s catalog\")."]
+    out += ["Run `make k3s-catalog`, review the diff and open a pull request (docs/testing.md, \"The k3s catalog\").",
+            "It keeps the pinned Argo CD chart: `make k3s-catalog CHART=<version>` (or `CHART=newest`) pins another. "
+            "Choose the version the GitOps repository's Argo CD Application pins."]
     return "\n".join(out) + "\n"
 
 
@@ -604,13 +619,16 @@ def main(argv: list[str] | None = None, upstream: Upstream | None = None) -> int
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="verify the pins instead of updating them")
     parser.add_argument("--report", type=pathlib.Path, help="with --check: write the findings as Markdown here")
+    parser.add_argument("--chart", help="pin Argo CD chart version 1.2.3, or newest (default: keep the pinned one)")
     parser.add_argument("--catalog", type=pathlib.Path, default=CATALOG, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.check and args.chart is not None:
+        parser.error("--chart pins a chart: it can't be used with --check")
     upstream = upstream or Upstream(token=os.environ.get("GITHUB_TOKEN") or None)
     try:
         catalog = read_catalog(args.catalog.read_text(encoding="utf-8"))
         if not args.check:
-            text = render(build(upstream, catalog))
+            text = render(build(upstream, catalog, args.chart))
             changed = args.catalog.read_text(encoding="utf-8") != text
             args.catalog.write_text(text, encoding="utf-8")
             print(f"{args.catalog.name}: {'updated' if changed else 'already current'}")

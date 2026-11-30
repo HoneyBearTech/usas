@@ -360,13 +360,19 @@ release the catalog no longer has is refused). Review the diff and open a pull r
 workflow checks every pin again, and its weekly run reports the k3s catalog in the same issue as the OS catalog.
 Neither k3s nor kube-vip signs what it publishes, so a pin is only as good as the HTTPS connection and the
 review: a checksum or digest that changes for a release already pinned fails the check, and is a reason to find
-out why rather than to re-pin. Helm and Argo's chart repository do sign: `make k3s-catalog` pins the newest Helm
-and chart with the SHA-256 from Helm's signed checksum file and the chart's signed provenance file, and only after
+out why rather than to re-pin. Helm and Argo's chart repository do sign: `make k3s-catalog` pins the newest Helm,
+and the chart asked for (below), with the SHA-256 from Helm's signed checksum file and the chart's signed provenance
+file, and only after
 `gpgv` finds a good signature by a key in `tools/k3s-catalog-keys/` with a fingerprint the script pins (Helm's
-`KEYS` file; Argo's `pgp_keys.asc`). Keep the chart at the version your GitOps repository's Argo CD Application
-pins (homelab-kube's `apps/argocd.yaml`), or its first sync moves Argo CD to that version. `make catalog-test` runs
-the script's unit tests offline against made-up answers from GitHub and GHCR, and checks `gpgv` against
-throwaway keys.
+`KEYS` file; Argo's `pgp_keys.asc`).
+
+Argo CD's chart only moves when asked: `make k3s-catalog` keeps the one pinned. `make k3s-catalog CHART=<version>`
+(for example `CHART=10.17.1`) pins that release and `make k3s-catalog CHART=newest` the newest one, each only with a
+good signature on its provenance file and if the chart can be downloaded; anything but a plain release number or
+`newest` is refused before anything is downloaded. Keep the chart at the version your GitOps repository's Argo CD
+Application pins (homelab-kube's `apps/argocd.yaml`), or its first sync moves Argo CD to that version. While that
+is behind the newest chart, the check keeps listing the newer one. `make catalog-test` runs the script's unit tests
+offline against made-up answers from GitHub and GHCR, and checks `gpgv` against throwaway keys.
 
 ## Secure Boot and disk encryption in a VM
 
