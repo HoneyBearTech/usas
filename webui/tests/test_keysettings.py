@@ -166,17 +166,20 @@ def test_a_change_during_the_check_asks_again(check, env, tmp_path):
 
 
 def test_a_failure_is_shown_again_only_briefly(check, env):
+    def checks():  # the --list calls: when one fails, the --export call beside it may be stopped before it starts
+        return len([c for c in calls(env) if not c.endswith("--export")])
+
     env["FAKE_INVENTORY_RC"] = "1"
     assert check.check().own(["web-00"]) is None
     assert check.check().own(["web-00"]) is None
-    assert len(calls(env)) == 2  # the failure, shown again
+    assert checks() == 1  # the failure, shown again
     env["FAKE_INVENTORY_RC"] = "0"
     assert check.check(fresh=True).own(["web-00"]) == []  # Try again, and the start of a run: asked again
     env["FAKE_INVENTORY_RC"] = "1"
     check.check(fresh=True)
     check.now += ks.FAILED_TTL + 1
     assert check.check().own(["web-00"]) is None
-    assert len(calls(env)) == 8
+    assert checks() == 4
 
 
 def test_only_a_few_answers_are_kept(check, env, tmp_path):
