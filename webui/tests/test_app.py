@@ -2024,7 +2024,8 @@ def test_the_run_page_shows_the_keys_and_every_new_server_needs_a_look(ui):
     assert keys["github_user"] == "octocat" and keys["url"] == "https://github.com/octocat.keys"
     # The first time, no server has had keys from the web UI.
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"],
-                                 "own_settings": None}
+                                 "own_settings": None,
+                                 "none_for_others": False}
     assert keys["confirm"] is True and keys["blocked"] is False
 
 
@@ -2072,7 +2073,8 @@ def test_what_a_successful_run_remembers(ui, monkeypatch):
     assert "AAAA" not in text and "octocat@laptop" not in text  # no key material, no comments
     # The same keys again: nothing to look at, and no tick.
     assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None,
-                                        "own_settings": None}
+                                        "own_settings": None,
+                                 "none_for_others": False}
     assert run_keys(ui)["confirm"] is False
     assert keys_run(ui, monkeypatch, "keys", tick=False).status == "succeeded"
 
@@ -2337,3 +2339,66 @@ def test_no_keys_at_all_stop_real_key_runs_only(ui, monkeypatch, keys_server):
         r = post(ui, "/run", form)
         assert r.status_code == 200, form
         wait_done(ui, r.json()["run"]["id"])
+
+
+def in_clusters(ui, clusters):
+    """Lists servers in Kubernetes clusters' server groups, as an inventory edited by hand can: clusters maps a
+    cluster's name to (its group vars, {host: host vars})."""
+    path = ui.app_state.settings.inventory_file
+    inventory = load_yaml(path.read_text())
+    groups = inventory["all"]["children"]["servers"].setdefault("children", {})
+    for name, (group_vars, hosts) in clusters.items():
+        body = {"children": {f"k8s_{name}_servers": {"hosts": hosts}}}
+        if group_vars:
+            body["vars"] = group_vars
+        groups[f"k8s_{name}"] = body
+    path.write_text(dump_yaml(inventory))
+
+
+@pytest.mark.parametrize("second", [({}, {"web-00": {"github_user": "someone-else"}}),
+                                    ({"github_user": "someone-else"}, {"web-00": {}})])
+def test_every_cluster_a_server_is_in_counts(ui, monkeypatch, second):
+    configure(ui, servers=2)
+    keys_run(ui, monkeypatch, "keys")
+    before = server_keys(ui)
+    # web-00 is a member of two clusters; the second one sets its GitHub user (on its entry, or for the group).
+    in_clusters(ui, {"a": ({}, {"web-00": {}}), "b": second})
+    assert ui.app_state.store.load().clusters[0].name == "a"  # the store's own membership is the first cluster
+    keys = run_keys(ui)
+    assert keys["warnings"]["own_settings"] == ["web-00"] and keys["confirm"] is True
+    r = post(ui, "/run", {"playbook": "keys"})
+    assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
+    a_minute_later(ui)
+    run = keys_run(ui, monkeypatch, "keys")
+    after = server_keys(ui)
+    assert after["web-00"] == before["web-00"]  # not remembered
+    assert after["web-01"]["run"] == run.id
+
+
+def no_keys_here(ui):
+    form = {k: v for k, v in DEFAULTS.items() if k != "authorize_ui_key"}
+    r = post(ui, "/defaults", {"action": "save", **form, "github_user": "", "admin_extra_ssh_keys": ""})
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("where", ["host_vars", "cluster"])
+def test_no_keys_here_doesnt_block_servers_with_their_own(ui, monkeypatch, keys_server, where):
+    configure(ui, servers=2)
+    no_keys_here(ui)
+    if where == "host_vars":
+        own_key_settings_in_host_vars(ui, "web-01", f"admin_extra_ssh_keys:\n  - {OTHER_KEY}\n")
+    else:
+        in_clusters(ui, {"lab": ({"github_user": "someone-else"}, {"web-01": {}})})
+    asked = len(keys_server.urls)
+    keys = run_keys(ui)
+    assert len(keys_server.urls) == asked  # no GitHub user here: nothing downloaded
+    assert keys["keys"] == [] and keys["blocked"] is False and keys["no_keys"] is False
+    assert keys["warnings"]["own_settings"] == ["web-01"] and keys["warnings"]["none_for_others"] is True
+    assert keys["warnings"]["changed"] is None and keys["warnings"]["unknown"] is None
+    assert keys["confirm"] is True
+    r = post(ui, "/run", {"playbook": "keys"})
+    assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
+    # With the tick it starts: the playbook's own check stops it for web-00, which has no keys.
+    run = keys_run(ui, monkeypatch, "keys", hosts={"web-00": {**REACHED, "failed": 1}, "web-01": REACHED})
+    assert run.status == "succeeded"
+    assert server_keys(ui) == {}  # web-01's keys aren't these, web-00 failed

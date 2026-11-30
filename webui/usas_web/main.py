@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import (
     FileResponse,
@@ -51,7 +52,7 @@ from .sshkeys import (
     saved_ca,
     vm_alias,
 )
-from .store import Config, Store, write_private
+from .store import Config, Store, load_yaml, write_private
 
 HERE = Path(__file__).parent
 # The page URLs and their titles (the browser tab shows the title before the app has loaded).
@@ -100,8 +101,9 @@ RECORDED_KEY_RUNS = ("keys", "baseline", "site")
 # The Defaults page's fields the keys come from: a Save that changes one (or the web UI's key authorization)
 # shows the keys.
 KEY_FIELDS = ("github_user", "github_keys_url", "admin_extra_ssh_keys")
-# The variables that decide a server's SSH keys: one set for a server alone (in host_vars/<server>, or in its
-# Kubernetes cluster's groups) makes the keys the Run page shows wrong for that server.
+# The variables that decide a server's SSH keys: one set for a server alone (in host_vars/<server>, or in the
+# inventory on its entry or in a group that lists it, such as a Kubernetes cluster's) makes the keys the Run page
+# shows wrong for that server.
 SSH_KEY_VARS = frozenset({"github_user", "github_keys_url", "admin_extra_ssh_keys", "ssh_keys_exclusive",
                           "authorize_ui_key", "webui_authorize_ui_key"})
 # Sign-ins and passkey changes, in the container's log (python -m usas_web sets it up).
@@ -229,21 +231,43 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return {str(name): record for name, record in found.items()
                 if isinstance(record, dict) and isinstance(record.get("fingerprints"), list)}
 
+    def inventory_key_vars() -> dict[str, set[str]]:
+        """Per host, the SSH key variables the saved inventory sets for it other than as all's own vars: on its
+        entry in any group, or in the vars of any group it is listed in, directly or through child groups (every
+        Kubernetes cluster and member group it belongs to, and groups written by hand)."""
+        try:
+            inventory = load_yaml(settings.inventory_file.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            return {}
+        found: dict[str, set[str]] = {}
+
+        def walk(body: Any, inherited: set[str], depth: int) -> None:
+            if not isinstance(body, dict) or depth > 32:
+                return
+            own_vars = body.get("vars")
+            here = inherited | ({str(k) for k in own_vars} & SSH_KEY_VARS if isinstance(own_vars, dict) else set())
+            hosts = body.get("hosts")
+            for host, host_vars in (hosts.items() if isinstance(hosts, dict) else ()):
+                entry = {str(k) for k in host_vars} & SSH_KEY_VARS if isinstance(host_vars, dict) else set()
+                found.setdefault(str(host), set()).update(here | entry)
+            children = body.get("children")
+            for child in (children.values() if isinstance(children, dict) else ()):
+                walk(child, here, depth + 1)
+
+        for group, body in (inventory.items() if isinstance(inventory, dict) else ()):
+            if group == "all" and isinstance(body, dict):  # all's own vars are the Defaults page's
+                walk({"hosts": body.get("hosts"), "children": body.get("children")}, set(), 0)
+            else:
+                walk(body, set(), 0)
+        return found
+
     def own_key_settings(config: Config, names: list[str] | None = None) -> list[str]:
         """The servers (of names, by default the Servers page's) that set their own SSH key settings: in
-        host_vars/<server>, or for a Kubernetes cluster's member in the cluster's groups. The playbook uses
-        theirs, so the keys the Run page shows don't apply to them."""
+        host_vars/<server>, or anywhere in the inventory but all's own vars (inventory_key_vars). The playbook
+        uses theirs, so the keys the Run page shows don't apply to them."""
         names = [str(s["name"]) for s in config.servers] if names is None else names
-        groups: dict[str, set[str]] = {}
-        for cluster in config.clusters:
-            shared = {str(k) for k in cluster.extra_vars}
-            for kind_vars in cluster.member_vars.values():
-                shared |= {str(k) for k in (kind_vars or {})}
-            for server in config.servers:
-                if server.get("k8s_cluster") == cluster.name:
-                    own = cluster.member_host_vars.get(str(server["name"])) or {}
-                    groups[str(server["name"])] = shared | {str(k) for k in own}
-        return [name for name in names if (store.host_vars_set(name) | groups.get(name, set())) & SSH_KEY_VARS]
+        in_groups = inventory_key_vars()
+        return [name for name in names if (store.host_vars_set(name) & SSH_KEY_VARS) or in_groups.get(name)]
 
     def remember_keys(run: Run, installed: dict[str, Any]) -> None:
         """Gives each server the run reached without a failure the keys it installed (keys/servers.json, 0600).
@@ -1884,21 +1908,26 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def run_keys(config: Config, reuse: bool) -> dict[str, Any]:
         """What a key-writing run would install (key_set), with the warnings that need a tick in "These are my keys"
         before a real run: the GitHub account has no keys, the keys differ from those the servers got at their
-        last run from the web UI, or some servers never had keys from it. blocked: they couldn't be downloaded."""
+        last run from the web UI, some servers never had keys from it, or some set their own key settings. blocked:
+        they couldn't be downloaded, or there are none at all and no server sets its own (no_keys)."""
         found = key_set(config, reuse)
         data = found.json()
         own = own_key_settings(config)
-        if found.error or not found.keys:
+        # No keys here: the playbook stops at its check that there are keys, for every server unless some set
+        # their own (they may have keys; the others would stop at that check).
+        none_here = not found.error and not found.keys
+        if found.error or (none_here and not own):
             # The playbook would stop: at the same download, or at its check that there are keys to install.
-            data.update(warnings={"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None},
-                        confirm=False, blocked=True, no_keys=not found.error)
+            data.update(warnings={"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
+                                  "none_for_others": False},
+                        confirm=False, blocked=True, no_keys=none_here)
             return data
         current = set(found.fingerprints)
         known = server_keys()
         changed, unknown, added, removed = [], [], set(), set()
         for server in config.servers:
             name = str(server["name"])
-            if name in own:
+            if name in own or none_here:
                 continue
             record = known.get(name)
             if record is None:
@@ -1910,10 +1939,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 added |= current - had
                 removed |= had - current
         warnings = {
-            "no_github_keys": bool(found.github_user) and found.downloaded == 0,
+            "no_github_keys": bool(found.github_user) and found.downloaded == 0 and not none_here,
             "changed": {"servers": changed, "added": sorted(added), "removed": sorted(removed)} if changed else None,
             "unknown": unknown or None,
             "own_settings": own or None,
+            "none_for_others": none_here,  # the servers without their own settings would get no keys
         }
         data.update(warnings=warnings, confirm=any(warnings.values()), blocked=False, no_keys=False)
         return data
