@@ -170,7 +170,9 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
             The admin user's <code>authorized_keys</code> on the servers end up holding exactly these keys
             (<code>ssh_keys_exclusive</code> removes any other).
           </p>
-          {problem && !warnings.no_github_keys ? <Notice notice={{ kind: "warning", message: problem }} /> : null}
+          {problem && !warnings.no_github_keys && !warnings.none_for_others ? (
+            <Notice notice={{ kind: "warning", message: problem }} />
+          ) : null}
           {keys.keys.length ? <KeysTable keys={keys} id="run-keys" /> : null}
           <div id="run-keys-warnings">
             {warnings.no_github_keys ? (
@@ -200,6 +202,16 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
             {warnings.own_settings ? (
               <Notice notice={{ kind: "warning", message: ownSettingsText(warnings.own_settings) }} />
             ) : null}
+            {warnings.none_for_others ? (
+              <Notice notice={{ kind: "warning", message: "There are no SSH keys here for the other servers: those " +
+                "without their own key settings would get no keys, and the playbook stops for them at its check " +
+                "that there are keys." }}>
+                <p>
+                  Enter a GitHub user or extra keys on the <Link href="/defaults">Defaults page</Link>, or authorize
+                  the web UI's own key there.
+                </p>
+              </Notice>
+            ) : null}
           </div>
           {keys.confirm && !check ? (
             <>
@@ -219,11 +231,12 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
   );
 }
 
-// The servers whose own host_vars or Kubernetes cluster groups set the SSH key variables: the playbook uses theirs.
+// The servers whose own host_vars or inventory groups (their entry, a Kubernetes cluster's group) set the SSH key
+// variables: the playbook uses theirs.
 function ownSettingsText(names: string[]): string {
   const one = names.length === 1;
   return `${plural(names.length, "server sets its", "servers set their")} own SSH key settings (${names.join(", ")}), ${
-    ""}in host_vars or in ${one ? "its" : "their"} Kubernetes cluster's groups: the keys shown don't apply to ${
+    ""}in host_vars or in the inventory's groups: the keys shown don't apply to ${
     one ? "it" : "them"}, and the web UI doesn't remember the keys ${one ? "it gets" : "they get"}.`;
 }
 

@@ -839,13 +839,27 @@ describe("the run page", () => {
     expect(screen.queryByLabelText("These are my keys")).toBeNull();
   });
 
+  it("says the other servers get no keys when only some servers set their own", async () => {
+    const some = { ...fixtures.runKeys, keys: [], sources: [], github_user: "", url: "", downloaded: null,
+      warnings: { no_github_keys: false, changed: null, unknown: null, own_settings: ["web-01"], none_for_others: true } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: some }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\)/)).toBeTruthy();
+    expect(screen.getByText(/those without their own key settings would get no keys/)).toBeTruthy();
+    expect(screen.queryByText(/No keys: enter a GitHub user/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+  });
+
   it("names the servers with their own SSH key settings", async () => {
     const own = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"] } };
     new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: own }) });
     renderAt("/run");
     await loaded();
     await userEvent.click(screen.getByLabelText("baseline"));
-    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\), in host_vars or in its Kubernetes cluster's groups: the keys shown don't apply to it/)).toBeTruthy();
+    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\), in host_vars or in the inventory's groups: the keys shown don't apply to it/)).toBeTruthy();
     cleanup();
     new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...own, warnings: { ...own.warnings, own_settings: ["web-01", "db-01"] } } }) });
     renderAt("/run");

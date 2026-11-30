@@ -142,6 +142,15 @@ describe("pages with errors", () => {
     await screen.findByText(/sets its own SSH key settings/);
     checkStructure(document.body, "/run with a server's own key settings");
     await checkAxe("/run with a server's own key settings");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, keys: [], sources: [],
+      warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"], none_for_others: true } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    await screen.findByText(/would get no keys/);
+    checkStructure(document.body, "/run with keys only from a server's own settings");
+    await checkAxe("/run with keys only from a server's own settings");
   });
 
   it("the Defaults page with the keys a Save changed", async () => {

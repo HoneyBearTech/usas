@@ -64,6 +64,7 @@ export const runKeys: RunKeys = {
     changed: { servers: ["web-01"], added: ["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"], removed: ["SHA256:oldKey1"] },
     unknown: ["db-01"],
     own_settings: null,
+    none_for_others: false,
   },
   confirm: true,
   blocked: false,
