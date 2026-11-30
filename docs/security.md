@@ -284,15 +284,19 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   downloads again at that moment, and a setting saved while it downloads them refuses the run, so the keys
   checked are the keys the run installs. Which servers set their own key settings is asked of Ansible itself:
   `ansible-inventory` reads the saved inventory as a run does (with the Vault password file, never the password
-  on its command line), `group_vars` and `host_vars` included, and a server whose key settings end up other than
+  on its command line), `group_vars` and `host_vars` included, next to the inventory and next to the playbooks,
+  through links as Ansible follows them, and a server whose key settings end up other than
   all's is named, needs the tick, and is never remembered. all's own, as Ansible reads them, are compared with
   the Defaults page's too: a file in `group_vars/all/` outranks them, and if it sets a key setting to something
   else, the page says so for every server (naming the variables, never their values), a real run needs the tick,
   and nothing is remembered for it. Its answer can hold the Vault's values decrypted: it is read in memory only, all that is kept is
   which key settings each server sets, and neither the answer nor what `ansible-inventory` prints about an error
-  reaches a page, the audit log or the web UI's log. If it fails, takes longer than 30 seconds or answers
-  something unreadable, the page says it couldn't check, a real run needs the tick, and nothing is remembered for
-  that run. The web UI keeps each server's fingerprints from its last successful run in
+  reaches a page, the audit log or the web UI's log. If it fails, takes longer than 30 seconds, answers
+  something unreadable or more than 32 MB, or a file it would read can't be read, the page says it couldn't
+  check, a real run needs the tick, and nothing is remembered for that run. Whatever it started is ended when it
+  fails or times out. Files that aren't regular files (a FIFO, a socket, a device) are never opened, so they
+  can't hold the check up. The tick covers which servers the keys apply to: a change to that after the page
+  showed it refuses the run. The web UI keeps each server's fingerprints from its last successful run in
   `/data/keys/servers.json` (`0600`): no key material and no comments, and the Keys URL without a user name,
   password, query or fragment (which may hold a token), as the pages show it. The status API, the audit log and the
   web UI's log get no keys, fingerprints or comments; the audit log notes only that the keys were confirmed,

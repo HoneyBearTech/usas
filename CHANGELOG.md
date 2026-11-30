@@ -16,7 +16,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   `provision`, warns when the GitHub account has no keys, when they differ from the keys the servers got at
   their last run from the web UI, and when servers never had keys from it, and then needs a tick in
   **These are my keys** before a real run (check runs don't). It names the servers that set their own key
-  settings anywhere in the inventory (on their entry, in any group they are in, in `group_vars` or `host_vars`),
+  settings anywhere in the inventory (on their entry, in any group they are in, in `group_vars` or `host_vars`,
+  next to the inventory or the playbooks),
   as `ansible-inventory` reads it, which the keys shown don't apply to, and warns when a `group_vars/all/` file
   gives every server key settings other than the Defaults page's; if that can't be checked, the page says so and
   a real run needs the tick. A typo that names

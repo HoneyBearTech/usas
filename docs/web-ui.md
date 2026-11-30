@@ -340,20 +340,26 @@ The overview lists the steps and whether each is done.
    keys or the UI's own would be left), when they differ from the keys the servers got at their last run from
    the web UI (with the fingerprints added and removed, and which servers), and when some servers never had
    keys from the web UI (the first time, every server). It also names the servers that set their own SSH key
-   settings (`github_user`, `github_keys_url`, `admin_extra_ssh_keys`, `ssh_keys_exclusive` or
-   `authorize_ui_key`) anywhere but the Defaults page: on the server's entry in the inventory, in a group it is
-   in (each Kubernetes cluster included), in `group_vars/<group>` or in `host_vars/<server>`. The playbook uses
+   settings (`github_user`, `github_keys_url`, `admin_extra_ssh_keys`, `ssh_keys_exclusive`, `authorize_ui_key`
+   or `webui_authorize_ui_key`) anywhere but the Defaults page: on the server's entry in the inventory, in a
+   group it is in (each Kubernetes cluster included), in `group_vars/<group>` or in `host_vars/<server>`, next
+   to the inventory or next to the playbooks (`playbooks/group_vars/`, `playbooks/host_vars/`, which outrank
+   the inventory's; the project ships none). Linked files and folders count, as Ansible follows them. The playbook uses
    theirs, so the keys shown don't apply to them, and the web UI never remembers what they get. The web UI asks
    `ansible-inventory` which servers these are, so it reads the inventory exactly as a run does: a setting that
    ends up the same as all's (because it repeats it, or because `group_vars/all` overrides it) doesn't count.
    A file in `group_vars/all/` outranks the Defaults page for every server: if it sets one of these variables to
    something other than the Defaults page's, the page warns that the inventory's own settings for every server
    differ from the Defaults page's, naming the variables; the keys shown then apply to no server, a real run
-   needs the tick, and nothing is remembered for it. (Ansible doesn't read a `group_vars/all.yml` file beside
-   the `group_vars/all/` folder, which holds the Vault.) The answer is reused until a file in the inventory folder or the Vault password file changes,
-   and asked again when a run starts. If `ansible-inventory` fails or takes longer than 30 seconds, the page says
-   it couldn't check which servers set their own, a real run needs the tick, nothing is remembered for that run,
-   and **Try again** asks again. With a
+   needs the tick, and nothing is remembered for it; `playbooks/group_vars/all` counts the same way. (Ansible
+   doesn't read a `group_vars/all.yml` file beside the `group_vars/all/` folder, which holds the Vault.) The
+   answer is reused until a file it depends on changes (in the inventory folder, the playbooks' `group_vars/`
+   and `host_vars/`, or the Vault password file), and asked again when a run starts. If `ansible-inventory`
+   fails, takes longer than 30 seconds or answers more than 32 MB, or one of those files can't be read, the
+   page says it couldn't check which servers set their own, a real run needs the tick, nothing is remembered
+   for that run, and **Try again** asks again. The tick covers which servers the keys apply to as well: if that
+   changes between showing the page and starting the run, the run is refused and the page shows the new
+   warnings. With a
    warning, a real run needs a tick in **These are my keys**: the server downloads the keys again when the run
    starts and refuses it, showing the new keys, if they aren't the ones you ticked for, or if a setting was
    saved while it downloaded them. Check runs never need the tick. If the keys can't be downloaded while a
