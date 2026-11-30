@@ -154,6 +154,12 @@ def update_options(form: dict[str, str]) -> dict[str, str]:
     return options
 
 
+def installs_keys(tags: list[str]) -> bool:
+    """Whether a baseline run with these tags writes the admin user's authorized_keys: every role (no tags), or the
+    common role or its ssh_keys part."""
+    return not tags or bool({"common", "ssh_keys"} & set(tags))
+
+
 def preset_tags(preset: str, custom: list[str]) -> list[str]:
     if preset not in PRESETS:
         raise PlanProblem({"preset": "Choose what to run."})
@@ -353,7 +359,7 @@ def build(rows: dict[int, dict[str, Any]], selected: list[int], form: dict[str, 
         raise PlanProblem({"selection": f"Select at most {MAX_HOSTS} VMs for one run."})
     static_names = {str(s["name"]) for s in servers}
     static_addresses = {str(s.get("ansible_host")): str(s["name"]) for s in servers if s.get("ansible_host")}
-    removes_keys = not updates and (not tags or bool({"common", "ssh_keys"} & set(tags)))
+    removes_keys = not updates and installs_keys(tags)
     if settings.ssh_keys_exclusive and not settings.ui_key_authorized and removes_keys:
         errors["selection"] = ("The web UI's own key would be removed from the VMs (ssh_keys_exclusive), locking it "
                                "out: tick 'Authorize the UI's key' on the Defaults page first.")

@@ -1,5 +1,5 @@
-"""Checks against outside systems: the Proxmox API (test connection, the VMs page) and the GitHub keys
-(preview)."""
+"""Checks against outside systems: the Proxmox API (test connection, the VMs page) and the admin user's SSH keys
+(GitHub's keys file, or another keys URL)."""
 
 import hashlib
 import ipaddress
@@ -11,6 +11,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -117,27 +118,172 @@ def keys_url(template: str, github_user: str) -> str:
     return template.replace("{{ github_user }}", github_user)
 
 
-def preview_keys(url: str) -> list[dict[str, str]]:
-    """The keys the roles would install from url: lines that start with a key type, as the roles filter them."""
-    if not re.match(r"^https?://", url):
-        raise RemoteProblem("The keys URL must start with https://.")
+# --- The admin user's SSH keys, as roles/common/tasks/ssh_keys.yml collects them -------------------------------
+
+KEYS_TIMEOUT = TIMEOUT  # for the whole download, redirects included
+MAX_REDIRECTS = 3
+KEYS_TTL = 60  # a good download may be shown again for this long (never to start a run)
+KEY_LINE = re.compile(r"^(ssh-|ecdsa-|sk-)")
+REDIRECTS = (301, 302, 303, 307, 308)
+# Where each key comes from: the download (GitHub's account, or another keys URL), the web UI's own key (when it
+# is authorized onto the servers) and the extra keys, in the order the playbook lists them.
+SOURCES = ("github", "url", "ui", "extra")
+
+
+def key_lines(text: str) -> list[str]:
+    """The lines the role keeps: split on every line break, trimmed, those that start with a key type."""
+    return [line.strip() for line in text.splitlines() if KEY_LINE.match(line.strip())]
+
+
+def _host(url: str) -> str:
     try:
-        response = requests.get(url, timeout=TIMEOUT, stream=True)
-        if response.status_code == 404:
-            raise RemoteProblem("No such GitHub user.")
-        response.raise_for_status()
-        body = response.raw.read(MAX_KEYS_BYTES + 1, decode_content=True)
-    except requests.exceptions.RequestException as exc:
-        raise RemoteProblem(f"Couldn't fetch the keys: {exc.__class__.__name__}.") from None
-    if len(body) > MAX_KEYS_BYTES:
-        raise RemoteProblem("The keys file is too large.")
+        return urlsplit(url).hostname or url
+    except ValueError:
+        return url
+
+
+def download_keys(url: str) -> str:
+    """The keys file at url, as the role's uri task fetches it: http:// works for a mirror on your own network,
+    redirects are followed only to https:// addresses (at most MAX_REDIRECTS), at most MAX_KEYS_BYTES within
+    KEYS_TIMEOUT seconds. Raises RemoteProblem with a message for the user."""
+    if not re.match(r"^https?://", url):
+        raise RemoteProblem("The keys URL must start with https:// (or http:// for a mirror on your own network).")
+    deadline = time.monotonic() + KEYS_TIMEOUT
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        host = _host(current)
+        left = max(0.1, deadline - time.monotonic())
+        try:
+            response = requests.get(current, timeout=left, stream=True, allow_redirects=False)
+        except requests.exceptions.SSLError:
+            raise RemoteProblem(f"The TLS certificate of {host} couldn't be verified.") from None
+        except requests.exceptions.Timeout:
+            raise RemoteProblem(f"{host} didn't answer within {KEYS_TIMEOUT:g} seconds.") from None
+        except requests.exceptions.ConnectionError:
+            raise RemoteProblem(f"Couldn't connect to {host}. Check the network and the keys URL.") from None
+        except requests.exceptions.RequestException as exc:
+            raise RemoteProblem(f"Couldn't fetch the keys from {host}: {exc.__class__.__name__}.") from None
+        try:
+            if response.status_code in REDIRECTS:
+                target = urljoin(current, response.headers.get("location") or "")
+                if not target.startswith("https://"):
+                    raise RemoteProblem(f"{host} redirects the download to an address that isn't https://, which "
+                                        "isn't followed.")
+                current = target
+                continue
+            return _keys_body(response, host, deadline)
+        finally:
+            response.close()
+    raise RemoteProblem(f"The keys URL redirects more than {MAX_REDIRECTS} times.")
+
+
+def _keys_body(response: requests.Response, host: str, deadline: float) -> str:
+    status = response.status_code
+    if status == 404:
+        raise RemoteProblem("No such GitHub user." if host == "github.com" else f"{host} has no keys file there "
+                                                                                 "(HTTP 404).")
+    if status == 429:
+        raise RemoteProblem(f"{host} answered “too many requests” (HTTP 429): wait a few minutes, then try again.")
+    if status == 403:
+        raise RemoteProblem(f"{host} refused the download (HTTP 403), as GitHub does after too many requests: wait "
+                            "a few minutes, then try again.")
+    if not 200 <= status < 300:
+        raise RemoteProblem(f"{host} answered with HTTP {status}.")
+    body, size = [], 0
+    try:
+        for chunk in response.iter_content(8192):
+            size += len(chunk)
+            if size > MAX_KEYS_BYTES:
+                raise RemoteProblem("The keys file is too large.")
+            if time.monotonic() > deadline:
+                raise RemoteProblem(f"{host} didn't send the keys within {KEYS_TIMEOUT:g} seconds.")
+            body.append(chunk)
+    except requests.exceptions.RequestException:
+        raise RemoteProblem(f"The download from {host} broke off.") from None
+    return b"".join(body).decode("utf-8", "replace")
+
+
+class KeyFetcher:
+    """Downloads the keys files. A good download may be reused for KEYS_TTL seconds when only shown (reuse=True);
+    a failed one never is, and drops what was kept."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._kept: dict[str, tuple[float, str]] = {}
+
+    def body(self, url: str, reuse: bool) -> str:
+        if reuse:
+            with self._lock:
+                hit = self._kept.get(url)
+            if hit is not None and self.clock() - hit[0] <= KEYS_TTL:
+                return hit[1]
+        try:
+            text = download_keys(url)
+        except RemoteProblem:
+            with self._lock:
+                self._kept.pop(url, None)
+            raise
+        with self._lock:
+            self._kept = {u: v for u, v in self._kept.items() if self.clock() - v[0] <= KEYS_TTL}
+            self._kept[url] = (self.clock(), text)
+        return text
+
+
+@dataclass
+class KeySet:
+    """The keys the playbook would install for the admin user, each once, or why they couldn't be downloaded."""
+
+    keys: list[dict[str, str]]  # type, fingerprint, comment and source (SOURCES)
+    github_user: str
+    url: str  # the keys URL it downloads from; "" without a GitHub user (nothing is downloaded)
+    downloaded: int | None  # how many keys the download had; None if nothing was downloaded
+    error: str = ""
+
+    @property
+    def fingerprints(self) -> list[str]:
+        return sorted({k["fingerprint"] for k in self.keys})
+
+    @property
+    def digest(self) -> str:
+        """Names the set of keys: the same keys (by fingerprint) give the same digest."""
+        return hashlib.sha256("\n".join(self.fingerprints).encode()).hexdigest()[:32]
+
+    @property
+    def sources(self) -> list[str]:
+        found = {k["source"] for k in self.keys}
+        return [s for s in SOURCES if s in found]
+
+    def json(self) -> dict[str, Any]:
+        return {"keys": self.keys, "github_user": self.github_user, "url": self.url, "downloaded": self.downloaded,
+                "error": self.error, "sources": self.sources, "digest": self.digest}
+
+
+def authorized_keys(fetcher: KeyFetcher, github_user: str, url_template: str, extra_keys: list[str],
+                    ui_key: str = "", reuse: bool = False) -> KeySet:
+    """The keys roles/common/tasks/ssh_keys.yml would install: the keys file of github_user (none without one),
+    then admin_extra_ssh_keys as the web UI writes it (its own key first, when authorized), each key once by its
+    type and key material, the later entry winning (its comment is kept)."""
+    url = keys_url(url_template, github_user) if github_user else ""
+    downloaded: list[str] = []
+    if github_user:
+        try:
+            downloaded = key_lines(fetcher.body(url, reuse))
+        except RemoteProblem as exc:
+            return KeySet([], github_user, url, None, exc.message)
+    source = "github" if _host(url) == "github.com" else "url"
+    listed = [(line, source) for line in downloaded]
+    listed += [(line, "ui") for line in key_lines(ui_key)]
+    listed += [(line, "extra") for line in key_lines("\n".join(extra_keys))]
+    unique: dict[str, tuple[str, str]] = {}
+    for line, where in listed:
+        unique[" ".join(line.split()[:2])] = (line, where)
     keys = []
-    for line in body.decode("utf-8", "replace").splitlines():
-        if re.match(r"^(ssh-|ecdsa-|sk-)", line.strip()):
-            described = describe_public_key(line)
-            if described:
-                keys.append(described)
-    return keys
+    for line, where in unique.values():
+        described = describe_public_key(line)
+        if described:
+            keys.append({**described, "source": where})
+    return KeySet(keys, github_user, url, len(downloaded) if github_user else None)
 
 
 # --- The VMs page: a read-only view of the cluster's VMs ------------------------------------------------------

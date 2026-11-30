@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from usas_web import remote
 from usas_web.config import from_env
 from usas_web.main import create_app
+from usas_web.remote import RemoteProblem
 
 REPO = Path(__file__).resolve().parents[2]
 PASSWORD = "correct horse battery staple"
@@ -18,6 +20,35 @@ def csrf(c) -> str:
     return c.get("/api/session").json()["csrf"]
 
 
+# The key GitHub has for octocat in the tests, and its fingerprint.
+GITHUB_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl octocat@laptop"
+GITHUB_FINGERPRINT = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
+EXTRA_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA0qgVgtR4QH+3yCHmqV+jYlcGGDXNLnKEg5ggnd8WCn"
+
+
+class KeysServer:
+    """Stands in for every keys URL (GitHub's included), so no test downloads from the internet: answers with body,
+    or fails with error, and records each URL asked for."""
+
+    def __init__(self):
+        self.body = GITHUB_KEY + "\n"
+        self.error = ""
+        self.urls: list[str] = []
+
+    def __call__(self, url: str) -> str:
+        self.urls.append(url)
+        if self.error:
+            raise RemoteProblem(self.error)
+        return self.body
+
+
+@pytest.fixture(autouse=True)
+def keys_server(monkeypatch):
+    server = KeysServer()
+    monkeypatch.setattr(remote, "download_keys", server)
+    return server
+
+
 @pytest.fixture
 def settings(tmp_path):
     return from_env({"USAS_PROJECT_DIR": str(REPO), "USAS_DATA_DIR": str(tmp_path / "data")})
@@ -25,12 +56,16 @@ def settings(tmp_path):
 
 @pytest.fixture
 def fake_ansible(tmp_path):
-    """A stand-in for ansible-playbook: prints its arguments, a secret and a few lines, then exits."""
+    """A stand-in for ansible-playbook: prints its arguments, a secret and a few lines, then exits. FAKE_HOSTS (JSON)
+    is the per-host results it writes, as the summary callback would."""
     script = tmp_path / "ansible-playbook"
     script.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
-        import os, sys, time
+        import json, os, sys, time
         print("ARGS", " ".join(sys.argv[1:]), flush=True)
+        if os.environ.get("FAKE_HOSTS"):
+            with open(os.environ["USAS_SUMMARY_FILE"], "w") as fh:
+                json.dump({{"finished": True, "hosts": json.loads(os.environ["FAKE_HOSTS"])}}, fh)
         print("SECRET {TOKEN_SECRET}", flush=True)
         print("CA", os.environ.get("SSL_CERT_FILE", "none"), flush=True)
         delay = float(os.environ.get("FAKE_DELAY", "0"))
@@ -102,3 +137,8 @@ def configure(c, servers=1):
         rows.update({f"servers-{i}-name": f"web-{i:02d}", f"servers-{i}-ansible_host": f"10.0.0.{10 + i}",
                      f"servers-{i}-pve_vmid": str(4000 + i), f"servers-{i}-firewall_ports": "443/tcp"})
     assert post(c, "/servers", rows).status_code == 200
+
+
+def keys_ticked(c) -> dict[str, str]:
+    """What the Run page sends for a real run that writes the SSH keys, after ticking "These are my keys"."""
+    return {"keys_confirm": "on", "keys_digest": c.get("/api/run").json()["keys"]["digest"]}

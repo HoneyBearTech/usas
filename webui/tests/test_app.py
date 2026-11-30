@@ -3,6 +3,7 @@
 import importlib
 import json
 import re
+import stat
 import time
 from dataclasses import replace
 
@@ -17,6 +18,9 @@ from usas_web.store import dump_yaml, load_yaml, write_private
 
 from .conftest import (
     DEFAULTS,
+    EXTRA_KEY,
+    GITHUB_FINGERPRINT,
+    GITHUB_KEY,
     HARDENING,
     PASSWORD,
     PROXMOX,
@@ -24,6 +28,7 @@ from .conftest import (
     TOKEN_SECRET,
     configure,
     csrf,
+    keys_ticked,
     make_client,
     post,
     sign_up,
@@ -102,7 +107,7 @@ def test_login_never_redirects_elsewhere(ui, target):
 
 def test_login_can_return_to_a_run(ui):
     configure(ui)
-    run_id = post(ui, "/run", {"playbook": "site"}).json()["run"]["id"]
+    run_id = post(ui, "/run", {"playbook": "site", **keys_ticked(ui)}).json()["run"]["id"]
     wait_done(ui, run_id)
     post(ui, "/logout")
     assert ui.get(f"/runs/{run_id}").url.path == "/login"
@@ -470,7 +475,7 @@ def test_proxmox_ca(ui, monkeypatch, settings):
     assert "was removed" in r.json()["message"] and not settings.ca_bundle.exists()
 
 
-def test_defaults_save_and_preview(ui, monkeypatch):
+def test_defaults_save_and_preview(ui, keys_server):
     r = post(ui, "/defaults", {"action": "save", **DEFAULTS})
     assert r.json()["message"] == "Saved the defaults."
     data = get(ui, "/api/defaults").json()
@@ -479,31 +484,66 @@ def test_defaults_save_and_preview(ui, monkeypatch):
     assert "Europe/Berlin" in data["timezones"] and data["ui_key"] == ""
     config = ui.app_state.store.load()
     assert config.values["net_dns"] == ["10.0.0.1", "1.1.1.1"] and config.values["timezone"] == "Europe/Berlin"
-    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl laptop"
-    monkeypatch.setattr(m, "preview_keys", lambda url: [{"type": "ssh-ed25519", "fingerprint": "SHA256:abc",
-                                                         "comment": url}])
+    key = f"{EXTRA_KEY} laptop"
     r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat", "admin_extra_ssh_keys": key,
                                "github_keys_url": "https://github.com/{{ github_user }}.keys"})
-    data = r.json()
-    assert data["preview"][0]["comment"] == "https://github.com/octocat.keys" and data["github_user"] == "octocat"
-    assert data["extra_keys"][0]["comment"] == "laptop" and data["preview_error"] is None
-    monkeypatch.setattr(m, "preview_keys", lambda url: [])
-    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat",
-                               "github_keys_url": "https://github.com/{{ github_user }}.keys"})
-    assert "has no public keys" in r.json()["preview_error"]
-    r = post(ui, "/defaults", {"action": "preview", "github_user": "",
-                               "github_keys_url": "https://github.com/{{ github_user }}.keys"})
-    assert "Enter a GitHub user first" in r.json()["preview_error"]
+    data = r.json()["keys"]
+    assert keys_server.urls[-1] == "https://github.com/octocat.keys" and data["github_user"] == "octocat"
+    assert [(k["comment"], k["source"]) for k in data["keys"]] == [("octocat@laptop", "github"), ("laptop", "extra")]
+    assert data["keys"][0]["fingerprint"] == GITHUB_FINGERPRINT and data["error"] == ""
+    assert data["sources"] == ["github", "extra"] and data["downloaded"] == 1
+    # The keys URL's default when the field is left out, as the inventory leaves it.
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat"})
+    assert keys_server.urls[-1] == "https://github.com/octocat.keys" and r.json()["keys"]["downloaded"] == 1
+    # No keys on GitHub: the extra keys are what the servers would get.
+    keys_server.body = ""
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat", "admin_extra_ssh_keys": key})
+    data = r.json()["keys"]
+    assert data["downloaded"] == 0 and [k["source"] for k in data["keys"]] == ["extra"]
+    # No GitHub user: nothing is downloaded, and the extra keys are enough.
+    asked = len(keys_server.urls)
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "", "admin_extra_ssh_keys": key})
+    data = r.json()["keys"]
+    assert len(keys_server.urls) == asked and data["url"] == "" and data["downloaded"] is None
+    assert [k["comment"] for k in data["keys"]] == ["laptop"]
     r = post(ui, "/defaults", {"action": "preview", "github_user": "not a user"})
     assert r.status_code == 422 and "github_user" in r.json()["errors"]
+    keys_server.error = "No such GitHub user."
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "nobody"})
+    assert r.json()["keys"]["error"] == "No such GitHub user." and r.json()["keys"]["keys"] == []
 
-    def failing(url):
-        raise RemoteProblem("No such GitHub user.")
 
-    monkeypatch.setattr(m, "preview_keys", failing)
-    r = post(ui, "/defaults", {"action": "preview", "github_user": "nobody",
-                               "github_keys_url": "https://github.com/{{ github_user }}.keys"})
-    assert "No such GitHub user" in r.json()["preview_error"]
+def test_defaults_preview_lists_the_ui_key_once(ui, keys_server):
+    ui.app_state.keys.generate()
+    ui_key = ui.app_state.keys.public_key()
+    keys_server.body = f"{GITHUB_KEY}\n{ui_key.rsplit(' ', 1)[0]} published\n"
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat", "authorize_ui_key": "on",
+                               "admin_extra_ssh_keys": f"{GITHUB_KEY.rsplit(' ', 1)[0]} again"})
+    data = r.json()["keys"]
+    # Each key once, by its type and key material; the later entry's comment is kept.
+    assert [(k["comment"], k["source"]) for k in data["keys"]] == [
+        ("again", "extra"), ("ubuntu-server-auto-setup-webui", "ui")]
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat"})  # not authorized onto the servers
+    assert [k["source"] for k in r.json()["keys"]["keys"]] == ["github", "github"]
+
+
+def test_defaults_save_shows_the_keys_when_they_change(ui, keys_server):
+    r = post(ui, "/defaults", {"action": "save", **DEFAULTS})
+    assert r.json()["keys"]["keys"][0]["fingerprint"] == GITHUB_FINGERPRINT
+    asked = len(keys_server.urls)
+    # The same keys settings: nothing to show, nothing downloaded.
+    r = post(ui, "/defaults", {"action": "save", **DEFAULTS, "timezone": "Etc/UTC"})
+    assert "keys" not in r.json() and len(keys_server.urls) == asked
+    r = post(ui, "/defaults", {"action": "save", **DEFAULTS, "admin_extra_ssh_keys": f"{EXTRA_KEY} laptop"})
+    assert [k["source"] for k in r.json()["keys"]["keys"]] == ["github", "extra"]
+    assert len(keys_server.urls) == asked  # the download of a moment ago is shown again
+    # A download that fails doesn't fail the Save: the reply says why.
+    keys_server.error = "github.com answered “too many requests” (HTTP 429): wait a few minutes, then try again."
+    r = post(ui, "/defaults", {"action": "save", **DEFAULTS, "github_user": "octocat2"})
+    assert r.status_code == 200 and r.json()["message"] == "Saved the defaults."
+    assert "HTTP 429" in r.json()["keys"]["error"] and ui.app_state.store.load().values["github_user"] == "octocat2"
+    r = post(ui, "/defaults", {"action": "save", **DEFAULTS, "github_keys_url": "http://mirror.lan/{{ github_user }}"})
+    assert keys_server.urls[-1] == "http://mirror.lan/octocat"
 
 
 def test_defaults_errors(ui):
@@ -1159,10 +1199,11 @@ def test_run_page_data(ui):
                                                      "updates-check", "updates"]
     assert data["playbooks"][4] == {"key": "keys", "playbook": "playbooks/baseline.yml",
                                     "description": "Re-sync the admin user's SSH keys only",
-                                    "extra": ["--tags", "ssh_keys"]}
+                                    "extra": ["--tags", "ssh_keys"], "writes_keys": True}
     assert data["playbooks"][5] == {"key": "updates-check", "playbook": "playbooks/updates.yml",
                                     "description": "List each server's pending updates, changing nothing",
-                                    "extra": ["--check"]}
+                                    "extra": ["--check"], "writes_keys": False}
+    assert [p["key"] for p in data["playbooks"] if p["writes_keys"]] == ["provision", "baseline", "site", "keys"]
     assert "all" in data["names"] and data["current_run"] is None and len(data["steps"]) == 5
 
 
@@ -1220,7 +1261,7 @@ def test_run_uses_the_ca_bundle(ui):
 def test_stop_a_run(ui):
     configure(ui)
     ui.app_state.settings.run_env["FAKE_DELAY"] = "30"
-    run_id = post(ui, "/run", {"playbook": "site"}).json()["run"]["id"]
+    run_id = post(ui, "/run", {"playbook": "site", **keys_ticked(ui)}).json()["run"]["id"]
     data = get(ui, "/api/run").json()
     assert data["current_run"]["id"] == run_id and data["current_run"]["status"] == "running"
     assert get(ui, "/api/overview").json()["current_run"]["id"] == run_id
@@ -1237,7 +1278,7 @@ def test_stop_a_run(ui):
 
 def test_runs_need_sign_in(ui):
     configure(ui)
-    run_id = post(ui, "/run", {"playbook": "site"}).json()["run"]["id"]
+    run_id = post(ui, "/run", {"playbook": "site", **keys_ticked(ui)}).json()["run"]["id"]
     wait_done(ui, run_id)
     post(ui, "/logout")
     for path in (f"/runs/{run_id}", f"/runs/{run_id}/log", f"/runs/{run_id}/stream", "/ssh/id_ed25519.pub"):
@@ -1680,7 +1721,7 @@ def test_apply_refused_while_another_runs_and_for_unknown_runs(ui, monkeypatch):
     r = post(ui, "/vms/apply", {"run_id": "nope", "confirm": "on"})
     assert r.status_code == 422 and "started from the VMs page" in r.json()["error"]
     ui.app_state.runner.settings.run_env["FAKE_DELAY"] = "5"
-    other = post(ui, "/run", {"playbook": "keys"}).json()["run"]
+    other = post(ui, "/run", {"playbook": "keys", **keys_ticked(ui)}).json()["run"]
     r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
     assert r.status_code == 422 and "Another run" in r.json()["error"]
     ui.app_state.runner.stop(other["id"])
@@ -1932,3 +1973,213 @@ def test_a_scheduled_apply_checks_first_and_installs_only_when_nothing_surprises
     ui.app_state.keys.forget("usas-pve-101")
     assert sched.run(ui.app_state.schedules.load()[0], "manual-3") == ""
     assert ui.app_state.schedules.load()[0].last_outcome.startswith("Refused: Trust VM 101")
+
+
+# --- The SSH keys a run installs: shown, confirmed, and remembered per server -----------------------------------
+
+OTHER_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXvN4hTFWhqcLvuKq0xEuTCHUoOfNUzvN0MXnXT1uSb"
+REACHED = {"ok": 3, "changed": 1, "failed": 0, "unreachable": 0}
+
+
+def run_keys(ui):
+    return get(ui, "/api/run").json()["keys"]
+
+
+def keys_run(ui, monkeypatch, playbook="keys", hosts=None, tick=True, **form):
+    """Starts a real run (ticking "These are my keys" if tick), with the per-host results hosts (all servers
+    reached by default), and waits until it ended and its keys were recorded."""
+    names = [s["name"] for s in ui.app_state.store.load().servers]
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS",
+                        json.dumps(hosts if hosts is not None else {n: REACHED for n in names}))
+    r = post(ui, "/run", {"playbook": playbook, **(keys_ticked(ui) if tick else {}), **form})
+    assert r.status_code == 200, r.text
+    return recorded(ui, r.json()["run"]["id"])
+
+
+def recorded(ui, run_id):
+    run = wait_done(ui, run_id)
+    deadline = time.time() + 10
+    while run_id in ui.app_state.pending_keys and time.time() < deadline:
+        time.sleep(0.02)
+    return run
+
+
+def a_minute_later(ui):
+    """The downloads kept to show the keys again are older than a minute now."""
+    fetcher = ui.app_state.key_fetcher
+    later = fetcher.clock() + 61
+    fetcher.clock = lambda: later
+
+
+def server_keys(ui):
+    path = ui.app_state.settings.server_keys_file
+    return json.loads(path.read_text())["servers"] if path.exists() else {}
+
+
+def test_the_run_page_shows_the_keys_and_every_new_server_needs_a_look(ui):
+    configure(ui, servers=2)
+    keys = run_keys(ui)
+    assert [(k["type"], k["fingerprint"], k["comment"], k["source"]) for k in keys["keys"]] == [
+        ("ssh-ed25519", GITHUB_FINGERPRINT, "octocat@laptop", "github")]
+    assert keys["github_user"] == "octocat" and keys["url"] == "https://github.com/octocat.keys"
+    # The first time, no server has had keys from the web UI.
+    assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"]}
+    assert keys["confirm"] is True and keys["blocked"] is False
+
+
+def test_a_real_key_run_needs_the_tick_for_the_keys_shown(ui, monkeypatch, keys_server):
+    configure(ui)
+    digest = run_keys(ui)["digest"]
+    asked = len(keys_server.urls)
+    r = post(ui, "/run", {"playbook": "baseline"})
+    assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
+    assert r.json()["keys"]["keys"][0]["fingerprint"] == GITHUB_FINGERPRINT
+    assert len(keys_server.urls) == asked + 1  # the start of a run always downloads again
+    # The keys changed after the page showed them: refused, with the new keys to look at.
+    keys_server.body = f"{OTHER_KEY} new\n"
+    r = post(ui, "/run", {"playbook": "baseline", "keys_confirm": "on", "keys_digest": digest})
+    assert r.status_code == 409 and "changed since the page showed them" in r.json()["error"]
+    assert [k["comment"] for k in r.json()["keys"]["keys"]] == ["new"]
+    assert ui.app_state.runner.history() == []
+    # Check runs change nothing on the servers: no tick.
+    r = post(ui, "/run", {"playbook": "baseline", "check": "on"})
+    assert r.status_code == 200
+    recorded(ui, r.json()["run"]["id"])
+    assert server_keys(ui) == {}
+    run = keys_run(ui, monkeypatch, "baseline")
+    assert run.status == "succeeded"
+    # The audit log notes the confirmation, with no keys, fingerprints or comments.
+    confirmed = next(e for e in ui.app_state.audit.entries() if e["event"] == "keys.confirmed")
+    assert confirmed["run"] == run.id and confirmed["playbook"] == "baseline" and confirmed["session"]
+    audit = ui.app_state.audit.read().decode()
+    assert "SHA256:" not in audit and "AAAA" not in audit and "new" not in audit.replace("\"news", "")
+
+
+def test_what_a_successful_run_remembers(ui, monkeypatch):
+    configure(ui, servers=2)
+    run = keys_run(ui, monkeypatch, "site")
+    found = server_keys(ui)
+    assert set(found) == {"web-00", "web-01"}
+    assert found["web-00"] == {"fingerprints": [GITHUB_FINGERPRINT], "github_user": "octocat",
+                               "url": "https://github.com/octocat.keys", "run": run.id, "time": int(run.finished)}
+    path = ui.app_state.settings.server_keys_file
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    text = path.read_text()
+    assert "AAAA" not in text and "octocat@laptop" not in text  # no key material, no comments
+    # The same keys again: nothing to look at, and no tick.
+    assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None}
+    assert run_keys(ui)["confirm"] is False
+    assert keys_run(ui, monkeypatch, "keys", tick=False).status == "succeeded"
+
+
+def test_changed_keys_and_an_account_without_keys_are_warned_about(ui, monkeypatch, keys_server):
+    configure(ui, servers=3)
+    keys_run(ui, monkeypatch, "keys", hosts={"web-00": REACHED, "web-01": REACHED})
+    keys_server.body = f"{OTHER_KEY} desk\n"
+    assert run_keys(ui)["warnings"]["changed"] is None  # the download of a moment ago, shown again
+    a_minute_later(ui)
+    keys = run_keys(ui)
+    other = next(k["fingerprint"] for k in keys["keys"])
+    assert keys["warnings"]["changed"] == {"servers": ["web-00", "web-01"], "added": [other],
+                                           "removed": [GITHUB_FINGERPRINT]}
+    assert keys["warnings"]["unknown"] == ["web-02"] and keys["confirm"]
+    # GitHub has no keys: only the extra keys would be left.
+    keys_server.body = ""
+    a_minute_later(ui)
+    post(ui, "/defaults", {"action": "save", **DEFAULTS, "admin_extra_ssh_keys": f"{EXTRA_KEY} laptop"})
+    keys = get(ui, "/api/run").json()["keys"]
+    assert keys["warnings"]["no_github_keys"] is True and [k["source"] for k in keys["keys"]] == ["extra"]
+
+
+def test_a_limited_run_and_a_failed_server_keep_what_they_had(ui, monkeypatch, keys_server):
+    configure(ui, servers=3)
+    keys_run(ui, monkeypatch, "keys", hosts={n: REACHED for n in ("web-00", "web-01")})
+    first = server_keys(ui)
+    keys_server.body = f"{OTHER_KEY} desk\n"
+    a_minute_later(ui)
+    failed = {**REACHED, "failed": 1}
+    run = keys_run(ui, monkeypatch, "keys", limit="web-00,web-01",
+                   hosts={"web-00": REACHED, "web-01": failed, "pve-1": REACHED})
+    found = server_keys(ui)
+    assert found["web-00"]["run"] == run.id and found["web-00"]["fingerprints"] != first["web-00"]["fingerprints"]
+    assert found["web-01"] == first["web-01"]  # a failure: it keeps what it had
+    assert "web-02" not in found and "pve-1" not in found  # not reached; not a server
+
+
+def test_failed_check_and_provision_runs_remember_nothing(ui, monkeypatch):
+    configure(ui)
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_RC", "2")
+    assert keys_run(ui, monkeypatch, "keys").status == "failed"
+    monkeypatch.delitem(ui.app_state.settings.run_env, "FAKE_RC")
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"web-00": REACHED}))
+    recorded(ui, post(ui, "/run", {"playbook": "keys", "check": "on"}).json()["run"]["id"])
+    # Provisioning puts the keys on the VMs it creates (so it needs the tick), but skips those that exist.
+    assert keys_run(ui, monkeypatch, "provision").status == "succeeded"
+    assert server_keys(ui) == {} and ui.app_state.pending_keys == {}
+
+
+def test_keys_that_cant_be_downloaded_stop_real_key_runs_only(ui, monkeypatch, keys_server):
+    configure(ui)
+    keys_server.error = "github.com answered “too many requests” (HTTP 429): wait a few minutes, then try again."
+    a_minute_later(ui)
+    keys = run_keys(ui)
+    assert keys["blocked"] is True and "HTTP 429" in keys["error"] and keys["keys"] == []
+    for playbook in ("keys", "baseline", "site", "provision"):
+        r = post(ui, "/run", {"playbook": playbook, "keys_confirm": "on", "keys_digest": keys["digest"]})
+        assert r.status_code == 409 and "couldn't be downloaded" in r.json()["error"], playbook
+        assert "try again" in r.json()["error"] and r.json()["keys"]["blocked"]
+    for form in ({"playbook": "keys", "check": "on"}, {"playbook": "build-installer"}):
+        r = post(ui, "/run", form)
+        assert r.status_code == 200, form
+        wait_done(ui, r.json()["run"]["id"])
+    # A failed download is never reused: the next look downloads again.
+    keys_server.error = ""
+    assert run_keys(ui)["blocked"] is False
+
+
+def test_without_a_github_user_nothing_is_downloaded(ui, monkeypatch, keys_server):
+    configure(ui)
+    post(ui, "/defaults", {"action": "save", **DEFAULTS, "github_user": "", "admin_extra_ssh_keys": EXTRA_KEY})
+    keys_server.error = "should not be asked"
+    asked = len(keys_server.urls)
+    keys = run_keys(ui)
+    assert not keys["blocked"] and keys["url"] == "" and [k["source"] for k in keys["keys"]] == ["extra"]
+    assert keys_run(ui, monkeypatch, "keys").status == "succeeded"
+    assert len(keys_server.urls) == asked and server_keys(ui)["web-00"]["github_user"] == ""
+
+
+def test_a_vms_page_run_that_installs_keys_is_remembered(ui, monkeypatch, keys_server):
+    check = checked(ui, monkeypatch)  # the "SSH keys only" preset, for vm-101
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"vm-101": REACHED}))
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    real = recorded(ui, r.json()["run"]["id"])
+    assert server_keys(ui)["vm-101"]["run"] == real.id
+    assert server_keys(ui)["vm-101"]["fingerprints"] == sorted(
+        k["fingerprint"] for k in run_keys(ui)["keys"])
+
+
+def test_a_vms_page_run_goes_ahead_when_the_keys_cant_be_downloaded(ui, monkeypatch, keys_server):
+    check = checked(ui, monkeypatch)
+    keys_server.error = "Couldn't connect to github.com. Check the network and the keys URL."
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"vm-101": REACHED}))
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    assert r.status_code == 200
+    assert recorded(ui, r.json()["run"]["id"]).status == "succeeded" and server_keys(ui) == {}
+
+
+def test_a_vms_page_run_that_doesnt_install_keys_downloads_nothing(ui, monkeypatch, keys_server):
+    configure(ui)
+    ui.app_state.keys.generate()
+    fake_pve(monkeypatch, resources=[{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu",
+                                      "status": "running"}])
+    scan_answers(monkeypatch)
+    post(ui, "/vms/hostkey", {"action": "scan", "vmid": "101", "address": "10.0.0.51"})
+    post(ui, "/vms/hostkey", {"action": "trust", "vmid": "101", "confirm": "on"})
+    reviewed = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "ssh", "vm-101-address": "10.0.0.51",
+                                      "vm-101-user": "ubuntu"}).json()
+    check = finished(ui, post(ui, "/vms/run", {"plan_id": reviewed["plan_id"], "mode": "check"}).json()["run"]["id"])
+    asked = len(keys_server.urls)
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"vm-101": REACHED}))
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    recorded(ui, r.json()["run"]["id"])
+    assert len(keys_server.urls) == asked and server_keys(ui) == {}

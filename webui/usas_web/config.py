@@ -97,6 +97,11 @@ class Settings:
         return urlsplit(self.public_url).hostname or "localhost"
 
     @property
+    def server_keys_file(self) -> Path:
+        """The fingerprints each server got at its last successful run from the web UI (no keys, no comments)."""
+        return self.data_dir / "keys" / "servers.json"
+
+    @property
     def settings_file(self) -> Path:
         """UI-only settings that aren't inventory variables (such as the node's SSH address)."""
         return self.data_dir / "webui.json"

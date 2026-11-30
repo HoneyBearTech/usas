@@ -1,18 +1,34 @@
-"""The Proxmox connection test and the GitHub keys preview, against stand-in HTTP responses."""
+"""The Proxmox connection test against stand-in HTTP responses, and the SSH keys download against a stand-in
+keys server."""
 
+import datetime
 import io
+import ipaddress
+import socket
+import ssl
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
+from certifi import where as certifi_where
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from usas_web import remote
-from usas_web.remote import RemoteProblem, keys_url, preview_keys
+from usas_web.remote import KeyFetcher, RemoteProblem, authorized_keys, key_lines, keys_url
+from usas_web.remote import download_keys as DOWNLOAD  # the real one: conftest stands in for it
 from usas_web.remote import test_proxmox as check_proxmox
 
 from .test_vms import RELEASES
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+OTHER = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA0qgVgtR4QH+3yCHmqV+jYlcGGDXNLnKEg5ggnd8WCn"
+THIRD = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXvN4hTFWhqcLvuKq0xEuTCHUoOfNUzvN0MXnXT1uSb"
+UI = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP5w0Lr6ZTVnLk2k4ZM3mfyaR8i5Qq2yGqjg7hD8Jr6c"
+GITHUB = "https://github.com/{{ github_user }}.keys"
 
 
 class Response:
@@ -83,28 +99,255 @@ def test_keys_url():
     assert keys_url("https://github.com/{{ github_user }}.keys", "octocat") == "https://github.com/octocat.keys"
 
 
-def test_preview_keys_filters_like_the_roles(monkeypatch):
-    body = f"{KEY}\n\n  {KEY} with comment  \nnot-a-key AAAA\nssh-rsa !!!notbase64\n".encode()
-    monkeypatch.setattr(remote.requests, "get", lambda url, **kw: Response(body=body))
-    keys = preview_keys("https://github.com/octocat.keys")
-    assert [k["comment"] for k in keys] == ["", "with comment"]
-    assert keys[0]["fingerprint"].startswith("SHA256:") and keys[0]["type"] == "ssh-ed25519"
+def test_key_lines_filter_like_the_role():
+    body = (f"{KEY}\n\n  {KEY} with comment  \r\nnot-a-key AAAA\n# ssh-rsa commented\n"
+            "sk-ssh-ed25519@openssh.com AAAA x\n")
+    assert key_lines(body) == [KEY, f"{KEY} with comment", "sk-ssh-ed25519@openssh.com AAAA x"]
 
 
-@pytest.mark.parametrize("response,message", [
-    (Response(404), "No such GitHub user"),
-    (Response(500), "Couldn't fetch"),
-    (Response(body=b"x" * (remote.MAX_KEYS_BYTES + 10)), "too large"),
+# --- The keys download, against a stand-in keys server (HTTP and HTTPS on 127.0.0.1) ---------------------------
+
+
+class KeysHandler(BaseHTTPRequestHandler):
+    """/<name>.keys answers with keys, /hop/<n> redirects n times (over HTTPS), /to-http redirects to plain HTTP,
+    /relative redirects to /octocat.keys, /status/<code> answers with code, /slow waits, /big is too large."""
+
+    tls_port = 0
+    plain_port = 0
+    seen: list[str] = []
+
+    def log_message(self, *args):  # quiet
+        pass
+
+    def answer(self, code, body=b"", location=""):
+        self.send_response(code)
+        if location:
+            self.send_header("Location", location)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802 (http.server naming)
+        KeysHandler.seen.append(self.path)
+        path = self.path
+        if path == "/octocat.keys":
+            self.answer(200, f"{KEY} laptop\nnot a key\n{OTHER} desk\n".encode())
+        elif path == "/empty.keys":
+            self.answer(200)
+        elif path.startswith("/hop/"):
+            left = int(path.rsplit("/", 1)[1])
+            target = "/octocat.keys" if left <= 1 else f"/hop/{left - 1}"
+            self.answer(302, location=f"https://127.0.0.1:{self.tls_port}{target}")
+        elif path == "/to-http":
+            self.answer(301, location=f"http://127.0.0.1:{self.plain_port}/octocat.keys")
+        elif path == "/relative":
+            self.answer(307, location="/octocat.keys")
+        elif path.startswith("/status/"):
+            self.answer(int(path.rsplit("/", 1)[1]), b"no")
+        elif path == "/slow":
+            time.sleep(1.5)
+            self.answer(200, KEY.encode())
+        elif path == "/big":
+            self.answer(200, b"x" * (remote.MAX_KEYS_BYTES + 10))
+        else:
+            self.answer(404)
+
+
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):  # a client that gave up (the timeout test)
+        pass
+
+
+def _certificate(directory):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+            .sign(key, hashes.SHA256()))
+    cert_path, key_path = directory / "cert.pem", directory / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    return cert_path, key_path
+
+
+@pytest.fixture(scope="module")
+def stand_in(tmp_path_factory):
+    """The stand-in keys server: its plain and TLS base URLs, and the CA file that trusts its certificate."""
+    cert, key = _certificate(tmp_path_factory.mktemp("keys-tls"))
+    plain = QuietServer(("127.0.0.1", 0), KeysHandler)
+    tls = QuietServer(("127.0.0.1", 0), KeysHandler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    tls.socket = context.wrap_socket(tls.socket, server_side=True)
+    KeysHandler.plain_port, KeysHandler.tls_port = plain.server_address[1], tls.server_address[1]
+    for server in (plain, tls):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield {"http": f"http://127.0.0.1:{plain.server_address[1]}", "https": f"https://127.0.0.1:{tls.server_address[1]}",
+           "ca": str(cert)}
+    for server in (plain, tls):
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def keys_site(stand_in, monkeypatch):
+    """The real download (conftest stands in for it everywhere else), trusting the stand-in's certificate."""
+    monkeypatch.setattr(remote, "download_keys", DOWNLOAD)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", stand_in["ca"])
+    KeysHandler.seen = []
+    return stand_in
+
+
+def test_download_over_http_and_https(keys_site):
+    # A mirror on your own network may answer over plain http.
+    for base in (keys_site["http"], keys_site["https"]):
+        assert key_lines(DOWNLOAD(f"{base}/octocat.keys")) == [f"{KEY} laptop", f"{OTHER} desk"]
+
+
+def test_download_follows_https_redirects_up_to_three(keys_site):
+    assert key_lines(DOWNLOAD(f"{keys_site['https']}/hop/3"))[0] == f"{KEY} laptop"
+    assert KeysHandler.seen == ["/hop/3", "/hop/2", "/hop/1", "/octocat.keys"]
+    assert key_lines(DOWNLOAD(f"{keys_site['https']}/relative"))[0] == f"{KEY} laptop"
+    KeysHandler.seen = []
+    with pytest.raises(RemoteProblem, match="redirects more than 3 times"):
+        DOWNLOAD(f"{keys_site['https']}/hop/4")
+    assert KeysHandler.seen == ["/hop/4", "/hop/3", "/hop/2", "/hop/1"]  # the fourth redirect isn't followed
+
+
+def test_download_doesnt_follow_a_redirect_to_http(keys_site):
+    KeysHandler.seen = []
+    with pytest.raises(RemoteProblem, match="isn't https://"):
+        DOWNLOAD(f"{keys_site['https']}/to-http")
+    assert KeysHandler.seen == ["/to-http"]
+
+
+@pytest.mark.parametrize("path,message", [
+    ("/status/403", "refused the download \\(HTTP 403\\).*too many requests"),
+    ("/status/429", "too many requests” \\(HTTP 429\\)"),
+    ("/status/404", "has no keys file there \\(HTTP 404\\)"),
+    ("/status/500", "answered with HTTP 500"),
+    ("/big", "too large"),
 ])
-def test_preview_problems(monkeypatch, response, message):
-    monkeypatch.setattr(remote.requests, "get", lambda url, **kw: response)
+def test_download_problems(keys_site, path, message):
     with pytest.raises(RemoteProblem, match=message):
-        preview_keys("https://github.com/x.keys")
+        DOWNLOAD(f"{keys_site['http']}{path}")
 
 
-def test_preview_needs_http():
-    with pytest.raises(RemoteProblem, match="https"):
-        preview_keys("file:///etc/passwd")
+def test_download_timeout_and_no_connection(keys_site, monkeypatch):
+    monkeypatch.setattr(remote, "KEYS_TIMEOUT", 0.3)
+    with pytest.raises(RemoteProblem, match="didn't answer within 0.3 seconds"):
+        DOWNLOAD(f"{keys_site['http']}/slow")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.raises(RemoteProblem, match="Couldn't connect to 127.0.0.1"):
+        DOWNLOAD(f"http://127.0.0.1:{port}/octocat.keys")
+
+
+def test_download_checks_the_certificate(keys_site, monkeypatch):
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", certifi_where())
+    with pytest.raises(RemoteProblem, match="TLS certificate of 127.0.0.1 couldn't be verified"):
+        DOWNLOAD(f"{keys_site['https']}/octocat.keys")
+
+
+def test_download_needs_http():
+    with pytest.raises(RemoteProblem, match="https://"):
+        DOWNLOAD("file:///etc/passwd")
+
+
+def test_github_404_names_the_user(monkeypatch):
+    class Gone:
+        status_code = 404
+        headers: dict = {}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(remote.requests, "get", lambda url, **kw: Gone())
+    with pytest.raises(RemoteProblem, match="No such GitHub user"):
+        DOWNLOAD("https://github.com/nobody-at-all.keys")
+
+
+# --- The keys a run would install, and when a download is reused --------------------------------------------
+
+
+def test_reuse_only_a_good_download_for_a_minute(monkeypatch):
+    calls, answers = [], ["first", "second", RemoteProblem("down"), "fourth"]
+
+    def download(url):
+        calls.append(url)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(remote, "download_keys", download)
+    clock = Clock()
+    fetcher = KeyFetcher(clock)
+    assert fetcher.body("https://k/a.keys", reuse=True) == "first"
+    clock.now += 59
+    assert fetcher.body("https://k/a.keys", reuse=True) == "first" and len(calls) == 1  # shown again: reused
+    assert fetcher.body("https://k/a.keys", reuse=False) == "second" and len(calls) == 2  # Preview, a run: never
+    with pytest.raises(RemoteProblem):
+        fetcher.body("https://k/a.keys", reuse=False)
+    # A failed download isn't kept, and drops the good one before it.
+    assert fetcher.body("https://k/a.keys", reuse=True) == "fourth" and len(calls) == 4
+    clock.now += 61
+    answers.append("fifth")
+    assert fetcher.body("https://k/a.keys", reuse=True) == "fifth"  # older than a minute: downloaded again
+
+
+def keyset(monkeypatch, body, user="octocat", template=GITHUB, extra=(), ui=""):
+    urls = []
+    monkeypatch.setattr(remote, "download_keys", lambda url: urls.append(url) or body)
+    return authorized_keys(KeyFetcher(), user, template, list(extra), ui), urls
+
+
+def test_authorized_keys_like_the_playbook(monkeypatch):
+    found, urls = keyset(monkeypatch, f"{KEY} on-github\n{OTHER}\n", extra=[f"{KEY} laptop", THIRD],
+                         ui=f"{UI} ubuntu-server-auto-setup-webui")
+    assert urls == ["https://github.com/octocat.keys"]
+    # Each key once by type and key material; the later entry wins, so the extra key's comment is kept, in the
+    # place the first one had.
+    assert [(k["comment"], k["source"]) for k in found.keys] == [
+        ("laptop", "extra"), ("", "github"), ("ubuntu-server-auto-setup-webui", "ui"), ("", "extra")]
+    assert found.downloaded == 2 and found.sources == ["github", "ui", "extra"] and not found.error
+    assert found.fingerprints == sorted(k["fingerprint"] for k in found.keys)
+    data = found.json()
+    assert data["digest"] == found.digest and len(data["digest"]) == 32 and data["url"] == urls[0]
+
+
+def test_authorized_keys_without_a_github_user_downloads_nothing(monkeypatch):
+    found, urls = keyset(monkeypatch, KEY, user="", extra=[OTHER])
+    assert urls == [] and found.url == "" and found.downloaded is None
+    assert [k["source"] for k in found.keys] == ["extra"]
+
+
+def test_authorized_keys_extra_keys_when_github_has_none(monkeypatch):
+    found, _ = keyset(monkeypatch, "", extra=[OTHER])
+    assert found.downloaded == 0 and [k["source"] for k in found.keys] == ["extra"]
+
+
+def test_authorized_keys_another_keys_url(monkeypatch):
+    found, urls = keyset(monkeypatch, KEY, template="http://mirror.example.lan/keys/{{ github_user }}")
+    assert urls == ["http://mirror.example.lan/keys/octocat"] and found.sources == ["url"]
+
+
+def test_authorized_keys_that_cant_be_downloaded(monkeypatch):
+    def down(url):
+        raise RemoteProblem("github.com answered with HTTP 500.")
+
+    monkeypatch.setattr(remote, "download_keys", down)
+    found = authorized_keys(KeyFetcher(), "octocat", GITHUB, [OTHER])
+    assert found.keys == [] and found.error == "github.com answered with HTTP 500." and found.downloaded is None
 
 
 def test_proxmox_node_status_and_cluster_name(monkeypatch):
