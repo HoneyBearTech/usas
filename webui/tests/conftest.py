@@ -87,9 +87,10 @@ def fake_inventory(tmp_path):
     """A stand-in for ansible-inventory: prints FAKE_INVENTORY_OUTPUT, or by default what ansible-inventory would
     for an inventory where no server sets its own SSH key settings (all's vars as hosts.yml has them, nothing for
     any host), after FAKE_INVENTORY_DELAY seconds, and exits with FAKE_INVENTORY_RC; with FAKE_INVENTORY_CALLS,
-    appends its arguments to that file. With FAKE_INVENTORY_CHILD, it first starts a process that keeps its
-    output open for a minute (in a session of its own with FAKE_INVENTORY_ESCAPE) and writes its PID to that
-    file. Its stderr holds a secret, which nothing may show."""
+    appends its arguments to that file; FAKE_INVENTORY_DEPTH prints lists nested that deep. With
+    FAKE_INVENTORY_CHILD, it first starts a process that keeps its output open for a minute (in a session of its
+    own with FAKE_INVENTORY_ESCAPE) and writes its PID to that file. Its stderr holds a secret, which nothing may
+    show."""
     script = tmp_path / "ansible-inventory"
     script.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
@@ -105,6 +106,9 @@ def fake_inventory(tmp_path):
         print("ERROR! SECRET {TOKEN_SECRET}", file=sys.stderr, flush=True)
         time.sleep(float(os.environ.get("FAKE_INVENTORY_DELAY", "0")))
         output = os.environ.get("FAKE_INVENTORY_OUTPUT")
+        if os.environ.get("FAKE_INVENTORY_DEPTH"):  # lists nested this deep (too long to pass in the environment)
+            depth = int(os.environ["FAKE_INVENTORY_DEPTH"])
+            output = '{{"_meta": {{"hostvars": ' + "[" * depth + "]" * depth + '}}, "all": {{}}}}'
         if output is None:
             import yaml  # as the web UI reads hosts.yml (store.load_yaml)
             yaml.SafeLoader.add_constructor("!unsafe", lambda loader, node: loader.construct_scalar(node))

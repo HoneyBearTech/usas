@@ -318,7 +318,7 @@ class KeySettingsCheck:
                     chunks[key.data].append(data)
                     sizes[key.data] += len(data)
                     if sizes[key.data] > MAX_OUTPUT:
-                        raise CheckFailed(f"printed more than {MAX_OUTPUT // (1024 * 1024)} MB")
+                        raise CheckFailed(f"printed more than {MAX_OUTPUT} bytes")
         return [b"".join(c) for c in chunks]
 
 

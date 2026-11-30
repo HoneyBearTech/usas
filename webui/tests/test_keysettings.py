@@ -381,12 +381,22 @@ def test_a_process_in_its_own_session_cant_hold_the_check_up(check, env, tmp_pat
                 pass
 
 
-def test_an_answer_too_long_or_too_deep_fails_the_check(check, env, monkeypatch):
-    env["FAKE_INVENTORY_OUTPUT"] = "[" * 200000 + "]" * 200000
-    assert check.check().own(["web-00"]) is None
+def test_an_answer_too_long_or_too_deep_fails_the_check(check, env, monkeypatch, caplog):
+    depth = 200000
+    with pytest.raises(RecursionError):  # what Python does with it
+        json.loads("[" * depth + "]" * depth)
+    env["FAKE_INVENTORY_DEPTH"] = str(depth)
+    with caplog.at_level(logging.WARNING, logger="usas_web"):
+        assert check.check().own(["web-00"]) is None
+    assert caplog.messages == [f"{ks.FAILED} ansible-inventory printed something unreadable."]
+    assert len(calls(env)) == 2  # it was asked, and answered
+    del env["FAKE_INVENTORY_DEPTH"]
+    caplog.clear()
     monkeypatch.setattr(ks, "MAX_OUTPUT", 1000)
     env["FAKE_INVENTORY_OUTPUT"] = printed({f"web-{i:03d}": {"vm_cores": i} for i in range(100)})
-    assert check.check(fresh=True).own(["web-00"]) is None
+    with caplog.at_level(logging.WARNING, logger="usas_web"):
+        assert check.check(fresh=True).own(["web-00"]) is None
+    assert caplog.messages == [f"{ks.FAILED} ansible-inventory printed more than 1000 bytes."]
     monkeypatch.setattr(ks, "MAX_OUTPUT", 1 << 20)
     assert check.check(fresh=True).own(["web-00"]) == []
 
