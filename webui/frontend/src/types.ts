@@ -220,6 +220,7 @@ export interface Playbook {
   playbook: string;
   description: string;
   extra: string[];
+  writes_keys?: boolean; // it puts the admin user's SSH keys on the servers (provision: on the VMs it creates)
 }
 
 // Where build-installer puts the installer ISOs: one row per (node, ISO storage, ISO) the servers need.
@@ -257,6 +258,7 @@ export interface RunPageData {
   current_run: Run | null;
   iso_plan: IsoPlan;
   kubernetes?: { clusters: K8sRunCluster[]; actions: { key: string; label: string }[] };
+  keys?: RunKeys;
 }
 
 export interface RunDetailData {
@@ -276,6 +278,41 @@ export interface KeyInfo {
   type: string;
   fingerprint: string;
   comment: string;
+}
+
+// Where a key the playbook installs comes from: GitHub's account, another keys URL, the web UI's own key (when it is
+// authorized onto the servers) or the extra keys.
+export type KeySource = "github" | "url" | "ui" | "extra";
+
+export interface AuthorizedKey extends KeyInfo {
+  source: KeySource;
+}
+
+// The keys a run would install for the admin user, each once, or why they couldn't be downloaded.
+export interface KeySetInfo {
+  keys: AuthorizedKey[];
+  github_user: string;
+  url: string; // "" without a GitHub user: nothing is downloaded
+  downloaded: number | null; // how many keys the download had
+  error: string;
+  sources: KeySource[];
+  digest: string; // names the set of keys: a real run sends it back with the tick
+}
+
+// The Run page's keys: what a key-writing run installs, and what needs a look before a real run.
+export interface RunKeys extends KeySetInfo {
+  warnings: {
+    no_github_keys: boolean;
+    changed: { servers: string[]; added: string[]; removed: string[] } | null; // since their last run
+    unknown: string[] | null; // servers that never had keys from the web UI
+    own_settings?: string[] | null; // servers that set their own SSH key settings: these keys don't apply to them
+    own_unchecked?: boolean; // it couldn't be checked which servers set their own SSH key settings
+    all_settings?: string[] | null; // SSH key variables the inventory gives every server other than the Defaults page's
+    none_for_others?: boolean; // no keys here: the servers without their own settings would get none
+  };
+  confirm: boolean; // a real run needs a tick in "These are my keys"
+  blocked: boolean; // they couldn't be downloaded, or there are none: a real key-writing run can't start
+  no_keys?: boolean; // blocked because there are no keys to install at all
 }
 
 export interface SshNode {

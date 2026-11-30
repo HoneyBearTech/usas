@@ -105,6 +105,86 @@ describe("pages with errors", () => {
     await checkAxe("/vms before the API is set up");
   });
 
+  it("the Run page with the SSH keys a run installs, refused and blocked", async () => {
+    new FakeApi({ "POST /api/run": () => reply(409, { error: "Check the SSH keys this run installs, and tick “These are my keys” to start it.",
+      keys: fixtures.runKeys }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("site"));
+    await userEvent.click(screen.getByRole("button", { name: "Start the run" }));
+    await screen.findByText(/tick “These are my keys” to start it/);
+    checkStructure(document.body, "/run with the keys");
+    await checkAxe("/run with the keys");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, blocked: true, keys: [],
+      sources: [], error: "Couldn't connect to github.com." } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    await screen.findByRole("button", { name: "Try again" });
+    checkStructure(document.body, "/run with keys that can't be downloaded");
+    await checkAxe("/run with keys that can't be downloaded");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, blocked: true, no_keys: true,
+      keys: [], sources: [], confirm: false } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    await screen.findByText("There are no SSH keys to install.");
+    checkStructure(document.body, "/run with no keys to install");
+    await checkAxe("/run with no keys to install");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys,
+      warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"] } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    await screen.findByText(/sets its own SSH key settings/);
+    checkStructure(document.body, "/run with a server's own key settings");
+    await checkAxe("/run with a server's own key settings");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, keys: [], sources: [],
+      warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"], none_for_others: true } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    await screen.findByText(/would get no keys/);
+    checkStructure(document.body, "/run with keys only from a server's own settings");
+    await checkAxe("/run with keys only from a server's own settings");
+  });
+
+  it("the Run page when the servers' own key settings couldn't be checked", async () => {
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys,
+      warnings: { ...fixtures.runKeys.warnings, own_unchecked: true } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    await screen.findByText(/couldn't check which servers set their own SSH key settings/);
+    checkStructure(document.body, "/run when the servers' own key settings couldn't be checked");
+    await checkAxe("/run when the servers' own key settings couldn't be checked");
+  });
+
+  it("the Run page when the inventory's settings for every server differ from the Defaults page's", async () => {
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys,
+      warnings: { ...fixtures.runKeys.warnings, all_settings: ["github_user", "admin_extra_ssh_keys"] } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    await screen.findByText(/own settings for every server differ from the Defaults page's/);
+    checkStructure(document.body, "/run when group_vars/all overrides the Defaults page");
+    await checkAxe("/run when group_vars/all overrides the Defaults page");
+  });
+
+  it("the Defaults page with the keys a Save changed", async () => {
+    new FakeApi({ "POST /api/defaults": () => ({ message: "Saved the defaults.", keys: fixtures.runKeys }) });
+    renderAt("/defaults");
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("table");
+    checkStructure(document.body, "/defaults with the keys");
+    await checkAxe("/defaults with the keys");
+  });
+
   it("the phone menu", async () => {
     new FakeApi();
     renderAt("/");

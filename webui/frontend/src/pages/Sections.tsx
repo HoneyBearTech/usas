@@ -6,11 +6,12 @@ import type { FormEvent, ReactNode } from "react";
 import { formData, post } from "../api";
 import { Field, IsoStorageField, NodeField } from "../components/Field";
 import { FieldSet, groupFields, named } from "../components/FieldSet";
+import { KeysTable, keysProblem } from "../components/KeysTable";
 import { ErrorSummary, Loading, Notice, PageHead } from "../components/Parts";
 import { useData } from "../data";
 import { Link } from "../router";
 import { Clusters } from "./Clusters";
-import type { Cluster, Errors, FieldMeta, KeyInfo, Notice as NoticeT, SectionData, Values } from "../types";
+import type { Cluster, Errors, FieldMeta, KeySetInfo, Notice as NoticeT, SectionData, Values } from "../types";
 
 interface Reply {
   errors?: Errors;
@@ -19,10 +20,7 @@ interface Reply {
   test_error?: string;
   ca_error?: string;
   cluster?: Cluster;
-  preview?: KeyInfo[];
-  extra_keys?: KeyInfo[];
-  preview_error?: string | null;
-  github_user?: string;
+  keys?: KeySetInfo; // a preview's, or a Save's that changed where the keys come from
 }
 
 function submitter(event: FormEvent<HTMLFormElement>): HTMLElement | null {
@@ -280,36 +278,23 @@ export function Proxmox() {
 
 // --- Defaults --------------------------------------------------------------------------------------------
 
-function KeysPreview({ reply }: { reply: Reply | null }) {
-  if (!reply) return null;
-  if (reply.preview_error) return <Notice notice={{ kind: "error", message: reply.preview_error }} />;
-  const keys = [...(reply.preview ?? []), ...(reply.extra_keys ?? [])];
-  if (!keys.length) return null;
+// The keys the servers would get, after a preview or a Save that changed the GitHub user, the keys URL, the
+// extra keys or whether the web UI's own key is authorized.
+function KeysPreview({ keys }: { keys: KeySetInfo | null }) {
+  if (!keys) return null;
+  const problem = keysProblem(keys);
   return (
-    <div className="table-wrap card" tabIndex={0} role="region" aria-labelledby="preview-caption">
-      <table>
-        <caption id="preview-caption">
-          Keys on GitHub for {reply.github_user} (what the servers will accept)
-        </caption>
-        <thead><tr><th scope="col">Type</th><th scope="col">Fingerprint</th><th scope="col">Comment</th></tr></thead>
-        <tbody>
-          {keys.map((k) => (
-            <tr key={k.fingerprint + k.comment}>
-              <td>{k.type}</td>
-              <td><code className="fp">{k.fingerprint}</code></td>
-              <td>{k.comment}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      {problem ? <Notice notice={{ kind: keys.error ? "error" : "warning", message: problem }} /> : null}
+      {keys.keys.length ? <KeysTable keys={keys} id="preview" /> : null}
+    </>
   );
 }
 
 export function Defaults() {
   const page = useData<SectionData>("/api/defaults");
   const form = useSectionForm("/api/defaults", () => page.reload());
-  const [preview, setPreview] = useState<Reply | null>(null);
+  const [preview, setPreview] = useState<KeySetInfo | null>(null);
   const { data } = page;
   if (!data) {
     return <><PageHead title="Defaults for every server" /><Loading error={page.error} /></>;
@@ -326,8 +311,8 @@ export function Defaults() {
     <Field field={f} values={data.values} error={errors[f.name]} list={f.name === "timezone" ? "timezones" : undefined} />
   );
   const onReply = (action: string, reply: Reply) => {
+    if (reply.keys) setPreview(reply.keys);
     if (action !== "preview") return false;
-    setPreview(reply);
     form.setStatus(null);
     return true;
   };
@@ -352,7 +337,7 @@ export function Defaults() {
                             Preview the keys
                           </button>
                         </div>
-                        <div aria-live="polite"><KeysPreview reply={preview} /></div>
+                        <div aria-live="polite"><KeysPreview keys={preview} /></div>
                       </>
                     ) : null}>
             {g.legend.startsWith("SSH keys") ? (

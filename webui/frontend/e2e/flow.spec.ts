@@ -1,10 +1,11 @@
 // The UI set up and used by keyboard only, as someone who doesn't use a mouse would: the first-run setup, the
-// Proxmox connection with its CA, picking the node from the dropdown, starting a run and following its output,
-// signing out and in. Leaves a signed-in session (STATE) for pages.spec.ts.
+// Proxmox connection with its CA, picking the node from the dropdown, starting a run (after ticking that the SSH
+// keys it installs are the right ones) and following its output, signing out and in. Leaves a signed-in session
+// (STATE) for pages.spec.ts.
 
 import { expect, test } from "@playwright/test";
 import { STATE } from "../playwright.config";
-import { PASSWORD, TOKEN_SECRET, checkKeyboard, env, focused, post, retype, tabTo } from "./helpers";
+import { PASSWORD, TOKEN_SECRET, checkAxe, checkKeyboard, env, focused, post, retype, tabTo } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -115,8 +116,20 @@ test("set up, connect, pick the node and run a playbook by keyboard", async ({ p
     for (let i = 0; i < 5 && !(await provision.isChecked()); i++) await page.keyboard.press("ArrowDown");
     await expect(provision).toBeChecked();
     await expect(provision).toBeFocused();
+    // Provisioning puts the admin user's keys on the VMs it creates: the page shows them, in a live region,
+    // and asks about the server that never had keys from the web UI.
+    const keys = page.getByRole("region", { name: "The SSH keys this run installs" });
+    await expect(keys).toContainText("browser@ubuntu-server-auto-setup");
+    await expect(keys).toContainText(/SHA256:/);
+    await expect(keys).toContainText("1 server has never had keys from the web UI (srv-01)");
+    await expect(page.locator("[aria-live=polite]").filter({ has: keys })).toHaveCount(1);
+    await checkAxe(page, "/run with the keys a run installs");
     await tabTo(page, page.getByLabel("Limit"));
     await page.keyboard.type("srv-01");
+    const tick = page.getByRole("checkbox", { name: "These are my keys" });
+    await tabTo(page, tick);
+    await page.keyboard.press("Space");
+    await expect(tick).toBeChecked();
     await tabTo(page, page.getByRole("button", { name: "Start the run" }));
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/runs\/[0-9-]+[a-f0-9]{6}$/);

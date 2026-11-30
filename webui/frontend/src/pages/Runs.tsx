@@ -3,38 +3,56 @@ import type { FormEvent } from "react";
 import { formData, post } from "../api";
 import { HostResults } from "../components/HostResults";
 import { Icon } from "../components/Icons";
+import { KeysTable, keysProblem } from "../components/KeysTable";
 import { LogView } from "../components/LogView";
 import { ErrorMessage, Loading, Notice, PageHead, StatusBadge } from "../components/Parts";
 import { useData } from "../data";
 import { duration, isoTime, plural, runOptions, when } from "../format";
 import { Link, useRouter } from "../router";
-import type { ApplyInfo, IsoPlan, K8sRunCluster, K8sTarget, Notice as NoticeT, Run, RunDetailData, RunPageData }
-  from "../types";
+import type {
+  ApplyInfo, IsoPlan, K8sRunCluster, K8sTarget, Notice as NoticeT, Run, RunDetailData, RunKeys, RunPageData,
+} from "../types";
 import { RunsTable } from "./Overview";
 import { ScheduleForm } from "./Updates";
 
 export function RunPage() {
-  const page = useData<RunPageData>("/api/run");
+  // Try again asks the server for a fresh download of the SSH keys; the first load may show one of a moment ago.
+  const [path, setPath] = useState("/api/run");
+  const page = useData<RunPageData>(path);
   const { navigate } = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [check, setCheck] = useState(false);
+  // The keys the server answered a refused run with: newer than the page's.
+  const [refusedKeys, setRefusedKeys] = useState<RunKeys | null>(null);
   const { data } = page;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    const reply = await post<{ redirect?: string; error?: string }>("/api/run", formData(event.currentTarget));
+    const reply = await post<{ redirect?: string; error?: string; keys?: RunKeys }>("/api/run",
+      formData(event.currentTarget));
     setBusy(false);
     if (reply.ok && reply.data.redirect) {
       navigate(reply.data.redirect);
     } else {
+      if (reply.data.keys) setRefusedKeys(reply.data.keys);
       setError(reply.data.error ?? `The server answered ${reply.status}.`);
     }
+  };
+  const tryAgain = () => {
+    setRefusedKeys(null);
+    setError(null);
+    setPath("/api/run?keys=fresh");
+    page.reload();
   };
 
   if (!data) return <><PageHead title="Run a playbook" /><Loading error={page.error} /></>;
   const missing = data.steps.filter((s) => !s.done);
+  const playbook = data.playbooks.find((p) => p.key === chosen) ?? data.playbooks[0];
+  const keys = refusedKeys ?? data.keys;
   return (
     <>
       <PageHead title="Run a playbook" crumb="Playbooks" />
@@ -64,7 +82,7 @@ export function RunPage() {
             {data.playbooks.map((p, i) => (
               <div className="choice" key={p.key}>
                 <input type="radio" id={`pb-${p.key}`} name="playbook" value={p.key} defaultChecked={i === 0}
-                       aria-describedby={`pb-${p.key}-help`} />
+                       aria-describedby={`pb-${p.key}-help`} onChange={() => setChosen(p.key)} />
                 <div>
                   <label htmlFor={`pb-${p.key}`}>{p.key}</label>
                   <p className="help" id={`pb-${p.key}-help`}>
@@ -80,7 +98,8 @@ export function RunPage() {
           <div className="fields">
             <div className="check-field">
               <div className="check">
-                <input type="checkbox" id="check" name="check" aria-describedby="check-help" />
+                <input type="checkbox" id="check" name="check" aria-describedby="check-help"
+                       onChange={(e) => setCheck(e.target.checked)} />
                 <label htmlFor="check">Check mode</label>
               </div>
               <p className="help" id="check-help">(<code>--check</code>) report what would change without changing it</p>
@@ -104,6 +123,10 @@ export function RunPage() {
             </div>
           </div>
         </fieldset>
+        {/* Always there, so screen readers announce the keys when a run that installs them is chosen. */}
+        <div aria-live="polite">
+          {playbook?.writes_keys && keys ? <RunKeysPart keys={keys} check={check} onRetry={tryAgain} /> : null}
+        </div>
         <div className="card-foot">
           <button type="submit" className="button" aria-disabled={busy || undefined}>
             <Icon name="play" />Start the run
@@ -112,6 +135,134 @@ export function RunPage() {
       </form>
     </>
   );
+}
+
+// The SSH keys a run that puts them on the servers would install, what needs a look before a real run, and the
+// tick that says they are the right ones. The server downloads them again when the run starts and refuses it if
+// they aren't the ones ticked for.
+function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; onRetry: () => void }) {
+  const { warnings } = keys;
+  const problem = keysProblem(keys);
+  return (
+    <section className="card-body" aria-labelledby="run-keys-heading">
+      <h2 id="run-keys-heading">The SSH keys this run installs</h2>
+      {keys.no_keys ? (
+        <Notice notice={{ kind: "error", message: "There are no SSH keys to install." }}>
+          <p>
+            A real run would stop at its check that there are keys, so it can't start. Enter a GitHub user or extra
+            keys on the <Link href="/defaults">Defaults page</Link>, or authorize the web UI's own key there. A run in
+            check mode can start.
+          </p>
+        </Notice>
+      ) : keys.blocked ? (
+        <Notice notice={{ kind: "error", message: `The SSH keys couldn't be downloaded: ${keys.error}` }}>
+          <p>
+            A real run would stop at the same download, so it can't start until they can be downloaded. A run in check
+            mode can.
+          </p>
+          <div className="actions">
+            <button type="button" className="button secondary" onClick={onRetry}>Try again</button>
+          </div>
+        </Notice>
+      ) : (
+        <>
+          <p className="help">
+            The admin user's <code>authorized_keys</code> on the servers end up holding exactly these keys
+            (<code>ssh_keys_exclusive</code> removes any other).
+          </p>
+          {problem && !warnings.no_github_keys && !warnings.none_for_others ? (
+            <Notice notice={{ kind: "warning", message: problem }} />
+          ) : null}
+          {keys.keys.length ? <KeysTable keys={keys} id="run-keys" /> : null}
+          <div id="run-keys-warnings">
+            {warnings.no_github_keys ? (
+              <Notice notice={{ kind: "warning", message: `${keys.github_user} has no public keys on GitHub: only the ${
+                ""}keys above would be left on the servers. Check the GitHub user on the Defaults page.` }} />
+            ) : null}
+            {warnings.changed ? (
+              <Notice notice={{ kind: "warning", message: `These keys are different from the ones ${
+                plural(warnings.changed.servers.length, "server", "servers")} got at their last run from the web UI (${
+                warnings.changed.servers.join(", ")}).` }}>
+                {warnings.changed.added.length ? (
+                  <p>Added: {warnings.changed.added.map((f, i) => (
+                    <span key={f}>{i ? ", " : ""}<code className="fp">{f}</code></span>))}</p>
+                ) : null}
+                {warnings.changed.removed.length ? (
+                  <p>Removed: {warnings.changed.removed.map((f, i) => (
+                    <span key={f}>{i ? ", " : ""}<code className="fp">{f}</code></span>))}</p>
+                ) : null}
+              </Notice>
+            ) : null}
+            {warnings.unknown ? (
+              <Notice notice={{ kind: "warning", message: `${
+                plural(warnings.unknown.length, "server has", "servers have")} never had keys from the web UI (${
+                warnings.unknown.join(", ")}): check that these are the keys ${
+                warnings.unknown.length === 1 ? "it" : "they"} should accept.` }} />
+            ) : null}
+            {warnings.own_settings ? (
+              <Notice notice={{ kind: "warning", message: ownSettingsText(warnings.own_settings) }} />
+            ) : null}
+            {warnings.all_settings ? (
+              <Notice notice={{ kind: "warning", message: `The inventory's own settings for every server differ from ${
+                ""}the Defaults page's (${warnings.all_settings.join(", ")}): the keys shown don't apply to any ${
+                ""}server, and the web UI won't remember the keys this run installs.` }}>
+                <p>
+                  A file in <code>group_vars/all/</code> next to the inventory sets {warnings.all_settings.length === 1
+                    ? "this variable" : "these variables"}, and Ansible uses its values over the Defaults page's.
+                  Remove {warnings.all_settings.length === 1 ? "it" : "them"} there, or check that the keys{" "}
+                  {warnings.all_settings.length === 1 ? "it gives" : "they give"} are yours.
+                </p>
+              </Notice>
+            ) : null}
+            {warnings.own_unchecked ? (
+              <Notice notice={{ kind: "warning", message: "The web UI couldn't check which servers set their own " +
+                "SSH key settings, so it can't tell whether these keys apply to every server, and it won't remember " +
+                "the keys this run installs." }}>
+                <p>
+                  Ansible couldn't read the inventory, or took longer than 30 seconds. If you edited it by hand (its
+                  groups, group_vars or host_vars), check it; otherwise try again.
+                </p>
+                <div className="actions">
+                  <button type="button" className="button secondary" onClick={onRetry}>Try again</button>
+                </div>
+              </Notice>
+            ) : null}
+            {warnings.none_for_others ? (
+              <Notice notice={{ kind: "warning", message: "There are no SSH keys here for the other servers: those " +
+                "without their own key settings would get no keys, and the playbook stops for them at its check " +
+                "that there are keys." }}>
+                <p>
+                  Enter a GitHub user or extra keys on the <Link href="/defaults">Defaults page</Link>, or authorize
+                  the web UI's own key there.
+                </p>
+              </Notice>
+            ) : null}
+          </div>
+          {keys.confirm && !check ? (
+            <>
+              <input type="hidden" name="keys_digest" value={keys.digest} />
+              <div className="check" key={keys.digest}>
+                <input type="checkbox" id="keys-confirm" name="keys_confirm" aria-describedby="run-keys-warnings" />
+                <label htmlFor="keys-confirm">These are my keys</label>
+              </div>
+            </>
+          ) : null}
+          {keys.confirm && check ? (
+            <p className="help">A check run changes nothing on the servers: it needs no tick.</p>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+// The servers for which Ansible reads SSH key variables other than the Defaults page's (from their entry, a group
+// they are in, group_vars or host_vars): the playbook uses theirs.
+function ownSettingsText(names: string[]): string {
+  const one = names.length === 1;
+  return `${plural(names.length, "server sets its", "servers set their")} own SSH key settings (${names.join(", ")}), ${
+    ""}in the inventory's groups, group_vars or host_vars: the keys shown don't apply to ${
+    one ? "it" : "them"}, and the web UI doesn't remember the keys ${one ? "it gets" : "they get"}.`;
 }
 
 // playbooks/kubernetes.yml for one cluster of the Defaults page: always a check run first (--check --diff), whose

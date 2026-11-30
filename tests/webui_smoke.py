@@ -174,6 +174,11 @@ def check_vms(ui: UI) -> None:
     check(TOKEN_SECRET not in json.dumps(data), "the list doesn't contain the token secret")
 
 
+def keys_ticked(ui: UI) -> dict[str, str]:
+    """What the Run page sends with "These are my keys" ticked for the keys it shows."""
+    return {"keys_confirm": "on", "keys_digest": ui.get("/run")[1]["keys"]["digest"]}
+
+
 def check_baseline(ui: UI) -> None:
     """The baseline through the Run page against srv-02, the systemd container (tests/images/ubuntu-target)."""
     # What provisioning leaves behind for a server it installed: the UI's key in the admin user's authorized_keys
@@ -185,7 +190,7 @@ def check_baseline(ui: UI) -> None:
     docker("exec", ARGS.app, "sh", "-c",
            f"umask 077 && echo '{ARGS.address} {keytype} {blob}' >> /data/ssh/known_hosts")
 
-    status, data = ui.post("/run", {"playbook": "baseline", "limit": "srv-02"})
+    status, data = ui.post("/run", {"playbook": "baseline", "limit": "srv-02", **keys_ticked(ui)})
     run_path = data.get("redirect", "")
     check(re.fullmatch(r"/runs/[0-9-]+[a-f0-9]{6}", run_path) is not None, "the baseline run starts", data)
     stream, log = follow(ui, run_path, 900)
@@ -204,6 +209,18 @@ def check_baseline(ui: UI) -> None:
     check("Status: active" in docker("exec", ARGS.srv, "ufw", "status"), "the server's firewall is on")
     check(public in docker("exec", ARGS.srv, "cat", "/home/sysadmin/.ssh/authorized_keys"),
           "the UI's key stays in the admin user's authorized_keys")
+    # srv-02 got the keys; srv-01 (provisioning skipped it) still never had keys from the web UI.
+    status, data = ui.get("/run")
+    warnings = data.get("keys", {}).get("warnings", {})
+    check(warnings.get("unknown") == ["srv-01"] and warnings.get("changed") is None,
+          "the keys srv-02 got are remembered", data.get("keys"))
+    check(warnings.get("own_unchecked") is False and warnings.get("own_settings") is None,
+          "the image's ansible-inventory says which servers set their own SSH key settings (none)", data.get("keys"))
+    remembered = docker("exec", ARGS.app, "sh", "-c",
+                        "stat -c %a /data/keys/servers.json && cat /data/keys/servers.json")
+    check(remembered.startswith("600\n") and "srv-02" in remembered and "SHA256:" in remembered
+          and "AAAA" not in remembered and "smoke@" not in remembered,
+          "keys/servers.json is the owner's only, with fingerprints and no keys or comments", remembered)
 
 
 def main() -> None:
@@ -268,13 +285,18 @@ def main() -> None:
         "autoinstall_storage_layout": "lvm",
     }
     status, data = ui.post("/defaults", {"action": "preview", **defaults})
-    check(any(k.get("comment") == "smoke@ubuntu-server-auto-setup" for k in data.get("preview", [])),
-          "the keys preview lists the published key", data)
+    found = data.get("keys", {})
+    check(any(k.get("comment") == "smoke@ubuntu-server-auto-setup" and k.get("fingerprint", "").startswith("SHA256:")
+              for k in found.get("keys", [])) and found.get("url") == "http://pve-mock:8081/test.keys",
+          "the keys preview lists the published key, from the keys URL on the local network", data)
     status, data = ui.post("/defaults", {"action": "save", **defaults, "net_gateway": "10.10.10.300"})
     check(status == 422 and "net_gateway" in data.get("errors", {}),
           "an invalid gateway is refused (the roles' IPv4 pattern)", data)
     status, data = ui.post("/defaults", {"action": "save", **defaults})
     check(data.get("message") == "Saved the defaults.", "the defaults are saved", data)
+    sources = [k.get("source") for k in data.get("keys", {}).get("keys", [])]
+    check(sources == ["url", "ui"], "the Save shows the keys the servers will get: the published one and the UI's",
+          data)
 
     status, data = ui.post("/servers", {"server_count": "2", "servers-0-name": "srv-01",
                                         "servers-0-ansible_host": "10.10.10.61", "servers-0-pve_vmid": "4061",
@@ -300,6 +322,9 @@ def main() -> None:
     check(status == 422 and "isn't a host or group" in data.get("error", ""),
           "a limit that isn't an inventory name is refused", data)
     status, data = ui.post("/run", {"playbook": "provision", "limit": "srv-01"})
+    check(status == 409 and "These are my keys" in data.get("error", "") and data.get("keys", {}).get("warnings", {})
+          .get("unknown") == ["srv-01", "srv-02"], "a real run that installs keys on new servers needs the tick", data)
+    status, data = ui.post("/run", {"playbook": "provision", "limit": "srv-01", **keys_ticked(ui)})
     run_path = data.get("redirect", "")
     check(re.fullmatch(r"/runs/[0-9-]+[a-f0-9]{6}", run_path) is not None, "the run starts", data)
     check(ui.page(run_path)[0] == 200, "the run's page opens")

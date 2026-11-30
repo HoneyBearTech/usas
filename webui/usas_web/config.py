@@ -37,6 +37,8 @@ class Settings:
     # publishes it.
     public_url: str = ""
     ansible_playbook: str = "ansible-playbook"
+    # What reads the inventory as Ansible does, for which servers set their own SSH key settings.
+    ansible_inventory: str = "ansible-inventory"
     host: str = "0.0.0.0"  # inside the container; publish the port on 127.0.0.1 only
     port: int = 8080
     # Lets the tests set extra environment for ansible-playbook runs.
@@ -97,6 +99,11 @@ class Settings:
         return urlsplit(self.public_url).hostname or "localhost"
 
     @property
+    def server_keys_file(self) -> Path:
+        """The fingerprints each server got at its last successful run from the web UI (no keys, no comments)."""
+        return self.data_dir / "keys" / "servers.json"
+
+    @property
     def settings_file(self) -> Path:
         """UI-only settings that aren't inventory variables (such as the node's SSH address)."""
         return self.data_dir / "webui.json"
@@ -153,6 +160,7 @@ def from_env(env: dict[str, str] | None = None) -> Settings:
         session_hours=int(env.get("USAS_SESSION_HOURS") or 12),
         public_url=public,
         ansible_playbook=env.get("USAS_ANSIBLE_PLAYBOOK") or "ansible-playbook",
+        ansible_inventory=env.get("USAS_ANSIBLE_INVENTORY") or "ansible-inventory",
         host=env.get("USAS_HOST") or "0.0.0.0",
         port=int(env.get("USAS_PORT") or 8080),
         scheduler=scheduler == "on",

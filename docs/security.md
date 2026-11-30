@@ -73,7 +73,9 @@ defaults and the advice in the README's "Running it securely" section and in [we
   is created from it. Proxmox only copies it into the new VM's disk; the API token can't download anything.
 - SSH public keys come from `https://github.com/<github_user>.keys` over HTTPS. Only lines that look like
   public keys are used, and they reach the installer configuration as data written with `to_nice_yaml`, so they can't add other
-  configuration or commands.
+  configuration or commands. A mistyped GitHub user that names someone else's account would install their keys
+  instead of yours: the web UI shows the keys' fingerprints before a run that installs them, and asks for a
+  tick when they are new or changed (below).
 
 **Provisioning**
 
@@ -269,6 +271,38 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   address shows its source, nothing is shown as HTML, and no guest-reported value decides anything. Agent
   calls are few, short and bounded (4 at a time, 5 seconds each, 15 seconds per refresh, cached), so a
   slow or hostile guest can't stall the UI.
+- **The admin user's SSH keys** are downloaded by the web UI, as the playbook downloads them, to show them on
+  the Defaults and Run pages: from the Keys URL (GitHub's by default; `http://` works for a mirror on your own
+  network), following redirects only to `https://` addresses and at most 3, at most 256 KiB, within 10 seconds,
+  with no credentials. The 10 seconds are for the whole download: its connections are shut when they pass, so
+  a server that sends one byte at a time can't hold the web UI (the TLS handshake comes before that, and is
+  limited per read only). Nothing is downloaded without a GitHub user. A
+  good download may be shown again for 60 seconds and a failed one for 10 (so reloading the page doesn't
+  prolong a rate limit); the preview, **Try again** and the start of a run always download again. A
+  real run with a warning (no keys on GitHub, keys different from the servers' last run, servers that never
+  had keys from the web UI) starts only after **These are my keys** is ticked for the keys the server
+  downloads again at that moment, and a setting saved while it downloads them refuses the run, so the keys
+  checked are the keys the run installs. Which servers set their own key settings is asked of Ansible itself:
+  `ansible-inventory` reads the saved inventory as a run does (with the Vault password file, never the password
+  on its command line), `group_vars` and `host_vars` included, next to the inventory and next to the playbooks,
+  through links as Ansible follows them, and a server whose key settings end up other than
+  all's is named, needs the tick, and is never remembered. all's own, as Ansible reads them, are compared with
+  the Defaults page's too: a file in `group_vars/all/` outranks them, and if it sets a key setting to something
+  else, the page says so for every server (naming the variables, never their values), a real run needs the tick,
+  and nothing is remembered for it. Its answer can hold the Vault's values decrypted: it is read in memory only, all that is kept is
+  which key settings each server sets, and neither the answer nor what `ansible-inventory` prints about an error
+  reaches a page, the audit log or the web UI's log. If it fails, takes longer than 30 seconds, answers
+  something unreadable or more than 32 MB, a file it would read can't be read, or its folders hold more than
+  20,000 entries (each real folder is read once, however many links lead to it), the page says it couldn't
+  check, a real run needs the tick, and nothing is remembered for that run. Whatever it started is ended when it
+  fails or times out. Files that aren't regular files (a FIFO, a socket, a device) are never opened, so they
+  can't hold the check up. The tick covers which servers the keys apply to: a change to that after the page
+  showed it refuses the run. The web UI keeps each server's fingerprints from its last successful run in
+  `/data/keys/servers.json` (`0600`): no key material and no comments, and the Keys URL without a user name,
+  password, query or fragment (which may hold a token), as the pages show it. The status API, the audit log and the
+  web UI's log get no keys, fingerprints or comments; the audit log notes only that the keys were confirmed,
+  for which run. A run's own log shows what the playbook prints, as before. The comparison is with what the web
+  UI saw, not with the servers: a key added by hand on a server, or a run from the command line, isn't seen.
 - **Runs on VMs picked on the VMs page** reach only VMs whose SSH host keys were pinned after the user
   compared the scanned fingerprints with the VM's console. Keys are pinned by cluster and VM ID
   (`usas-<cluster>-<vmid>` in `known_hosts`, used as `HostKeyAlias` with `StrictHostKeyChecking=yes`), not by

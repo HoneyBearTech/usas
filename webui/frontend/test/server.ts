@@ -10,6 +10,7 @@ import * as fixtures from "./fixtures";
 export interface Call {
   method: string;
   path: string;
+  search?: string;
   headers: Record<string, string>;
   body: Record<string, string | File>;
 }
@@ -60,7 +61,7 @@ export class FakeApi {
     if (init.body instanceof FormData) {
       for (const [k, v] of init.body.entries()) body[k] = v;
     }
-    const call: Call = { method: init.method ?? "GET", path: url.pathname, headers: { ...(init.headers as Record<string, string>) }, body };
+    const call: Call = { method: init.method ?? "GET", path: url.pathname, search: url.search, headers: { ...(init.headers as Record<string, string>) }, body };
     this.calls.push(call);
     const handler = this.routes[`${call.method} ${call.path}`];
     if (!handler) return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });

@@ -37,9 +37,10 @@ from . import __version__, clusters, nodes, scheduler, status, vmplan, vms
 from .audit import AuditLog, session_fingerprint
 from .auth import Auth, csrf_ok, password_problem
 from .config import LOOPBACK_HOSTS, Settings, from_env
+from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
-from .remote import PveApi, RemoteProblem, VmLister, keys_url, preview_keys, test_proxmox, tls_verify
-from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner
+from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
+from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
 from .schema import Field, Invalid, Schema, display_value, parse_value, token_vault_name
 from .sshkeys import (
     KeyProblem,
@@ -92,6 +93,14 @@ VM_RUNS = {"vms": "baseline", "updates": "updates"}
 # A Kubernetes run (Run.kind) of playbooks/kubernetes.yml, and what each tag does.
 K8S_KIND = "kubernetes"
 K8S_ACTIONS = {"install": "Build the cluster, or add new members", "upgrade": "Upgrade the cluster to its version"}
+# The Run page's runs that put the admin user's SSH keys on the servers (provision: on the VMs it creates), and
+# those whose end records each server's keys (provision skips the VMs that exist already, and its results don't
+# say which ones it installed).
+KEY_RUNS = ("keys", "baseline", "site", "provision")
+RECORDED_KEY_RUNS = ("keys", "baseline", "site")
+# The Defaults page's fields the keys come from: a Save that changes one (or the web UI's key authorization)
+# shows the keys.
+KEY_FIELDS = ("github_user", "github_keys_url", "admin_extra_ssh_keys")
 # Sign-ins and passkey changes, in the container's log (python -m usas_web sets it up).
 log = logging.getLogger("usas_web")
 
@@ -205,7 +214,62 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 hosts[str(name)] = {"run": run.id, "check": run.check, "finished": run.finished, "result": result}
         write_private(updates_state, json.dumps({"hosts": hosts}) + "\n")
 
+    def server_keys() -> dict[str, dict[str, Any]]:
+        """The fingerprints each server got at its last successful run from the web UI (keys/servers.json)."""
+        try:
+            data = json.loads(settings.server_keys_file.read_text())
+        except (OSError, ValueError):
+            return {}
+        found = data.get("servers") if isinstance(data, dict) else None
+        if not isinstance(found, dict):
+            return {}
+        return {str(name): record for name, record in found.items()
+                if isinstance(record, dict) and isinstance(record.get("fingerprints"), list)}
+
+    def own_key_settings(names: list[str], inventories: tuple[Path, ...] = (),
+                         fresh: bool = False) -> tuple[list[str] | None, list[str]]:
+        """The servers of names that set their own SSH key settings, as Ansible reads the inventory (and
+        inventories, such as a VMs page run's): anywhere but all's vars and group_vars/all; None if
+        ansible-inventory couldn't tell. And the SSH key variables all has other than the Defaults page's (a file
+        in group_vars/all overrides them): then no server gets the keys the Run page shows. The playbook uses
+        theirs, so the keys the Run page shows don't apply to them (keysettings.py)."""
+        found = own_keys_check.check(inventories, fresh=fresh)
+        return found.own(names), sorted(found.all_differs)
+
+    def remember_keys(run: Run, installed: dict[str, Any]) -> None:
+        """Gives each server the run reached without a failure the keys it installed (keys/servers.json, 0600).
+        A server it didn't reach (a limit) keeps what it had; one with its own SSH key settings gets nothing, and
+        nothing is remembered if it couldn't be checked which servers set their own, or the inventory's settings for
+        every server differ from the Defaults page's (at the start or now)."""
+        if installed.get("unchecked") or installed.get("all_settings"):
+            return
+        names = ({str(t.get("name")) for t in run.targets} if run.kind in VM_RUNS
+                 else {str(s["name"]) for s in store.load().servers})
+        inventories = (runner.path(run.id, ".inventory.yml"),) if run.inventory else ()
+        own, all_settings = own_key_settings(sorted(names), inventories)
+        if own is None or all_settings:
+            return
+        names -= set(installed.get("skip") or ()) | set(own)
+        hosts = (runner.hosts(run.id) or {}).get("hosts") or {}
+        reached = [name for name, r in hosts.items()
+                   if name in names and isinstance(r, dict) and not r.get("failed") and not r.get("unreachable")]
+        if not reached:
+            return
+        state = server_keys()
+        record = {k: installed.get(k) for k in ("fingerprints", "github_user", "url")}
+        for name in reached:
+            state[name] = {**record, "run": run.id, "time": int(run.finished or time.time())}
+        write_private(settings.server_keys_file, json.dumps({"servers": state}) + "\n")
+
     def run_ended(run: Run) -> None:
+        installed = pending_keys.get(run.id)
+        try:
+            if installed is not None and run.status == "succeeded" and not run.check:
+                remember_keys(run, installed)
+        except Exception as exc:  # the rest of the run's end still happens; nothing is remembered
+            log.error("Remembering the SSH keys of run %s failed (%s)", run.id, type(exc).__name__)
+        finally:
+            pending_keys.pop(run.id, None)
         if run.id in pending_applies:
             continue_schedule(run, pending_applies.pop(run.id))
         if run.action in UPDATE_ACTIONS:
@@ -225,7 +289,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                          hosts=results)
 
     pending_applies: dict[str, str] = {}  # a scheduled apply's check run -> its schedule
+    # A key-writing run -> the keys it installs (their fingerprints, the account and the keys URL), until it ends.
+    pending_keys: dict[str, dict[str, Any]] = {}
+    key_fetcher = KeyFetcher()
     runner = Runner(settings, on_finish=run_ended, recover=background)
+    own_keys_check = KeySettingsCheck(settings, runner.environment)
     keys = Keys(settings)
     lister = VmLister(releases=vms.catalog_releases(schema.os_catalog))
     tokens = status.StatusTokens(settings.status_token_file, store.vault_password)
@@ -245,6 +313,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     app.state.settings, app.state.auth, app.state.store, app.state.runner = settings, auth, store, runner
     app.state.schema, app.state.keys, app.state.vm_lister = schema, keys, lister
     app.state.passkeys = passkeys
+    app.state.key_fetcher, app.state.pending_keys = key_fetcher, pending_keys
+    app.state.key_settings = own_keys_check
     app.state.audit = audit
     schedules = scheduler.ScheduleStore(settings.data_dir / "schedules.json")
     app.state.schedules = schedules
@@ -875,37 +945,39 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         require_login(request)
         return reply(**section_json("defaults", store.load()))
 
+    def key_settings(config: Config) -> list[Any]:
+        """What the keys come from on the Defaults page: a Save that changes it shows the keys."""
+        return [*(setting(config, name) for name in KEY_FIELDS), config.authorize_ui_key]
+
+    def key_set(config: Config, reuse: bool) -> KeySet:
+        """The keys a run would install for the admin user now. It may download them: call it in a thread."""
+        ui_key = keys.public_key() if config.authorize_ui_key else ""
+        return authorized_keys(key_fetcher, str(config.values.get("github_user") or ""),
+                               str(setting(config, "github_keys_url")),
+                               [str(k) for k in config.values.get("admin_extra_ssh_keys") or []], ui_key, reuse)
+
     @app.post("/api/defaults")
     async def defaults(request: Request):
         require_login(request)
         form = await checked_form(request)
         config = store.load()
+        before = key_settings(config)
         config.authorize_ui_key = form.get("authorize_ui_key") is not None
         preview = form.get("action") == "preview"
-        problems = apply_section("defaults", form, config,
-                                 ("github_user", "github_keys_url", "admin_extra_ssh_keys") if preview else ())
+        problems = apply_section("defaults", form, config, KEY_FIELDS if preview else ())
         if not preview:
             disk_encryption_problems(config, problems.errors)
             default_os_problems(config, problems.errors)
         if problems:
             return reply(422, errors=problems.errors)
         if preview:
-            user = str(config.values.get("github_user") or "")
-            found, preview_error = [], None
-            if not user:
-                preview_error = "Enter a GitHub user first."
-            else:
-                try:
-                    found = preview_keys(keys_url(str(config.values.get("github_keys_url")), user))
-                    if not found:
-                        preview_error = f"{user} has no public keys on GitHub; the playbooks would refuse to run."
-                except RemoteProblem as exc:
-                    preview_error = exc.message
-            extra = [d for d in (describe_public_key(k) for k in config.values.get("admin_extra_ssh_keys") or []) if d]
-            return reply(github_user=user, preview=found, extra_keys=extra if found else [],
-                         preview_error=preview_error)
+            # Always downloaded again: the button is there to look again.
+            return reply(keys=(await asyncio.to_thread(key_set, config, False)).json())
         store.save(config)
-        return reply(message="Saved the defaults.")
+        if key_settings(config) == before:
+            return reply(message="Saved the defaults.")
+        # A download that fails doesn't fail the Save: the reply says why the keys can't be shown.
+        return reply(message="Saved the defaults.", keys=(await asyncio.to_thread(key_set, config, True)).json())
 
     @app.get("/api/hardening")
     async def hardening_data(request: Request):
@@ -1658,11 +1730,25 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             audit.record("run.refused", **who(request), check=check.id if check else None, reason=problem)
             return reply(422, error=problem)
         inventory = runner.path(check.id, ".inventory.yml").read_text()
+        installed = None
+        if check.kind == "vms" and vmplan.installs_keys(check.tags):
+            # The keys it installs, for each VM's record; if they can't be downloaded the run goes ahead as before,
+            # and nothing is recorded for it. Settings saved during the download fail the check below; a new UI
+            # key only means the keys downloaded aren't recorded.
+            bound = await key_binding()
+            found = await asyncio.to_thread(key_set, store.load(), False)
+            now = await key_binding()  # before the checks below: nothing is awaited between them and the start
+            problem = apply_problem(check)
+            if problem:
+                audit.record("run.refused", **who(request), check=check.id, reason=problem)
+                return reply(422, error=problem)
+            if not found.error and now == bound:
+                installed = {"fingerprints": found.fingerprints, "github_user": found.github_user, "url": found.url}
         try:
-            started = runner.start(VM_RUNS[check.kind], False, check.kind == "vms", check.limit, store.host_names(),
-                                   secret_values(), kind=check.kind, inventory=inventory, tags=check.tags,
-                                   targets=check.targets, plan=check.plan, applied_from=check.id,
-                                   extra_vars=check.options or None)
+            started = start_run(installed, VM_RUNS[check.kind], False, check.kind == "vms", check.limit,
+                                store.host_names(), secret_values(), kind=check.kind, inventory=inventory,
+                                tags=check.tags, targets=check.targets, plan=check.plan, applied_from=check.id,
+                                extra_vars=check.options or None)
         except RunError as exc:
             audit.record("run.refused", **who(request), check=check.id, reason=exc.message)
             return reply(422, error=exc.message)
@@ -1781,12 +1867,111 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def secret_values() -> list[str]:
         return list(store.read_secrets().values())
 
+    def start_run(installed: dict[str, Any] | None, *args: Any, **kwargs: Any) -> Run:
+        """runner.start, noting the keys the run installs (installed; None notes nothing) just before its playbook
+        starts, for run_ended. If it doesn't start, nothing stays noted."""
+        noted: list[str] = []
+
+        def note(run: Run) -> None:
+            noted.append(run.id)
+            pending_keys[run.id] = installed or {}
+
+        try:
+            return runner.start(*args, **kwargs, starting=note if installed is not None else None)
+        except BaseException:
+            for run_id in noted:
+                pending_keys.pop(run_id, None)
+            raise
+
+    async def key_binding() -> tuple[str, str, str]:
+        """What the keys a run installs depend on besides the downloads: the saved inventory, the UI's key, and
+        everything else that decides which servers set their own key settings (group_vars/, host_vars/). The
+        folders' fingerprint is worked out in a thread; the saved inventory and the UI's key are read after it,
+        so a Save made meanwhile still shows, and nothing is awaited between them and the caller's check."""
+        folders = await asyncio.to_thread(own_keys_check.fingerprint)
+        return runner.settings_digest(), keys.public_key() or "", folders
+
+    def run_keys(config: Config, reuse: bool) -> dict[str, Any]:
+        """What a key-writing run would install (key_set), with the warnings that need a tick in "These are my keys"
+        before a real run: the GitHub account has no keys, the keys differ from those the servers got at their
+        last run from the web UI, some servers never had keys from it, or some set their own key settings. blocked:
+        they couldn't be downloaded, or there are none at all and no server sets its own (no_keys). If it couldn't
+        be checked which servers set their own (own_unchecked), a real run needs the tick, and isn't blocked for
+        having no keys here: some may have their own. If the inventory's settings for every server differ from the
+        Defaults page's (all_settings: the variables, never their values), every server has its own."""
+        found = key_set(config, reuse)
+        data = found.json()
+        checked, all_settings = own_key_settings([str(s["name"]) for s in config.servers], fresh=not reuse)
+        own = checked or []
+        # No keys here: the playbook stops at its check that there are keys, for every server unless some set
+        # their own (they may have keys; the others would stop at that check).
+        none_here = not found.error and not found.keys
+        if found.error or (none_here and checked == [] and not all_settings):
+            # The playbook would stop: at the same download, or at its check that there are keys to install.
+            data.update(warnings={"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
+                                  "own_unchecked": False, "all_settings": None, "none_for_others": False},
+                        confirm=False, blocked=True, no_keys=none_here)
+            return data
+        current = set(found.fingerprints)
+        known = server_keys()
+        changed, unknown, added, removed = [], [], set(), set()
+        for server in config.servers:
+            name = str(server["name"])
+            if name in own or none_here or all_settings:
+                continue
+            record = known.get(name)
+            if record is None:
+                unknown.append(name)
+                continue
+            had = {str(f) for f in record["fingerprints"]}
+            if had != current:
+                changed.append(name)
+                added |= current - had
+                removed |= had - current
+        warnings = {
+            "no_github_keys": bool(found.github_user) and found.downloaded == 0 and not none_here,
+            "changed": {"servers": changed, "added": sorted(added), "removed": sorted(removed)} if changed else None,
+            "unknown": unknown or None,
+            "own_settings": own or None,
+            "own_unchecked": checked is None,  # ansible-inventory couldn't tell which servers set their own
+            "all_settings": all_settings or None,  # every server's key settings differ from the Defaults page's
+            # the servers without their own settings would get no keys (with all_settings, every server has its own)
+            "none_for_others": none_here and not all_settings,
+        }
+        # The tick covers the keys and which servers they apply to: a change to either since the page showed them
+        # refuses the run (keys_refused) and shows the new warnings.
+        applies = json.dumps([data["digest"], own, all_settings, checked is None])
+        data.update(warnings=warnings, confirm=any(warnings.values()), blocked=False, no_keys=False,
+                    digest=hashlib.sha256(applies.encode()).hexdigest()[:32])
+        return data
+
+    def keys_refused(data: dict[str, Any], form) -> str:
+        """Why a real key-writing run can't start with these keys, or "" if it can."""
+        if data["no_keys"]:
+            return ("There are no SSH keys to install, and the run would stop at its check that there are: enter a "
+                    "GitHub user or extra keys on the Defaults page, or authorize the web UI's own key there.")
+        if data["blocked"]:
+            return (f"The SSH keys couldn't be downloaded: {data['error']} The run would stop at the same download: "
+                    "try again in a moment.")
+        if not data["confirm"]:
+            return ""
+        if form.get("keys_confirm") is None:
+            return "Check the SSH keys this run installs, and tick “These are my keys” to start it."
+        if str(form.get("keys_digest", "")) != data["digest"]:
+            return ("The SSH keys, or the servers they apply to, changed since the page showed them: check them and "
+                    "tick “These are my keys” again.")
+        return ""
+
     @app.get("/api/run")
     async def run_data(request: Request):
         require_login(request)
         config = store.load()
-        return reply(playbooks=[{"key": k, "playbook": p, "description": d, "extra": list(x)}
+        # Try again asks for a fresh download (?keys=fresh); a plain load may show one of a moment ago.
+        found = await asyncio.to_thread(run_keys, config, request.query_params.get("keys") != "fresh")
+        return reply(playbooks=[{"key": k, "playbook": p, "description": d, "extra": list(x),
+                                 "writes_keys": k in KEY_RUNS}
                                 for k, (p, d, x) in PLAYBOOKS.items() if k not in GATED],
+                     keys=found,
                      kubernetes={"clusters": k8s_runs(config),
                                  "actions": [{"key": k, "label": label} for k, label in K8S_ACTIONS.items()]},
                      names=sorted(store.host_names()), steps=readiness(config),
@@ -1804,10 +1989,42 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 raise RunError("Choose what to run.")
             if action in GATED:
                 raise RunError("A Kubernetes run starts from the Kubernetes clusters part of this page, as a check.")
-            started = runner.start(action, form.get("check") is not None, form.get("diff") is not None,
-                                   str(form.get("limit", "")), store.host_names(), secret_values())
+            if runner.current() is not None:
+                raise RunError("Another run is still going. Wait for it to finish or stop it.")
+            parse_limit(str(form.get("limit", "")), store.host_names())  # its errors before the keys'
+            if not settings.inventory_file.exists():
+                raise RunError("Save the settings first: there is no inventory yet.")
         except RunError as exc:
             return reply(422, error=exc.message)
+        check = form.get("check") is not None
+        installed, confirmed = None, False
+        if action in KEY_RUNS and not check:
+            # Downloaded again, as the playbook will: the keys checked are the keys the run installs. Settings saved
+            # meanwhile (another GitHub user, keys URL, extra keys, the UI's key) refuse it: the run would install
+            # other keys than those checked. Nothing is awaited between this check and the start.
+            bound = await key_binding()
+            found = await asyncio.to_thread(run_keys, store.load(), False)
+            if await key_binding() != bound:
+                return reply(409, error="The settings changed while the SSH keys were downloaded: check the keys "
+                                        "this run installs now, then start it again.",
+                             keys=await asyncio.to_thread(run_keys, store.load(), True))
+            problem = keys_refused(found, form)
+            if problem:
+                return reply(409, error=problem, keys=found)
+            confirmed = found["confirm"]
+            if action in RECORDED_KEY_RUNS:
+                installed = {"fingerprints": sorted({k["fingerprint"] for k in found["keys"]}),
+                             "github_user": found["github_user"], "url": found["url"],
+                             "skip": found["warnings"]["own_settings"] or [],
+                             "unchecked": found["warnings"]["own_unchecked"],
+                             "all_settings": bool(found["warnings"]["all_settings"])}
+        try:
+            started = start_run(installed, action, check, form.get("diff") is not None, str(form.get("limit", "")),
+                                store.host_names(), secret_values())
+        except RunError as exc:
+            return reply(422, error=exc.message)
+        if confirmed:
+            audit.record("keys.confirmed", **who(request), run=started.id, playbook=action)
         return reply(redirect=f"/runs/{started.id}", run=run_json(started))
 
     @app.get("/api/runs")

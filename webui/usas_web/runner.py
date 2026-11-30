@@ -350,9 +350,10 @@ class Runner:
               redact: list[str], *, kind: str = "playbook", inventory: str | None = None,
               tags: tuple[str, ...] | list[str] = (), extra_vars: dict[str, Any] | None = None,
               targets: list[dict[str, Any]] | None = None, plan: str = "", applied_from: str = "",
-              schedule: str = "") -> Run:
+              schedule: str = "", starting: Callable[[Run], None] | None = None) -> Run:
         """Starts a run. limit_text is checked against names, the inventory's host and group names, plus those
-        of inventory: YAML text for a second inventory, written by the caller from validated values only."""
+        of inventory: YAML text for a second inventory, written by the caller from validated values only.
+        starting is called with the run before its playbook starts (so before it can end)."""
         action = next((k for k in PLAYBOOKS if k == action), "")
         if not action:
             raise RunError("unknown action")
@@ -382,6 +383,8 @@ class Runner:
                     write_private(self.path(run_id, ".inventory.yml"), inventory)
                 if variables is not None:
                     write_private(self.path(run_id, ".vars.yml"), variables)
+                if starting is not None:
+                    starting(run)
                 env = self.environment()
                 env["USAS_SUMMARY_FILE"] = str(self.path(run_id, ".hosts.json"))
                 proc = subprocess.Popen(  # noqa: S603 (an argument list, no shell)

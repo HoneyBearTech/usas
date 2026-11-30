@@ -212,12 +212,16 @@ describe("the Proxmox page", () => {
   });
 });
 
+const KEYS = {
+  keys: [{ type: "ssh-ed25519", fingerprint: "SHA256:abc", comment: "laptop", source: "github" }],
+  github_user: "octocat", url: "https://github.com/octocat.keys", downloaded: 1, error: "", sources: ["github"],
+  digest: "d1",
+};
+
 describe("the defaults page", () => {
   it("groups the fields, suggests time zones and previews the GitHub keys", async () => {
     const api = new FakeApi({
-      "POST /api/defaults": (c) => c.body.action === "preview"
-        ? { github_user: "octocat", preview: [{ type: "ssh-ed25519", fingerprint: "SHA256:abc", comment: "laptop" }], extra_keys: [], preview_error: null }
-        : { message: "Saved the defaults." },
+      "POST /api/defaults": (c) => c.body.action === "preview" ? { keys: KEYS } : { message: "Saved the defaults." },
     });
     renderAt("/defaults");
     await loaded();
@@ -231,19 +235,66 @@ describe("the defaults page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Preview the keys" }));
     const table = await screen.findByRole("table");
     expect(within(table).getByText("laptop")).toBeTruthy();
-    expect(within(table).getByText(/Keys on GitHub for octocat/)).toBeTruthy();
+    expect(within(table).getByText(/From octocat's GitHub account \(what the servers will accept\)/)).toBeTruthy();
+    expect(within(table).queryByText("From")).toBeNull(); // one source: no column for it
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved the defaults.");
     expect(api.posts("/api/defaults").map((c) => c.body.action)).toEqual(["preview", "save"]);
     expect(api.posts("/api/defaults")[1].body.authorize_ui_key).toBe("on");
   });
 
-  it("shows a preview that found nothing", async () => {
-    new FakeApi({ "POST /api/defaults": () => ({ preview: [], preview_error: "Enter a GitHub user first." }) });
+  it("shows a preview that found nothing, and one that failed", async () => {
+    const answers = [
+      { keys: { ...KEYS, keys: [], github_user: "", url: "", downloaded: null, sources: [] } },
+      { keys: { ...KEYS, keys: [], downloaded: 0, sources: [] } },
+      { keys: { ...KEYS, keys: [], downloaded: null, sources: [], error: "No such GitHub user." } },
+    ];
+    new FakeApi({ "POST /api/defaults": () => answers.shift() });
     renderAt("/defaults");
     await loaded();
-    await userEvent.click(screen.getByRole("button", { name: "Preview the keys" }));
-    await screen.findByText("Enter a GitHub user first.");
+    const preview = screen.getByRole("button", { name: "Preview the keys" });
+    await userEvent.click(preview);
+    await screen.findByText("No keys: enter a GitHub user or extra keys. The playbooks would refuse to run.");
+    await userEvent.click(preview);
+    await screen.findByText(/octocat has no public keys on GitHub and there are no extra keys/);
+    await userEvent.click(preview);
+    expect((await screen.findByRole("alert")).textContent).toBe("The keys couldn't be shown: No such GitHub user.");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("shows the keys a Save changed, from every source", async () => {
+    const keys = {
+      ...KEYS, downloaded: 0, sources: ["ui", "extra"],
+      keys: [{ type: "ssh-ed25519", fingerprint: "SHA256:ui", comment: "ubuntu-server-auto-setup-webui", source: "ui" },
+        { type: "ssh-ed25519", fingerprint: "SHA256:extra", comment: "desk", source: "extra" }],
+    };
+    const api = new FakeApi({ "POST /api/defaults": () => ({ message: "Saved the defaults.", keys }) });
+    renderAt("/defaults");
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved the defaults.");
+    // Without a click on Preview: the table, titled by where the keys come from, with a column for it.
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("From the web UI's own key and the extra keys (what the servers will accept)"))
+      .toBeTruthy();
+    expect(within(table).getAllByRole("row").map((r) => r.textContent)).toEqual([
+      "TypeFingerprintCommentFrom",
+      "ssh-ed25519SHA256:uiubuntu-server-auto-setup-webuithe web UI's own key",
+      "ssh-ed25519SHA256:extradeskthe extra keys",
+    ]);
+    expect(screen.getByText(/octocat has no public keys on GitHub: only the extra keys/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview the keys" })).toBeTruthy(); // still there, to look again
+    expect(api.posts("/api/defaults").map((c) => c.body.action)).toEqual(["save"]);
+  });
+
+  it("says why a Save's keys couldn't be shown", async () => {
+    new FakeApi({ "POST /api/defaults": () => ({ message: "Saved the defaults.",
+      keys: { ...KEYS, keys: [], sources: [], downloaded: null, error: "github.com answered with HTTP 500." } }) });
+    renderAt("/defaults");
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved the defaults.");
+    await screen.findByText("The keys couldn't be shown: github.com answered with HTTP 500.");
   });
 
   it("shows the UI's key when there is one, and a server error", async () => {
@@ -688,6 +739,157 @@ describe("the run page", () => {
     renderAt("/run");
     await loaded();
     expect(screen.getByText(/No server has a node yet/)).toBeTruthy();
+  });
+
+  it("shows the keys a key-writing run installs, and what needs a look", async () => {
+    const api = new FakeApi({ "POST /api/run": () => ({ redirect: `/runs/${fixtures.running.id}`, run: fixtures.running }) });
+    renderAt("/run");
+    await loaded();
+    // build-installer, the first choice, doesn't touch the keys.
+    expect(screen.queryByRole("heading", { name: "The SSH keys this run installs" })).toBeNull();
+    await userEvent.click(screen.getByLabelText("keys"));
+    const part = screen.getByRole("region", { name: "The SSH keys this run installs" });
+    expect(part.closest("[aria-live=polite]")).toBeTruthy();
+    const table = within(part).getByRole("table");
+    expect(within(table).getByText(/From octocat's GitHub account and the web UI's own key/)).toBeTruthy();
+    expect(within(table).getAllByRole("row").map((r) => r.textContent)).toEqual([
+      "TypeFingerprintCommentFrom",
+      "ssh-ed25519SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqUoctocat@laptopoctocat's GitHub account",
+      "ssh-ed25519SHA256:q9Vx1y2z3fQkubuntu-server-auto-setup-webuithe web UI's own key",
+    ]);
+    expect(within(part).getByText(/different from the ones 1 server got at their last run from the web UI \(web-01\)/))
+      .toBeTruthy();
+    expect(within(part).getByText(/Removed:/).textContent).toBe("Removed: SHA256:oldKey1");
+    expect(within(part).getByText(/1 server has never had keys from the web UI \(db-01\)/)).toBeTruthy();
+    const tick = input("These are my keys");
+    expect(tick.getAttribute("aria-describedby")).toBe("run-keys-warnings");
+    // A check run needs no tick.
+    await userEvent.click(screen.getByLabelText("Check mode"));
+    expect(screen.queryByLabelText("These are my keys")).toBeNull();
+    expect(screen.getByText(/A check run changes nothing on the servers/)).toBeTruthy();
+    await userEvent.click(screen.getByLabelText("Check mode"));
+    await userEvent.click(input("These are my keys"));
+    await userEvent.click(screen.getByRole("button", { name: "Start the run" }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/runs/${fixtures.running.id}`));
+    expect(api.posts("/api/run")[0].body).toEqual({ playbook: "keys", limit: "", keys_confirm: "on",
+      keys_digest: fixtures.runKeys.digest });
+  });
+
+  it("shows the new keys when the server refuses the ones ticked for", async () => {
+    const newer = { ...fixtures.runKeys, digest: "newdigest", warnings: { ...fixtures.runKeys.warnings, unknown: null },
+      keys: [{ type: "ssh-rsa", fingerprint: "SHA256:newKey", comment: "someone-else", source: "github" as const }] };
+    const api = new FakeApi({
+      "POST /api/run": () => reply(409, { error: "The SSH keys changed since the page showed them: check the new ones.",
+        keys: newer }),
+    });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("site"));
+    await userEvent.click(input("These are my keys"));
+    await userEvent.click(screen.getByRole("button", { name: "Start the run" }));
+    await screen.findByText(/The SSH keys changed since the page showed them/);
+    expect(document.activeElement?.id).toBe("error-summary");
+    expect(screen.getByText("someone-else")).toBeTruthy();
+    expect(input("These are my keys").checked).toBe(false); // asked again
+    expect((document.querySelector("input[name=keys_digest]") as HTMLInputElement).value).toBe("newdigest");
+    expect(api.posts("/api/run")[0].body.keys_digest).toBe(fixtures.runKeys.digest);
+  });
+
+  it("says when the keys can't be downloaded, and tries again", async () => {
+    let calls = 0;
+    const blocked = { ...fixtures.runKeys, keys: [], sources: [], blocked: true, confirm: false,
+      error: "github.com answered “too many requests” (HTTP 429): wait a few minutes, then try again.",
+      warnings: { no_github_keys: false, changed: null, unknown: null } };
+    const api = new FakeApi({ "GET /api/run": () => (calls++ ? fixtures.runPage : { ...fixtures.runPage, keys: blocked }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByRole("alert").textContent).toMatch(/couldn't be downloaded: github.com answered “too many requests”.*A real run would stop at the same download/);
+    expect(screen.queryByLabelText("These are my keys")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByLabelText("These are my keys")).toBeTruthy());
+    const loads = api.calls.filter((c) => c.path === "/api/run" && c.method === "GET");
+    expect(loads.map((c) => c.search)).toEqual(["", "?keys=fresh"]); // Try again downloads them again
+  });
+
+  it("warns when the GitHub account has no keys", async () => {
+    const none = { ...fixtures.runKeys, downloaded: 0, sources: ["extra" as const],
+      keys: [{ type: "ssh-ed25519", fingerprint: "SHA256:extra", comment: "desk", source: "extra" as const }],
+      warnings: { no_github_keys: true, changed: null, unknown: null } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: none }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("provision"));
+    expect(screen.getByText(/octocat has no public keys on GitHub: only the keys above would be left on the servers/))
+      .toBeTruthy();
+    expect(screen.getAllByText(/has no public keys on GitHub/)).toHaveLength(1);
+  });
+
+  it("says plainly when there are no keys to install", async () => {
+    const none = { ...fixtures.runKeys, keys: [], sources: [], github_user: "", url: "", downloaded: null,
+      blocked: true, no_keys: true, confirm: false,
+      warnings: { no_github_keys: false, changed: null, unknown: null, own_settings: null } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: none }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    expect(screen.getByRole("alert").textContent).toMatch(/There are no SSH keys to install.*Enter a GitHub user or extra keys on the Defaults page, or authorize the web UI's own key there/);
+    expect(screen.getByRole("link", { name: "Defaults page" }).getAttribute("href")).toBe("/defaults");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByLabelText("These are my keys")).toBeNull();
+  });
+
+  it("says the other servers get no keys when only some servers set their own", async () => {
+    const some = { ...fixtures.runKeys, keys: [], sources: [], github_user: "", url: "", downloaded: null,
+      warnings: { no_github_keys: false, changed: null, unknown: null, own_settings: ["web-01"], none_for_others: true } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: some }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\)/)).toBeTruthy();
+    expect(screen.getByText(/those without their own key settings would get no keys/)).toBeTruthy();
+    expect(screen.queryByText(/No keys: enter a GitHub user/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+  });
+
+  it("names the servers with their own SSH key settings", async () => {
+    const own = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"] } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: own }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\), in the inventory's groups, group_vars or host_vars: the keys shown don't apply to it/)).toBeTruthy();
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...own, warnings: { ...own.warnings, own_settings: ["web-01", "db-01"] } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByText(/2 servers set their own SSH key settings \(web-01, db-01\).*don't apply to them, and the web UI doesn't remember the keys they get/)).toBeTruthy();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+  });
+
+  it("warns when the inventory's settings for every server differ from the Defaults page's", async () => {
+    const differ = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, all_settings: ["github_user"] } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: differ }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    expect(screen.getByText(/The inventory's own settings for every server differ from the Defaults page's \(github_user\): the keys shown don't apply to any server, and the web UI won't remember the keys this run installs/)).toBeTruthy();
+    expect(screen.getByText(/sets this variable, and Ansible uses its values over the Defaults page's/)).toBeTruthy();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+  });
+
+  it("warns, offers to try again and asks for the tick when the servers' own key settings couldn't be checked", async () => {
+    const unchecked = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, own_unchecked: true } };
+    const api = new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: unchecked }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByText(/couldn't check which servers set their own SSH key settings.*won't remember the keys this run installs/)).toBeTruthy();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/api/run" && (c.search ?? "").includes("keys=fresh"))).toBe(true));
   });
 
   it("shows a refused run and a run that is going", async () => {

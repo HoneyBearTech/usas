@@ -5,6 +5,7 @@ it must never hold, and that it leaves sessions, cookies and the other routes al
 import json
 import logging
 import stat
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -14,7 +15,18 @@ from fastapi.testclient import TestClient
 from usas_web import remote, status
 from usas_web.vms import Vm
 
-from .conftest import PASSWORD, PROXMOX, TOKEN_SECRET, configure, csrf, make_client, post, sign_up
+from .conftest import (
+    GITHUB_FINGERPRINT,
+    PASSWORD,
+    PROXMOX,
+    TOKEN_SECRET,
+    configure,
+    csrf,
+    keys_ticked,
+    make_client,
+    post,
+    sign_up,
+)
 from .test_app import fake_pve, wait_done
 
 
@@ -318,7 +330,7 @@ def test_the_answer_with_servers_runs_and_the_cluster(ui, token, monkeypatch):
 def test_the_answer_while_a_run_is_going(ui, token, monkeypatch):
     configure(ui)
     monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_DELAY", "30")  # the run's own environment
-    run_id = post(ui, "/run", {"playbook": "site"}).json()["run"]["id"]
+    run_id = post(ui, "/run", {"playbook": "site", **keys_ticked(ui)}).json()["run"]["id"]
     try:
         data = call(ui, token).json()
         assert data["running"]["playbook"] == "site" and data["running"]["check"] is False
@@ -330,17 +342,32 @@ def test_the_answer_while_a_run_is_going(ui, token, monkeypatch):
     assert call(ui, token).json()["last_run"]["status"] == "stopped"
 
 
-def test_the_answer_never_holds_names_addresses_or_secrets(ui, token, monkeypatch):
+def test_the_answer_never_holds_names_addresses_or_secrets(ui, token, monkeypatch, caplog):
     configure(ui, servers=2)
     ui.app_state.store.save_cluster("olympus-cluster", {"pve-1": "online"})
     fake_pve(monkeypatch)
-    run_id = post(ui, "/run", {"playbook": "keys", "limit": "web-01"}).json()["run"]["id"]
+    before = call(ui, token).json()
+    # A real key run, confirmed, whose keys are remembered for web-01.
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"web-01": {"failed": 0}}))
+    caplog.set_level(logging.INFO, logger="usas_web")
+    run_id = post(ui, "/run", {"playbook": "keys", "limit": "web-01", **keys_ticked(ui)}).json()["run"]["id"]
     wait_done(ui, run_id)
+    deadline = time.time() + 10
+    while not ui.app_state.settings.server_keys_file.exists() and time.time() < deadline:
+        time.sleep(0.02)
+    assert GITHUB_FINGERPRINT in ui.app_state.settings.server_keys_file.read_text()
     body = call(ui, token).text
     for secret in (TOKEN_SECRET, PASSWORD, token, token[8:], "admin pass", "automation", "ansible@pve",
                    "pve.example.lan", "pve-1", "olympus", "web-0", "10.0.0.", "app", run_id, "octocat",
-                   "example.lan", "vault", "hash"):
+                   "example.lan", "vault", "hash", GITHUB_FINGERPRINT, "SHA256", "AAAA", "laptop"):
         assert secret not in body, secret
+    for key in (GITHUB_FINGERPRINT, "SHA256", "AAAA", "octocat@laptop"):  # nor in the web UI's own log
+        assert key not in caplog.text, key
+    # The status API's answer is the same as before the run, but for the run and the time.
+    after = json.loads(body)
+    assert {k: v for k, v in after.items() if k not in ("last_run", "fetched")} == \
+        {k: v for k, v in before.items() if k not in ("last_run", "fetched")}
+    assert set(after["last_run"]) == {"playbook", "check", "started", "status", "finished"}
 
     def numbers(value):
         if isinstance(value, dict):
