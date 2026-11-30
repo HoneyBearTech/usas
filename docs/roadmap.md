@@ -84,11 +84,14 @@ clusters built, upgraded and kept updated from the inventory
   Atkinson Hyperlegible fonts), with axe-core and a contrast check of every colour pair in CI.
 - Done: an automated keyboard and axe-core check of every page in a real browser in CI (Playwright,
   Chromium).
-- The SSH keys' fingerprints shown without being asked: each key's type, `SHA256:` fingerprint and comment
-  when the GitHub user or keys URL is saved, and again on the Run page before a run that writes
-  `authorized_keys`, with a warning when the account has no keys or its keys changed since the last run. A
-  mistyped user name is then caught before that account's keys replace yours on every server (with
-  `ssh_keys_exclusive`, the default). Today **Preview the keys** on the Defaults page shows them on request.
+- Done: the SSH keys shown before they're installed: each key's type, `SHA256:` fingerprint and comment when
+  the GitHub user, keys URL or extra keys are saved, and on the Run page before a run that writes
+  `authorized_keys`, with a warning when the account has no keys, when the keys differ from what each server got
+  at its last run, or when a server has never had keys from the web UI. With a warning, a real run needs
+  **These are my keys**, checked again by the server ([web-ui.md](web-ui.md)).
+- Read each server's key settings (`github_user`, `github_keys_url`, `admin_extra_ssh_keys`) from Ansible's own
+  view of the inventory, so a hand-written layout (a child group shared by name between groups, or `group_vars`
+  files next to the inventory) can't change a server's keys without the Run page's warning.
 
 **Supply chain**
 - Done: CI and the image install hash-pinned sets of Python packages (`requirements-ci.txt`,

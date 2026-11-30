@@ -4,6 +4,43 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-11-30: show the SSH keys before they're installed
+
+Job `ssh-key-fingerprints`, [#225](https://github.com/HoneyBearTech/usas/pull/225).
+
+**Decision:** the web UI shows the SSH keys a run will install (on Save, and on the Run page before a run that
+writes `authorized_keys`), warns about missing or changed keys, and asks for **These are my keys** before a real
+run with a warning. **Why:** the playbook already stops when it finds no keys and when the GitHub user doesn't
+exist, but a typo that names another real account replaced your keys on every server (`ssh_keys_exclusive` is on
+by default).
+
+- **In the web UI, not the playbook:** the playbook has no memory of earlier runs, and a fingerprint list in the
+  inventory would be a new variable for every user. Runs from the command line keep only the playbook's checks.
+- **Warn, and ask for a tick only with a warning:** a tick on every run would soon be clicked without reading.
+  Check runs never need it. The server checks the tick against a fresh download, bound to the saved settings and
+  the web UI's key, so keys or settings that change while the page is open mean a new tick.
+- **Remembered per server, fingerprints only:** a run limited to some servers updates only those. No key material
+  or comments are kept, and nothing reaches the status API or the logs. The comparison is with what the web UI saw
+  when each server's last run started, not with the servers themselves (that would need SSH from the web UI).
+- **Blocked when the keys can't be downloaded, or there are none:** the playbook would stop at the same point
+  later. Not when some servers set their own key settings: those get the tick and the playbook's own check.
+- **Kept as built:** creating VMs asks for the tick but records nothing (its results don't say which VMs got
+  keys); a run with a failed server records nothing; the Run page's warnings look at every server, even for a
+  limited run (the page doesn't know the limit when it loads).
+- **Review findings acted on:** the plan review found that today's preview asked for the wrong address with the
+  default keys URL and hid the extra keys, that a reused download could start a run, and that limited runs needed
+  per-server memory. The security reviews and the code audit found the download's 10-second limit wasn't one, a
+  Save during the run's download could skip the tick, per-server and per-cluster key settings weren't seen,
+  failed downloads were asked for on every load, and credentials in the keys URL would be shown and stored. All
+  fixed.
+- **Accepted as they are:** a keys server that is slow during the TLS handshake is limited per read, not by the
+  10-second total; a Save in the moment between the run starting and the playbook reading the inventory isn't
+  caught (as in the check-then-apply runs); a timer that fires just as a download finishes reports it as late
+  (a retry). The VMs page keeps its check-first flow without the tick.
+- **Open at approval:** a child group shared by name between hand-written groups, and `group_vars` files next to
+  the inventory, aren't followed when looking for a server's own key settings. Both need a hand-written
+  inventory. The follow-up reads the settings from Ansible's own view of the inventory (on the roadmap).
+
 ## 2026-11-29: make the Kubernetes integration test stop failing at random
 
 Job `k8s-test-flakes`, [#224](https://github.com/HoneyBearTech/usas/pull/224).
