@@ -2031,6 +2031,9 @@ def test_a_real_key_run_needs_the_tick_for_the_keys_shown(ui, monkeypatch, keys_
     configure(ui)
     digest = run_keys(ui)["digest"]
     asked = len(keys_server.urls)
+    r = post(ui, "/run", {"playbook": "baseline", "limit": "web-00; id"})
+    assert r.status_code == 422 and "isn't a host or group" in r.json()["error"]  # before the keys
+    assert len(keys_server.urls) == asked
     r = post(ui, "/run", {"playbook": "baseline"})
     assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
     assert r.json()["keys"]["keys"][0]["fingerprint"] == GITHUB_FINGERPRINT

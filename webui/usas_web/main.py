@@ -39,7 +39,7 @@ from .auth import Auth, csrf_ok, password_problem
 from .config import LOOPBACK_HOSTS, Settings, from_env
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
-from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner
+from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
 from .schema import Field, Invalid, Schema, display_value, parse_value, token_vault_name
 from .sshkeys import (
     KeyProblem,
@@ -1908,6 +1908,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 raise RunError("A Kubernetes run starts from the Kubernetes clusters part of this page, as a check.")
             if runner.current() is not None:
                 raise RunError("Another run is still going. Wait for it to finish or stop it.")
+            parse_limit(str(form.get("limit", "")), store.host_names())  # its errors before the keys'
         except RunError as exc:
             return reply(422, error=exc.message)
         check = form.get("check") is not None
