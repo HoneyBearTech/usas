@@ -362,9 +362,8 @@ Neither k3s nor kube-vip signs what it publishes, so a pin is only as good as th
 review: a checksum or digest that changes for a release already pinned fails the check, and is a reason to find
 out why rather than to re-pin. Helm and Argo's chart repository do sign: `make k3s-catalog` pins the newest Helm,
 and the chart asked for (below), with the SHA-256 from Helm's signed checksum file and the chart's signed provenance
-file, and only after
-`gpgv` finds a good signature by a key in `tools/k3s-catalog-keys/` with a fingerprint the script pins (Helm's
-`KEYS` file; Argo's `pgp_keys.asc`).
+file, and only after `gpgv` finds a good signature by a key in `tools/k3s-catalog-keys/` with a fingerprint the
+script pins (Helm's `KEYS` file; Argo's `pgp_keys.asc`).
 
 Argo CD's chart only moves when asked: `make k3s-catalog` keeps the one pinned. `make k3s-catalog CHART=<version>`
 (for example `CHART=10.17.1`) pins that release and `make k3s-catalog CHART=newest` the newest one, each only with a
