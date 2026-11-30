@@ -2707,3 +2707,35 @@ def test_a_failure_while_remembering_still_ends_the_run(ui, monkeypatch):
     monkeypatch.setattr(ui.app_state.key_settings, "check", broken)
     run = recorded(ui, r.json()["run"]["id"])
     assert run.status == "succeeded" and ui.app_state.pending_keys == {} and server_keys(ui) == {}
+
+
+
+def test_a_vars_folder_link_moved_to_another_folder_gives_a_fresh_answer(real_inventory, monkeypatch, keys_server):
+    ui = real_inventory
+    configure(ui, servers=2)
+    folder = ui.app_state.settings.inventory_file.parent
+    (folder / "definitions" / "first").mkdir(parents=True)
+    (folder / "definitions" / "second").mkdir()
+    (folder / "definitions" / "first" / "keys.yml").write_text("github_user: octocat\n")  # the Defaults page's
+    (folder / "definitions" / "second" / "keys.yml").write_text("github_user: someone-else\n")
+    link = folder / "group_vars" / "servers"  # the group every server is in
+
+    def point_to(name):
+        if link.is_symlink():
+            link.unlink()
+        link.symlink_to(folder / "definitions" / name)
+
+    point_to("first")
+    keys_run(ui, monkeypatch, "keys")
+    before = server_keys(ui)
+    assert run_keys(ui)["warnings"]["own_settings"] is None
+    point_to("second")
+    keys = run_keys(ui)  # a plain page load, which may reuse an answer: not this one
+    assert keys["warnings"]["own_settings"] == ["web-00", "web-01"] and keys["confirm"] is True
+    point_to("first")
+    ticked = keys_ticked(ui)
+    keys_server.during = lambda: point_to("second")  # moved while the keys download, at the run's start
+    r = post(ui, "/run", {"playbook": "keys", **ticked})
+    assert r.status_code == 409 and "settings changed while the SSH keys were downloaded" in r.json()["error"]
+    run = keys_run(ui, monkeypatch, "keys")
+    assert run.status == "succeeded" and server_keys(ui) == before  # their own keys: nothing remembered

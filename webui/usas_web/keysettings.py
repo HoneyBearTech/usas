@@ -174,7 +174,6 @@ class KeySettingsCheck:
         """The fingerprint, and whether something it should read couldn't be read (then the check fails)."""
         digest = hashlib.sha256()
         unreadable = False
-        seen: set[str] = set()  # folders' real paths: a link back up is followed once
 
         def note(label: str, kind: str, data: bytes = b"") -> None:
             digest.update(f"{label}\0{kind}\0{len(data)}\0".encode())
@@ -188,12 +187,18 @@ class KeySettingsCheck:
                 unreadable = True
                 note(label, f"unreadable {exc.errno}")
                 return
+            # Where a link leads counts too, not only what it leads to.
+            real = os.path.realpath(path)
             if data is None:
-                note(label, "special")  # not read: Ansible reads only files
+                note(label, f"special {real}")  # not read: Ansible reads only files
             else:
-                note(label, "file", data)
+                note(label, f"file {real}", data)
 
-        def add_tree(label: str, folder: Path, required: bool) -> None:
+        def add_tree(label: str, folder: Path, required: bool, ancestors: tuple[str, ...] = ()) -> None:
+            """Every folder and file under folder, each under the path it is reached by and with the path it
+            resolves to: a folder reached twice through links is read twice, and a link moved from one folder
+            to another changes the fingerprint even if both were read already. Only a link back up to a folder
+            it is inside (ancestors) isn't followed again."""
             nonlocal unreadable
             if not os.path.lexists(folder):
                 if required:
@@ -203,16 +208,15 @@ class KeySettingsCheck:
                 if not os.path.isdir(folder):  # a broken link, or not a folder
                     raise NotADirectoryError(20, "not a folder")
                 real = os.path.realpath(folder)
-                if real in seen:
-                    note(label, "seen")
+                if real in ancestors:
+                    note(label, f"loop {real}")
                     return
-                seen.add(real)
                 names = sorted(os.listdir(folder))
             except OSError as exc:
                 unreadable = True
                 note(label, f"unreadable {exc.errno}")
                 return
-            note(label, "folder")
+            note(label, f"folder {real}")
             for name in names:
                 path = folder / name
                 try:
@@ -222,7 +226,7 @@ class KeySettingsCheck:
                     note(f"{label}/{name}", f"unreadable {exc.errno}")
                     continue
                 if stat.S_ISDIR(mode):
-                    add_tree(f"{label}/{name}", path, False)
+                    add_tree(f"{label}/{name}", path, False, (*ancestors, real))
                 else:
                     add_file(f"{label}/{name}", path)
 

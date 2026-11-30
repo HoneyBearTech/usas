@@ -344,7 +344,7 @@ The overview lists the steps and whether each is done.
    or `webui_authorize_ui_key`) anywhere but the Defaults page: on the server's entry in the inventory, in a
    group it is in (each Kubernetes cluster included), in `group_vars/<group>` or in `host_vars/<server>`, next
    to the inventory or next to the playbooks (`playbooks/group_vars/`, `playbooks/host_vars/`, which outrank
-   the inventory's; the project ships none). Linked files and folders count, as Ansible follows them. The playbook uses
+   the inventory's; the project ships none). Linked files and folders count, as Ansible follows them, and so does moving a link to another folder. The playbook uses
    theirs, so the keys shown don't apply to them, and the web UI never remembers what they get. The web UI asks
    `ansible-inventory` which servers these are, so it reads the inventory exactly as a run does: a setting that
    ends up the same as all's (because it repeats it, or because `group_vars/all` overrides it) doesn't count.

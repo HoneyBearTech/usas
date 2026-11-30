@@ -277,7 +277,7 @@ def test_linked_folders_and_files_are_followed(check, tmp_path):
     folder = check.settings.inventory_file.parent
     (folder / "host_vars").symlink_to(outside)
     (folder / "group_vars").mkdir()
-    (folder / "group_vars" / "loop").symlink_to(folder)  # a link back up: followed once
+    (folder / "group_vars" / "loop").symlink_to(folder)  # a link back up: not followed again
     before = check.fingerprint()
     (outside / "web-00.yml").write_text("github_user: b\n")  # an edit inside the linked folder
     assert check.fingerprint() != before
@@ -287,6 +287,29 @@ def test_linked_folders_and_files_are_followed(check, tmp_path):
     before = check.fingerprint()
     linked_file.write_text("github_user: d\n")
     assert check.fingerprint() != before
+
+
+def test_a_link_moved_between_folders_already_read_changes_the_fingerprint(check):
+    folder = check.settings.inventory_file.parent
+    for name in ("first", "second"):
+        (folder / "definitions" / name).mkdir(parents=True)
+        (folder / "definitions" / name / "keys.yml").write_text("github_user: same-text\n")
+    (folder / "group_vars").mkdir()
+    link = folder / "group_vars" / "servers"
+    link.symlink_to(folder / "definitions" / "first")
+    first = check.fingerprint()
+    link.unlink()
+    link.symlink_to(folder / "definitions" / "second")
+    second = check.fingerprint()
+    assert first != second
+    link.unlink()
+    link.symlink_to(folder / "definitions" / "first")
+    assert check.fingerprint() == first
+    # The same folder through two links is read under each.
+    (folder / "host_vars").symlink_to(folder / "definitions")
+    both = check.fingerprint()
+    (folder / "definitions" / "second" / "keys.yml").write_text("github_user: other\n")
+    assert check.fingerprint() != both
 
 
 def test_a_fifo_is_not_read(check, env):
