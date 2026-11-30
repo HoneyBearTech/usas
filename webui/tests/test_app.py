@@ -4,6 +4,7 @@ import importlib
 import json
 import re
 import stat
+import subprocess
 import time
 from dataclasses import replace
 
@@ -2316,8 +2317,12 @@ def test_a_run_that_doesnt_start_leaves_nothing_noted(ui, monkeypatch):
     configure(ui)
     ticked = keys_ticked(ui)
 
-    def broken(*args, **kwargs):
-        raise OSError("no such program")
+    real_popen = subprocess.Popen
+
+    def broken(argv, *args, **kwargs):  # ansible-playbook only: the key settings check still runs
+        if argv[0] == ui.app_state.settings.ansible_playbook:
+            raise OSError("no such program")
+        return real_popen(argv, *args, **kwargs)
 
     monkeypatch.setattr("usas_web.runner.subprocess.Popen", broken)
     with pytest.raises(OSError):
