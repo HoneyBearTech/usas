@@ -4,6 +4,31 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-11-30: refresh the version catalogs (#170)
+
+Job `catalog-refresh-170`, [#226](https://github.com/HoneyBearTech/usas/pull/226) (k3s catalog) and
+[#227](https://github.com/HoneyBearTech/usas/pull/227) (OS images).
+
+**Decision:** take every newer pin the weekly check listed, except Argo CD's chart, which is pinned at 10.17.1, the
+version the GitOps repository's Argo CD Application runs, instead of the newest 10.20.2. **Why:** docs/testing.md
+already says the two must match, or the GitOps repository's first sync moves Argo CD back down.
+
+- **The tool keeps the chart:** `make k3s-catalog` used to pin the newest chart on every run, so a later refresh
+  would have undone the choice. It now keeps the pinned chart unless `CHART=<version>` or `CHART=newest` asks, with
+  the same signature check and a download check; a malformed version is refused before anything is downloaded.
+  The weekly check still lists the newer chart, so #170 reopens until the GitOps repository moves. Rejected: a
+  hand-edited pin (no signature check, undone by the next run).
+- **Two pull requests:** as on 2026-11-20, the OS images and the k3s catalog have different tests (image boots,
+  the Kubernetes test), so a failure in one doesn't hold up the other. Both are recorded here, on #226, so the
+  two don't conflict in these notes.
+- **The Kubernetes test moves to the new releases** (install v1.36.6, upgrade to v1.37.2), so CI runs what was
+  added; the older pins stay in the catalog and the refused-version message lists all four.
+- **Unsigned images:** Debian and CentOS Stream publish no signatures for their cloud images; their checksums come
+  over HTTPS and the check is review plus CI's boot tests, as before.
+- **Review findings acted on:** the plan review found the plan claimed signed checksums for those images, that
+  `make k3s-catalog` would undo a hand-chosen chart, and that the test docs named the old versions. QA found two
+  badly wrapped doc paragraphs. All fixed. No findings were declined.
+
 ## 2026-11-30: show the SSH keys before they're installed
 
 Job `ssh-key-fingerprints`, [#225](https://github.com/HoneyBearTech/usas/pull/225).
