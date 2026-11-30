@@ -462,3 +462,19 @@ def test_too_many_entries_fail_the_check(check, env, monkeypatch, caplog):
         assert check.check().own(["web-00"]) is None
     assert caplog.messages == [f"{ks.FAILED} ansible-inventory wasn't asked: its folders hold more than 50 entries."]
     assert len(calls(env)) == 2  # asked the first time only
+
+
+def test_a_fingerprint_problem_is_never_answered_from_the_cache_or_the_shortcut(check, env, tmp_path, monkeypatch):
+    monkeypatch.setattr(ks, "MAX_ENTRIES", 10)
+    folder = check.settings.inventory_file.parent / "definitions"
+    folder.mkdir()
+    for i in range(11):
+        (folder / f"{i:02d}").touch()
+    check.settings.inventory_file.unlink()
+    assert check.check().own(["web-00"]) is None  # no inventory, but nothing can be checked either
+    extra = tmp_path / "run.inventory.yml"
+    extra.write_text("all:\n  hosts:\n    vm-101:\n")
+    assert check.check((extra,)).own(["vm-101"]) is None  # the same over-budget fingerprint: not reused
+    check.now += ks.FAILED_TTL + 1
+    assert check.check((extra,)).own(["vm-101"]) is None
+    assert all(not answer.checked for _, answer in check._kept.values()) and calls(env) == []

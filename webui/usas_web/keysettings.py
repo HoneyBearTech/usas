@@ -274,14 +274,20 @@ class KeySettingsCheck:
         with self._lock:
             key, problem = self._fingerprint(inventories)
             hit = self._kept.get(key)
+            if problem:
+                # Nothing can be trusted under this fingerprint (its folders couldn't all be read): never an
+                # answer from the cache or the no-inventory shortcut. A failure is only logged again after
+                # FAILED_TTL or when asked fresh.
+                if hit is None or hit[1].checked or fresh or self.clock() - hit[0] > FAILED_TTL:
+                    log.warning("%s ansible-inventory %s.", FAILED, problem)
+                    self._keep(key, KeySettings(None))
+                return KeySettings(None)
             if hit is not None and not fresh and (hit[1].checked or self.clock() - hit[0] <= FAILED_TTL):
                 return hit[1]
             if not self.settings.inventory_file.exists() and not inventories:
                 answer = KeySettings({})  # nothing saved yet: no servers
             else:
                 try:
-                    if problem:
-                        raise CheckFailed(problem)
                     answer = self._ask(inventories)
                 except CheckFailed as exc:
                     log.warning("%s ansible-inventory %s.", FAILED, exc.why)
@@ -290,11 +296,14 @@ class KeySettingsCheck:
                     log.warning("%s ansible-inventory failed unexpectedly (%s).", FAILED, type(exc).__name__)
                     answer = KeySettings(None)
             # Kept under the inventory as it was before the check: a change made meanwhile asks again.
-            self._kept.pop(key, None)
-            self._kept[key] = (self.clock(), answer)
-            while len(self._kept) > KEPT:
-                self._kept.pop(next(iter(self._kept)))
+            self._keep(key, answer)
             return answer
+
+    def _keep(self, key: str, answer: KeySettings) -> None:
+        self._kept.pop(key, None)
+        self._kept[key] = (self.clock(), answer)
+        while len(self._kept) > KEPT:
+            self._kept.pop(next(iter(self._kept)))
 
     def _ask(self, inventories: tuple[Path, ...]) -> KeySettings:
         s = self.settings

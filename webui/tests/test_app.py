@@ -12,8 +12,8 @@ from dataclasses import replace
 import pytest
 import requests
 from fastapi.testclient import TestClient
+from usas_web import keysettings, remote
 from usas_web import main as m
-from usas_web import remote
 from usas_web.remote import PveResult, RemoteProblem
 from usas_web.sshkeys import HostKey, KeyProblem
 from usas_web.store import dump_yaml, load_yaml, write_private
@@ -2759,3 +2759,23 @@ def test_the_runs_start_reads_the_folders_off_the_event_loop(ui, monkeypatch):
     monkeypatch.setattr(check, "fingerprint", fingerprint)
     run = keys_run(ui, monkeypatch, "keys")
     assert run.status == "succeeded" and loops and not any(loops)
+
+
+def test_too_many_entries_never_lend_a_trusted_answer_to_a_vms_page_run(ui, monkeypatch, keys_server):
+    # The audit's sequence, at the real limit: while a VMs page run goes, the inventory folder grows past what the
+    # fingerprint may read and hosts.yml goes; the Run page is loaded (no inventory, nothing it can check); the
+    # run's end must not reuse that as "no VM sets its own settings".
+    check = checked(ui, monkeypatch)
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_DELAY", "2")
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"vm-101": REACHED}))
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    assert r.status_code == 200, r.text
+    folder = ui.app_state.settings.inventory_file.parent / "definitions"
+    folder.mkdir()
+    for i in range(keysettings.MAX_ENTRIES + 1):
+        (folder / f"{i:05d}").touch()
+    ui.app_state.settings.inventory_file.unlink()
+    assert ui.app_state.key_settings.check().checked is False  # what a Run page load asks
+    get(ui, "/api/run")
+    run = recorded(ui, r.json()["run"]["id"])
+    assert run.status == "succeeded" and server_keys(ui) == {}
