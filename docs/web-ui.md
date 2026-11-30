@@ -341,17 +341,21 @@ The overview lists the steps and whether each is done.
    the web UI (with the fingerprints added and removed, and which servers), and when some servers never had
    keys from the web UI (the first time, every server). It also names the servers that set their own SSH key
    settings (`github_user`, `github_keys_url`, `admin_extra_ssh_keys`, `ssh_keys_exclusive` or
-   `authorize_ui_key` in `host_vars/<server>`, or in their Kubernetes cluster's groups): the playbook uses
-   theirs, so the keys shown don't apply to them, and the web UI never remembers what they get. With a
+   `authorize_ui_key` in `host_vars/<server>`, or in the inventory on the server's entry or in the vars of a
+   group that lists it, such as each Kubernetes cluster it is in): the playbook uses theirs, so the keys shown
+   don't apply to them, and the web UI never remembers what they get. Hand-written `group_vars` files next to
+   the inventory aren't checked. With a
    warning, a real run needs a tick in **These are my keys**: the server downloads the keys again when the run
    starts and refuses it, showing the new keys, if they aren't the ones you ticked for, or if a setting was
    saved while it downloaded them. Check runs never need the tick. If the keys can't be downloaded while a
    GitHub user is set, a real run of these four can't start (the playbook would stop at the same download):
    the page says why and offers **Try again**, which downloads them again (a reload may show the same failure
    for 10 seconds, so it doesn't ask a server that refuses again and again); check runs and the other runs
-   still start. With no keys at all (no GitHub user, no extra keys and the UI's key not authorized) a real run
-   of these four can't start either, as the playbook would stop at its check that there are keys: the page
-   says so and where to add them.
+   still start. With no keys at all (no GitHub user, no extra keys and the UI's key not authorized) and no
+   server that sets its own, a real run of these four can't start either, as the playbook would stop at its
+   check that there are keys: the page says so and where to add them. When some servers set their own, the
+   run can start after the tick: the page says that the servers without their own settings would get no keys,
+   and the playbook stops for them at that check.
    After a successful real run, each server it reached without a failure is remembered with the keys it got
    (only their fingerprints); a server left out by the limit keeps what it had. VMs page runs that install the
    keys (the full baseline, or with `common` or `ssh_keys`) count too. The comparison is with what the web UI

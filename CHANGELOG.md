@@ -16,7 +16,7 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   `provision`, warns when the GitHub account has no keys, when they differ from the keys the servers got at
   their last run from the web UI, and when servers never had keys from it, and then needs a tick in
   **These are my keys** before a real run (check runs don't). It names the servers whose `host_vars` (or
-  Kubernetes cluster groups) set their own key settings, which the keys shown don't apply to. A typo that names
+  inventory groups, such as every Kubernetes cluster they are in) set their own key settings, which the keys shown don't apply to. A typo that names
   another real GitHub account no longer replaces your keys unnoticed. The fingerprints each server got are kept in `/data/keys/servers.json`
   (no keys, no comments); the status API and the audit log get none of them.
 

@@ -275,14 +275,16 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   the Defaults and Run pages: from the Keys URL (GitHub's by default; `http://` works for a mirror on your own
   network), following redirects only to `https://` addresses and at most 3, at most 256 KiB, within 10 seconds,
   with no credentials. The 10 seconds are for the whole download: its connections are shut when they pass, so
-  a server that sends one byte at a time can't hold the web UI. Nothing is downloaded without a GitHub user. A
+  a server that sends one byte at a time can't hold the web UI (the TLS handshake comes before that, and is
+  limited per read only). Nothing is downloaded without a GitHub user. A
   good download may be shown again for 60 seconds and a failed one for 10 (so reloading the page doesn't
   prolong a rate limit); the preview, **Try again** and the start of a run always download again. A
   real run with a warning (no keys on GitHub, keys different from the servers' last run, servers that never
   had keys from the web UI) starts only after **These are my keys** is ticked for the keys the server
   downloads again at that moment, and a setting saved while it downloads them refuses the run, so the keys
-  checked are the keys the run installs. Servers that set their own key settings (in `host_vars`, or their
-  Kubernetes cluster's groups) are named, need the tick, and are never remembered. The web UI keeps each server's fingerprints from its last successful run in
+  checked are the keys the run installs. Servers that set their own key settings (in `host_vars`, or in the
+  inventory on their entry or in a group that lists them, every Kubernetes cluster included) are named, need the
+  tick, and are never remembered; hand-written `group_vars` files next to the inventory aren't checked. The web UI keeps each server's fingerprints from its last successful run in
   `/data/keys/servers.json` (`0600`): no key material and no comments, and the Keys URL without a user name,
   password, query or fragment (which may hold a token), as the pages show it. The status API, the audit log and the
   web UI's log get no keys, fingerprints or comments; the audit log notes only that the keys were confirmed,
