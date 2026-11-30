@@ -105,6 +105,37 @@ describe("pages with errors", () => {
     await checkAxe("/vms before the API is set up");
   });
 
+  it("the Run page with the SSH keys a run installs, refused and blocked", async () => {
+    new FakeApi({ "POST /api/run": () => reply(409, { error: "Check the SSH keys this run installs, and tick “These are my keys” to start it.",
+      keys: fixtures.runKeys }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("site"));
+    await userEvent.click(screen.getByRole("button", { name: "Start the run" }));
+    await screen.findByText(/tick “These are my keys” to start it/);
+    checkStructure(document.body, "/run with the keys");
+    await checkAxe("/run with the keys");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, blocked: true, keys: [],
+      sources: [], error: "Couldn't connect to github.com." } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    await screen.findByRole("button", { name: "Try again" });
+    checkStructure(document.body, "/run with keys that can't be downloaded");
+    await checkAxe("/run with keys that can't be downloaded");
+  });
+
+  it("the Defaults page with the keys a Save changed", async () => {
+    new FakeApi({ "POST /api/defaults": () => ({ message: "Saved the defaults.", keys: fixtures.runKeys }) });
+    renderAt("/defaults");
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("table");
+    checkStructure(document.body, "/defaults with the keys");
+    await checkAxe("/defaults with the keys");
+  });
+
   it("the phone menu", async () => {
     new FakeApi();
     renderAt("/");

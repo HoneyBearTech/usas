@@ -3,8 +3,8 @@
 
 import type {
   UpdatesData,
-  AccountData, ClustersData, OverviewData, Run, RunPageData, SectionData, ServersData, SessionData, SshData, Vm,
-  VmsData,
+  AccountData, ClustersData, OverviewData, Run, RunKeys, RunPageData, SectionData, ServersData, SessionData, SshData,
+  Vm, VmsData,
 } from "../src/types";
 import sections from "./fixtures/sections.json";
 
@@ -46,14 +46,37 @@ export const overview: OverviewData = {
   cluster: "olympus",
 };
 
+// What GET /api/run says about the keys a key-writing run installs: octocat's GitHub key and the web UI's own,
+// different from what web-01 got at its last run, and db-01 never had keys from the web UI.
+export const runKeys: RunKeys = {
+  keys: [
+    { type: "ssh-ed25519", fingerprint: "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU", comment: "octocat@laptop", source: "github" },
+    { type: "ssh-ed25519", fingerprint: "SHA256:q9Vx1y2z3fQk", comment: "ubuntu-server-auto-setup-webui", source: "ui" },
+  ],
+  github_user: "octocat",
+  url: "https://github.com/octocat.keys",
+  downloaded: 1,
+  error: "",
+  sources: ["github", "ui"],
+  digest: "3f1c0de2a7b94e55c1d08a6e2b7f9c41",
+  warnings: {
+    no_github_keys: false,
+    changed: { servers: ["web-01"], added: ["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"], removed: ["SHA256:oldKey1"] },
+    unknown: ["db-01"],
+  },
+  confirm: true,
+  blocked: false,
+};
+
 export const runPage: RunPageData = {
   playbooks: [
-    { key: "build-installer", playbook: "playbooks/build-installer.yml", description: "Build the installer ISO on the Proxmox node", extra: [] },
-    { key: "provision", playbook: "playbooks/provision-vms.yml", description: "Create and install the VMs that don't exist yet", extra: [] },
-    { key: "baseline", playbook: "playbooks/baseline.yml", description: "Apply the baseline to the servers", extra: [] },
-    { key: "site", playbook: "playbooks/site.yml", description: "All three, in order", extra: [] },
-    { key: "keys", playbook: "playbooks/baseline.yml", description: "Re-sync the admin user's SSH keys only", extra: ["--tags", "ssh_keys"] },
+    { key: "build-installer", playbook: "playbooks/build-installer.yml", description: "Build the installer ISO on the Proxmox node", extra: [], writes_keys: false },
+    { key: "provision", playbook: "playbooks/provision-vms.yml", description: "Create and install the VMs that don't exist yet", extra: [], writes_keys: true },
+    { key: "baseline", playbook: "playbooks/baseline.yml", description: "Apply the baseline to the servers", extra: [], writes_keys: true },
+    { key: "site", playbook: "playbooks/site.yml", description: "All three, in order", extra: [], writes_keys: true },
+    { key: "keys", playbook: "playbooks/baseline.yml", description: "Re-sync the admin user's SSH keys only", extra: ["--tags", "ssh_keys"], writes_keys: true },
   ],
+  keys: runKeys,
   names: ["all", "db-01", "servers", "web-01"],
   steps: overview.steps,
   current_run: null,
