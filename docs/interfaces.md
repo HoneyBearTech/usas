@@ -476,7 +476,7 @@ node at a time. Set the new release in the cluster's `group_vars` and run it; `-
 
 - **Checks first, on every member,** as for an install, and then that it already runs k3s and that
   `k8s_version` is the same release, a newer patch or k3s build of its minor release, or the next minor
-  (`v1.36.5+k3s1` → `v1.37.1+k3s1`). Going back to an older release, or skipping a minor, is refused before
+  (`v1.36.6+k3s1` → `v1.37.2+k3s1`). Going back to an older release, or skipping a minor, is refused before
   anything changes: go through the catalog's releases of each minor in turn.
 - **The lock:** the run creates the ConfigMap `kube-system/usas-upgrade-lock` (its release and start time); the
   API refuses a second one, so a second run of the same cluster stops before it changes anything, naming the

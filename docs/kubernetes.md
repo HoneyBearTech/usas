@@ -47,7 +47,7 @@ servers:
   children:
     k8s_lab:
       vars:
-        k8s_version: v1.36.5+k3s1              # one of roles/k3s/vars/catalog.yml's releases
+        k8s_version: v1.36.6+k3s1              # one of roles/k3s/vars/catalog.yml's releases
         k8s_api_vip: 10.10.10.70               # the API's address: kube-vip holds it on one server at a time
         k8s_lb_pool: 10.10.10.90-10.10.10.99   # addresses for LoadBalancer services
         k8s_api_sources: [10.10.10.5]          # the control node, to run kubectl from it
