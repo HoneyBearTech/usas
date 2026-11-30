@@ -307,6 +307,7 @@ export interface RunKeys extends KeySetInfo {
     unknown: string[] | null; // servers that never had keys from the web UI
     own_settings?: string[] | null; // servers that set their own SSH key settings: these keys don't apply to them
     own_unchecked?: boolean; // it couldn't be checked which servers set their own SSH key settings
+    all_settings?: string[] | null; // SSH key variables the inventory gives every server other than the Defaults page's
     none_for_others?: boolean; // no keys here: the servers without their own settings would get none
   };
   confirm: boolean; // a real run needs a tick in "These are my keys"

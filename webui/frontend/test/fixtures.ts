@@ -65,6 +65,7 @@ export const runKeys: RunKeys = {
     unknown: ["db-01"],
     own_settings: null,
     own_unchecked: false,
+    all_settings: null,
     none_for_others: false,
   },
   confirm: true,

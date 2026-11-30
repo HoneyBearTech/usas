@@ -164,6 +164,17 @@ describe("pages with errors", () => {
     await checkAxe("/run when the servers' own key settings couldn't be checked");
   });
 
+  it("the Run page when the inventory's settings for every server differ from the Defaults page's", async () => {
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys,
+      warnings: { ...fixtures.runKeys.warnings, all_settings: ["github_user", "admin_extra_ssh_keys"] } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    await screen.findByText(/own settings for every server differ from the Defaults page's/);
+    checkStructure(document.body, "/run when group_vars/all overrides the Defaults page");
+    await checkAxe("/run when group_vars/all overrides the Defaults page");
+  });
+
   it("the Defaults page with the keys a Save changed", async () => {
     new FakeApi({ "POST /api/defaults": () => ({ message: "Saved the defaults.", keys: fixtures.runKeys }) });
     renderAt("/defaults");

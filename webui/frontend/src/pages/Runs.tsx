@@ -202,6 +202,18 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
             {warnings.own_settings ? (
               <Notice notice={{ kind: "warning", message: ownSettingsText(warnings.own_settings) }} />
             ) : null}
+            {warnings.all_settings ? (
+              <Notice notice={{ kind: "warning", message: `The inventory's own settings for every server differ from ${
+                ""}the Defaults page's (${warnings.all_settings.join(", ")}): the keys shown don't apply to any ${
+                ""}server, and the web UI won't remember the keys this run installs.` }}>
+                <p>
+                  A file in <code>group_vars/all/</code> next to the inventory sets {warnings.all_settings.length === 1
+                    ? "this variable" : "these variables"}, and Ansible uses its values over the Defaults page's.
+                  Remove {warnings.all_settings.length === 1 ? "it" : "them"} there, or check that the keys{" "}
+                  {warnings.all_settings.length === 1 ? "it gives" : "they give"} are yours.
+                </p>
+              </Notice>
+            ) : null}
             {warnings.own_unchecked ? (
               <Notice notice={{ kind: "warning", message: "The web UI couldn't check which servers set their own " +
                 "SSH key settings, so it can't tell whether these keys apply to every server, and it won't remember " +

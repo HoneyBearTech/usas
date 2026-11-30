@@ -869,6 +869,17 @@ describe("the run page", () => {
     expect(screen.getByLabelText("These are my keys")).toBeTruthy();
   });
 
+  it("warns when the inventory's settings for every server differ from the Defaults page's", async () => {
+    const differ = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, all_settings: ["github_user"] } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: differ }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    expect(screen.getByText(/The inventory's own settings for every server differ from the Defaults page's \(github_user\): the keys shown don't apply to any server, and the web UI won't remember the keys this run installs/)).toBeTruthy();
+    expect(screen.getByText(/sets this variable, and Ansible uses its values over the Defaults page's/)).toBeTruthy();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+  });
+
   it("warns, offers to try again and asks for the tick when the servers' own key settings couldn't be checked", async () => {
     const unchecked = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, own_unchecked: true } };
     const api = new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: unchecked }) });
