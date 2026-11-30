@@ -214,6 +214,8 @@ def check_baseline(ui: UI) -> None:
     warnings = data.get("keys", {}).get("warnings", {})
     check(warnings.get("unknown") == ["srv-01"] and warnings.get("changed") is None,
           "the keys srv-02 got are remembered", data.get("keys"))
+    check(warnings.get("own_unchecked") is False and warnings.get("own_settings") is None,
+          "the image's ansible-inventory says which servers set their own SSH key settings (none)", data.get("keys"))
     remembered = docker("exec", ARGS.app, "sh", "-c",
                         "stat -c %a /data/keys/servers.json && cat /data/keys/servers.json")
     check(remembered.startswith("600\n") and "srv-02" in remembered and "SHA256:" in remembered
