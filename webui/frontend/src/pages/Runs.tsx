@@ -16,7 +16,9 @@ import { RunsTable } from "./Overview";
 import { ScheduleForm } from "./Updates";
 
 export function RunPage() {
-  const page = useData<RunPageData>("/api/run");
+  // Try again asks the server for a fresh download of the SSH keys; the first load may show one of a moment ago.
+  const [path, setPath] = useState("/api/run");
+  const page = useData<RunPageData>(path);
   const { navigate } = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,6 +45,7 @@ export function RunPage() {
   const tryAgain = () => {
     setRefusedKeys(null);
     setError(null);
+    setPath("/api/run?keys=fresh");
     page.reload();
   };
 
@@ -143,7 +146,15 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
   return (
     <section className="card-body" aria-labelledby="run-keys-heading">
       <h2 id="run-keys-heading">The SSH keys this run installs</h2>
-      {keys.blocked ? (
+      {keys.no_keys ? (
+        <Notice notice={{ kind: "error", message: "There are no SSH keys to install." }}>
+          <p>
+            A real run would stop at its check that there are keys, so it can't start. Enter a GitHub user or extra
+            keys on the <Link href="/defaults">Defaults page</Link>, or authorize the web UI's own key there. A run in
+            check mode can start.
+          </p>
+        </Notice>
+      ) : keys.blocked ? (
         <Notice notice={{ kind: "error", message: `The SSH keys couldn't be downloaded: ${keys.error}` }}>
           <p>
             A real run would stop at the same download, so it can't start until they can be downloaded. A run in check
@@ -163,9 +174,8 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
           {keys.keys.length ? <KeysTable keys={keys} id="run-keys" /> : null}
           <div id="run-keys-warnings">
             {warnings.no_github_keys ? (
-              <Notice notice={{ kind: "warning", message: `${keys.github_user} has no public keys on GitHub: ${
-                keys.keys.length ? "only the keys above would be left on the servers" : "no keys would be left, and the playbooks would refuse to run"
-              }. Check the GitHub user on the Defaults page.` }} />
+              <Notice notice={{ kind: "warning", message: `${keys.github_user} has no public keys on GitHub: only the ${
+                ""}keys above would be left on the servers. Check the GitHub user on the Defaults page.` }} />
             ) : null}
             {warnings.changed ? (
               <Notice notice={{ kind: "warning", message: `These keys are different from the ones ${
@@ -187,6 +197,9 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
                 warnings.unknown.join(", ")}): check that these are the keys ${
                 warnings.unknown.length === 1 ? "it" : "they"} should accept.` }} />
             ) : null}
+            {warnings.own_settings ? (
+              <Notice notice={{ kind: "warning", message: ownSettingsText(warnings.own_settings) }} />
+            ) : null}
           </div>
           {keys.confirm && !check ? (
             <>
@@ -204,6 +217,14 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
       )}
     </section>
   );
+}
+
+// The servers whose own host_vars or Kubernetes cluster groups set the SSH key variables: the playbook uses theirs.
+function ownSettingsText(names: string[]): string {
+  const one = names.length === 1;
+  return `${plural(names.length, "server sets its", "servers set their")} own SSH key settings (${names.join(", ")}), ${
+    ""}in host_vars or in ${one ? "its" : "their"} Kubernetes cluster's groups: the keys shown don't apply to ${
+    one ? "it" : "them"}, and the web UI doesn't remember the keys ${one ? "it gets" : "they get"}.`;
 }
 
 // playbooks/kubernetes.yml for one cluster of the Defaults page: always a check run first (--check --diff), whose

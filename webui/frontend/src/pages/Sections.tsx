@@ -278,8 +278,8 @@ export function Proxmox() {
 
 // --- Defaults --------------------------------------------------------------------------------------------
 
-// The keys the servers would get, after a preview or a Save that changed the GitHub user, the keys URL or the
-// extra keys.
+// The keys the servers would get, after a preview or a Save that changed the GitHub user, the keys URL, the
+// extra keys or whether the web UI's own key is authorized.
 function KeysPreview({ keys }: { keys: KeySetInfo | null }) {
   if (!keys) return null;
   const problem = keysProblem(keys);

@@ -63,9 +63,11 @@ export const runKeys: RunKeys = {
     no_github_keys: false,
     changed: { servers: ["web-01"], added: ["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"], removed: ["SHA256:oldKey1"] },
     unknown: ["db-01"],
+    own_settings: null,
   },
   confirm: true,
   blocked: false,
+  no_keys: false,
 };
 
 export const runPage: RunPageData = {

@@ -305,9 +305,11 @@ export interface RunKeys extends KeySetInfo {
     no_github_keys: boolean;
     changed: { servers: string[]; added: string[]; removed: string[] } | null; // since their last run
     unknown: string[] | null; // servers that never had keys from the web UI
+    own_settings?: string[] | null; // servers that set their own SSH key settings: these keys don't apply to them
   };
   confirm: boolean; // a real run needs a tick in "These are my keys"
-  blocked: boolean; // they couldn't be downloaded: a real key-writing run can't start
+  blocked: boolean; // they couldn't be downloaded, or there are none: a real key-writing run can't start
+  no_keys?: boolean; // blocked because there are no keys to install at all
 }
 
 export interface SshNode {

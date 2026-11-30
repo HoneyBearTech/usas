@@ -808,7 +808,8 @@ describe("the run page", () => {
     expect(screen.queryByLabelText("These are my keys")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.getByLabelText("These are my keys")).toBeTruthy());
-    expect(api.calls.filter((c) => c.path === "/api/run" && c.method === "GET")).toHaveLength(2);
+    const loads = api.calls.filter((c) => c.path === "/api/run" && c.method === "GET");
+    expect(loads.map((c) => c.search)).toEqual(["", "?keys=fresh"]); // Try again downloads them again
   });
 
   it("warns when the GitHub account has no keys", async () => {
@@ -822,12 +823,36 @@ describe("the run page", () => {
     expect(screen.getByText(/octocat has no public keys on GitHub: only the keys above would be left on the servers/))
       .toBeTruthy();
     expect(screen.getAllByText(/has no public keys on GitHub/)).toHaveLength(1);
-    cleanup();
-    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...none, keys: [], sources: [] } }) });
+  });
+
+  it("says plainly when there are no keys to install", async () => {
+    const none = { ...fixtures.runKeys, keys: [], sources: [], github_user: "", url: "", downloaded: null,
+      blocked: true, no_keys: true, confirm: false,
+      warnings: { no_github_keys: false, changed: null, unknown: null, own_settings: null } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: none }) });
     renderAt("/run");
     await loaded();
-    await userEvent.click(screen.getByLabelText("provision"));
-    expect(screen.getByText(/no keys would be left, and the playbooks would refuse to run/)).toBeTruthy();
+    await userEvent.click(screen.getByLabelText("keys"));
+    expect(screen.getByRole("alert").textContent).toMatch(/There are no SSH keys to install.*Enter a GitHub user or extra keys on the Defaults page, or authorize the web UI's own key there/);
+    expect(screen.getByRole("link", { name: "Defaults page" }).getAttribute("href")).toBe("/defaults");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByLabelText("These are my keys")).toBeNull();
+  });
+
+  it("names the servers with their own SSH key settings", async () => {
+    const own = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"] } };
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: own }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\), in host_vars or in its Kubernetes cluster's groups: the keys shown don't apply to it/)).toBeTruthy();
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...own, warnings: { ...own.warnings, own_settings: ["web-01", "db-01"] } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByText(/2 servers set their own SSH key settings \(web-01, db-01\).*don't apply to them, and the web UI doesn't remember the keys they get/)).toBeTruthy();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
   });
 
   it("shows a refused run and a run that is going", async () => {

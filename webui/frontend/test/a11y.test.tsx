@@ -124,6 +124,24 @@ describe("pages with errors", () => {
     await screen.findByRole("button", { name: "Try again" });
     checkStructure(document.body, "/run with keys that can't be downloaded");
     await checkAxe("/run with keys that can't be downloaded");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, blocked: true, no_keys: true,
+      keys: [], sources: [], confirm: false } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("keys"));
+    await screen.findByText("There are no SSH keys to install.");
+    checkStructure(document.body, "/run with no keys to install");
+    await checkAxe("/run with no keys to install");
+    cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys,
+      warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"] } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    await screen.findByText(/sets its own SSH key settings/);
+    checkStructure(document.body, "/run with a server's own key settings");
+    await checkAxe("/run with a server's own key settings");
   });
 
   it("the Defaults page with the keys a Save changed", async () => {
