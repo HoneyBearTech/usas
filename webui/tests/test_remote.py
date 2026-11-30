@@ -201,6 +201,7 @@ def stand_in(tmp_path_factory):
     plain = QuietServer(("127.0.0.1", 0), KeysHandler)
     tls = QuietServer(("127.0.0.1", 0), KeysHandler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
     tls.socket = context.wrap_socket(tls.socket, server_side=True)
     KeysHandler.plain_port, KeysHandler.tls_port = plain.server_address[1], tls.server_address[1]
