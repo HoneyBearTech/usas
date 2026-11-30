@@ -2628,3 +2628,77 @@ def test_a_vms_page_run_remembers_nothing_when_group_vars_all_differs(real_inven
     r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
     assert recorded(ui, r.json()["run"]["id"]).status == "succeeded"
     assert server_keys(ui) == {}
+
+
+def test_the_playbooks_own_group_vars_and_host_vars_count(real_inventory, monkeypatch, tmp_path):
+    ui = real_inventory
+    configure(ui, servers=3)
+    check = ui.app_state.key_settings
+    # Runs use the project's playbooks/, whose group_vars/ and host_vars/ outrank the inventory's; the project
+    # ships none, so a plain inventory warns about nothing.
+    assert check.playbook_dir == REPO / "playbooks"
+    assert not (REPO / "playbooks" / "group_vars").exists() and not (REPO / "playbooks" / "host_vars").exists()
+    keys = get(ui, "/api/run?keys=fresh").json()["keys"]
+    assert keys["warnings"]["own_settings"] is None and keys["warnings"]["all_settings"] is None
+    playbooks = tmp_path / "playbooks"
+    check.playbook_dir = playbooks  # a copy's, to write in
+    (playbooks / "group_vars").mkdir(parents=True)
+    (playbooks / "host_vars").mkdir()
+    keys_run(ui, monkeypatch, "keys")
+    before = server_keys(ui)
+    path = ui.app_state.settings.inventory_file
+    inventory = load_yaml(path.read_text())
+    inventory["all"]["children"]["lab"] = {"hosts": {"web-00": {}}}
+    path.write_text(dump_yaml(inventory))
+    (playbooks / "group_vars" / "lab.yml").write_text("github_user: different-owner\n")
+    (playbooks / "host_vars" / "web-01.yml").write_text("ssh_keys_exclusive: false\n")
+    keys = run_keys(ui)
+    assert keys["warnings"]["own_settings"] == ["web-00", "web-01"] and keys["confirm"] is True
+    r = post(ui, "/run", {"playbook": "keys"})
+    assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
+    # playbooks/group_vars/all outranks the inventory's group_vars/all: every server.
+    (playbooks / "group_vars" / "all.yml").write_text("github_user: different-owner\n")
+    keys = run_keys(ui)
+    assert keys["warnings"]["all_settings"] == ["github_user"] and "different-owner" not in json.dumps(keys)
+    run = keys_run(ui, monkeypatch, "keys")
+    assert run.status == "succeeded" and server_keys(ui) == before
+
+
+def test_the_tick_covers_which_servers_the_keys_apply_to(real_inventory, monkeypatch):
+    ui = real_inventory
+    configure(ui, servers=2)
+    ticked = keys_ticked(ui)  # the tick is needed already: the servers never had keys from the web UI
+    folder = ui.app_state.settings.inventory_file.parent / "host_vars"
+    folder.mkdir()
+    (folder / "web-01.yml").write_text("github_user: someone-else\n")  # edited before Start is clicked
+    r = post(ui, "/run", {"playbook": "keys", **ticked})
+    assert r.status_code == 409 and "the servers they apply to, changed" in r.json()["error"]
+    assert r.json()["keys"]["warnings"]["own_settings"] == ["web-01"]
+    assert ui.app_state.runner.history() == []
+    # The same keys, ticked again with the new warning shown: it starts.
+    r = post(ui, "/run", {"playbook": "keys", "keys_confirm": "on", "keys_digest": r.json()["keys"]["digest"]})
+    assert r.status_code == 200, r.text
+    recorded(ui, r.json()["run"]["id"])
+
+
+def test_the_tick_covers_a_check_that_fails_meanwhile(ui, monkeypatch):
+    configure(ui, servers=2)
+    ticked = keys_ticked(ui)
+    inventory_fails(ui, monkeypatch)
+    r = post(ui, "/run", {"playbook": "keys", **ticked})
+    assert r.status_code == 409 and r.json()["keys"]["warnings"]["own_unchecked"] is True
+
+
+def test_a_failure_while_remembering_still_ends_the_run(ui, monkeypatch):
+    configure(ui)
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_DELAY", "1")
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"web-00": REACHED}))
+    r = post(ui, "/run", {"playbook": "keys", **keys_ticked(ui)})
+    assert r.status_code == 200
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(ui.app_state.key_settings, "check", broken)
+    run = recorded(ui, r.json()["run"]["id"])
+    assert run.status == "succeeded" and ui.app_state.pending_keys == {} and server_keys(ui) == {}

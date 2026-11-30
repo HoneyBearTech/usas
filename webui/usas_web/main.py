@@ -263,9 +263,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
 
     def run_ended(run: Run) -> None:
         installed = pending_keys.get(run.id)
-        if installed is not None and run.status == "succeeded" and not run.check:
-            remember_keys(run, installed)
-        pending_keys.pop(run.id, None)
+        try:
+            if installed is not None and run.status == "succeeded" and not run.check:
+                remember_keys(run, installed)
+        except Exception as exc:  # the rest of the run's end still happens; nothing is remembered
+            log.error("Remembering the SSH keys of run %s failed (%s)", run.id, type(exc).__name__)
+        finally:
+            pending_keys.pop(run.id, None)
         if run.id in pending_applies:
             continue_schedule(run, pending_applies.pop(run.id))
         if run.action in UPDATE_ACTIONS:
@@ -1930,7 +1934,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             # the servers without their own settings would get no keys (with all_settings, every server has its own)
             "none_for_others": none_here and not all_settings,
         }
-        data.update(warnings=warnings, confirm=any(warnings.values()), blocked=False, no_keys=False)
+        # The tick covers the keys and which servers they apply to: a change to either since the page showed them
+        # refuses the run (keys_refused) and shows the new warnings.
+        applies = json.dumps([data["digest"], own, all_settings, checked is None])
+        data.update(warnings=warnings, confirm=any(warnings.values()), blocked=False, no_keys=False,
+                    digest=hashlib.sha256(applies.encode()).hexdigest()[:32])
         return data
 
     def keys_refused(data: dict[str, Any], form) -> str:
@@ -1946,8 +1954,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if form.get("keys_confirm") is None:
             return "Check the SSH keys this run installs, and tick “These are my keys” to start it."
         if str(form.get("keys_digest", "")) != data["digest"]:
-            return ("The SSH keys changed since the page showed them: check the new ones and tick “These are my keys” "
-                    "again.")
+            return ("The SSH keys, or the servers they apply to, changed since the page showed them: check them and "
+                    "tick “These are my keys” again.")
         return ""
 
     @app.get("/api/run")
