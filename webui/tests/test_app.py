@@ -2025,7 +2025,7 @@ def test_the_run_page_shows_the_keys_and_every_new_server_needs_a_look(ui):
     # The first time, no server has had keys from the web UI.
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"],
                                  "own_settings": None, "own_unchecked": False,
-                                 "none_for_others": False}
+                                 "all_settings": None, "none_for_others": False}
     assert keys["confirm"] is True and keys["blocked"] is False
 
 
@@ -2074,7 +2074,7 @@ def test_what_a_successful_run_remembers(ui, monkeypatch):
     # The same keys again: nothing to look at, and no tick.
     assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None,
                                         "own_settings": None, "own_unchecked": False,
-                                 "none_for_others": False}
+                                 "all_settings": None, "none_for_others": False}
     assert run_keys(ui)["confirm"] is False
     assert keys_run(ui, monkeypatch, "keys", tick=False).status == "succeeded"
 
@@ -2419,7 +2419,7 @@ def test_own_key_settings_that_cant_be_checked_need_the_tick_and_nothing_is_reme
     r = get(ui, "/api/run?keys=fresh")
     keys = r.json()["keys"]
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
-                                "own_unchecked": True, "none_for_others": False}
+                                "own_unchecked": True, "all_settings": None, "none_for_others": False}
     assert keys["confirm"] is True and keys["blocked"] is False and keys["no_keys"] is False
     assert TOKEN_SECRET not in r.text and "ERROR!" not in r.text  # nothing ansible-inventory printed
     r = post(ui, "/run", {"playbook": "keys"})
@@ -2500,7 +2500,7 @@ def test_ansible_finds_every_kind_of_own_key_settings(real_inventory, monkeypatc
         # web-00 is in a group that sets the Defaults page's own value again, and one that group_vars/all/
         # overrides (Ansible's order: a group's vars in hosts.yml, then group_vars/all, then group_vars/<group>):
         # neither is its own.
-        "same": {"hosts": {"web-00": {}}, "vars": {"github_user": "octocat", "ssh_keys_exclusive": False}},
+        "same": {"hosts": {"web-00": {}}, "vars": {"webui_authorize_ui_key": True, "github_user": "someone-else"}},
         "labgv": {"hosts": {"web-01": {}}},  # group_vars/labgv/
         "labyml": {"hosts": {"web-02": {}}},  # group_vars/labyml.yml
         # A group whose vars are in one place and its hosts in another, under the same name.
@@ -2508,7 +2508,7 @@ def test_ansible_finds_every_kind_of_own_key_settings(real_inventory, monkeypatc
         "racks": {"children": {"split": {"hosts": {"web-03": {}}}}},
         # A child group shared by two hand-written groups: one lists the host, the other sets its vars.
         "hand1": {"children": {"shared": {"hosts": {"web-04": {}}}}},
-        "hand2": {"children": {"shared": {"vars": {"github_user": "someone-else"}}}},
+        "hand2": {"children": {"shared": {"vars": {"admin_extra_ssh_keys": [OTHER_KEY]}}}},
     })
     path.write_text(dump_yaml(inventory))
     (folder / "group_vars" / "labgv").mkdir()
@@ -2518,13 +2518,13 @@ def test_ansible_finds_every_kind_of_own_key_settings(real_inventory, monkeypatc
     (folder / "host_vars" / "web-05" / "keys.yml").write_text("ssh_keys_exclusive: false\n")
     # The web UI's cluster: its agents' group sets its own; its server members don't.
     (folder / "group_vars" / "k8s_lab_agents.yml").write_text("github_keys_url: https://keys.example.lan/{user}\n")
-    # The Defaults page's own, for every server: group_vars/all, a plain file and an encrypted one.
-    (folder / "group_vars" / "all" / "keys.yml").write_text("github_keys_url: https://keys.example.lan/a.keys\n")
+    # group_vars/all repeating the Defaults page's own, for every server: a plain file and an encrypted one.
+    (folder / "group_vars" / "all" / "keys.yml").write_text("github_user: octocat\n")
     write_private(folder / "group_vars" / "all" / "more-vault.yml",
-                  store._vault().encrypt(b"ssh_keys_exclusive: true\nvault_extra: s3cret-value\n"))
+                  store._vault().encrypt(b"webui_authorize_ui_key: true\nvault_extra: s3cret-value\n"))
     r = get(ui, "/api/run?keys=fresh")
     keys = r.json()["keys"]
-    assert keys["warnings"]["own_unchecked"] is False
+    assert keys["warnings"]["own_unchecked"] is False and keys["warnings"]["all_settings"] is None
     assert keys["warnings"]["own_settings"] == ["web-01", "web-02", "web-03", "web-04", "web-05", "web-07"]
     assert "s3cret-value" not in r.text and "lab-user" not in r.text and "someone-else" not in r.text
     # A run remembers the keys of the servers without their own only.
@@ -2566,3 +2566,65 @@ def test_a_change_to_host_vars_during_the_download_refuses_the_run(ui, monkeypat
     r = post(ui, "/run", {"playbook": "keys", **ticked})
     assert r.status_code == 409 and "settings changed while the SSH keys were downloaded" in r.json()["error"]
     assert ui.app_state.runner.history() == []
+
+
+@pytest.mark.parametrize("encrypted", [False, True])
+def test_group_vars_all_other_than_the_defaults_page_warns_for_every_server(real_inventory, monkeypatch, keys_server,
+                                                                          encrypted):
+    ui = real_inventory
+    configure(ui, servers=2)
+    keys_run(ui, monkeypatch, "keys")  # every server remembered: nothing to look at
+    before = server_keys(ui)
+    folder = ui.app_state.settings.inventory_file.parent / "group_vars"
+    target = folder / "all" / "keys.yml"
+
+    def write(text):
+        data = text.encode()
+        write_private(target, ui.app_state.store._vault().encrypt(data) if encrypted else data)
+
+    # The same GitHub user as the Defaults page's: nothing to look at.
+    write("github_user: octocat\n")
+    keys = run_keys(ui)
+    assert keys["warnings"]["all_settings"] is None and keys["confirm"] is False
+    # group_vars/all.yml beside the folder group_vars/all/ (which holds the Vault): Ansible doesn't read it.
+    (folder / "all.yml").write_text("github_user: someone-else\n")
+    keys = run_keys(ui)
+    assert keys["warnings"]["all_settings"] is None and keys["confirm"] is False
+    # Another one in the folder: every server would get other keys than those shown.
+    write("github_user: someone-else\nssh_keys_exclusive: false\n")
+    r = get(ui, "/api/run")
+    keys = r.json()["keys"]
+    assert keys["warnings"]["all_settings"] == ["github_user", "ssh_keys_exclusive"]
+    assert keys["warnings"]["own_settings"] is None and keys["warnings"]["own_unchecked"] is False
+    assert keys["warnings"]["changed"] is None and keys["warnings"]["unknown"] is None
+    assert keys["confirm"] is True and keys["blocked"] is False
+    assert "someone-else" not in r.text  # the variables' names only
+    r = post(ui, "/run", {"playbook": "keys"})
+    assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
+    keys_server.body = f"{OTHER_KEY} new\n"
+    a_minute_later(ui)
+    run = keys_run(ui, monkeypatch, "keys")
+    assert run.status == "succeeded" and server_keys(ui) == before  # nothing remembered
+    assert "someone-else" not in ui.app_state.audit.read().decode()
+
+
+def test_group_vars_all_with_keys_when_the_defaults_page_has_none_doesnt_block(real_inventory, monkeypatch):
+    ui = real_inventory
+    configure(ui, servers=2)
+    no_keys_here(ui)
+    (ui.app_state.settings.inventory_file.parent / "group_vars" / "all" / "keys.yml").write_text(
+        "github_user: someone-else\n")
+    keys = run_keys(ui)
+    assert keys["blocked"] is False and keys["no_keys"] is False and keys["confirm"] is True
+    assert keys["warnings"]["all_settings"] == ["github_user"] and keys["warnings"]["none_for_others"] is False
+
+
+def test_a_vms_page_run_remembers_nothing_when_group_vars_all_differs(real_inventory, monkeypatch, keys_server):
+    ui = real_inventory
+    check = checked(ui, monkeypatch)
+    (ui.app_state.settings.inventory_file.parent / "group_vars" / "all" / "keys.yml").write_text(
+        f"admin_extra_ssh_keys:\n  - {OTHER_KEY}\n")
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"vm-101": REACHED}))
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    assert recorded(ui, r.json()["run"]["id"]).status == "succeeded"
+    assert server_keys(ui) == {}

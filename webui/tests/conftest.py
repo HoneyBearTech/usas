@@ -82,26 +82,31 @@ def fake_ansible(tmp_path):
     return script
 
 
-# What ansible-inventory prints for an inventory where no server sets its own SSH key settings (--list and
-# --list --export alike).
-NO_OWN_KEY_SETTINGS = '{"_meta": {"hostvars": {}}, "all": {"children": ["ungrouped"]}}'
-
-
 @pytest.fixture
 def fake_inventory(tmp_path):
-    """A stand-in for ansible-inventory: prints FAKE_INVENTORY_OUTPUT (by default, that no server sets its own SSH
-    key settings), after FAKE_INVENTORY_DELAY seconds, and exits with FAKE_INVENTORY_RC; with FAKE_INVENTORY_CALLS,
+    """A stand-in for ansible-inventory: prints FAKE_INVENTORY_OUTPUT, or by default what ansible-inventory would
+    for an inventory where no server sets its own SSH key settings (all's vars as hosts.yml has them, nothing for
+    any host), after FAKE_INVENTORY_DELAY seconds, and exits with FAKE_INVENTORY_RC; with FAKE_INVENTORY_CALLS,
     appends its arguments to that file. Its stderr holds a secret, which nothing may show."""
     script = tmp_path / "ansible-inventory"
     script.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
-        import os, sys, time
+        import json, os, sys, time
         if os.environ.get("FAKE_INVENTORY_CALLS"):
             with open(os.environ["FAKE_INVENTORY_CALLS"], "a") as fh:
                 fh.write(" ".join(sys.argv[1:]) + "\\n")
         print("ERROR! SECRET {TOKEN_SECRET}", file=sys.stderr, flush=True)
         time.sleep(float(os.environ.get("FAKE_INVENTORY_DELAY", "0")))
-        print(os.environ.get("FAKE_INVENTORY_OUTPUT", {NO_OWN_KEY_SETTINGS!r}), flush=True)
+        output = os.environ.get("FAKE_INVENTORY_OUTPUT")
+        if output is None:
+            import yaml  # as the web UI reads hosts.yml (store.load_yaml)
+            yaml.SafeLoader.add_constructor("!unsafe", lambda loader, node: loader.construct_scalar(node))
+            with open(sys.argv[sys.argv.index("-i") + 1]) as fh:
+                inventory = yaml.safe_load(fh) or {{}}
+            all_vars = (inventory.get("all") or {{}}).get("vars") or {{}}
+            answer = {{"_meta": {{"hostvars": {{}}}}, "all": {{"children": ["ungrouped"], "vars": all_vars}}}}
+            output = json.dumps(answer)
+        print(output, flush=True)
         sys.exit(int(os.environ.get("FAKE_INVENTORY_RC", "0")))
         """))
     script.chmod(0o755)

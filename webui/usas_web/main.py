@@ -227,24 +227,27 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 if isinstance(record, dict) and isinstance(record.get("fingerprints"), list)}
 
     def own_key_settings(names: list[str], inventories: tuple[Path, ...] = (),
-                         fresh: bool = False) -> list[str] | None:
+                         fresh: bool = False) -> tuple[list[str] | None, list[str]]:
         """The servers of names that set their own SSH key settings, as Ansible reads the inventory (and
-        inventories, such as a VMs page run's): anywhere but the Defaults page's (all's vars and group_vars/all).
-        The playbook uses theirs, so the keys the Run page shows don't apply to them. None if ansible-inventory
-        couldn't tell (keysettings.py)."""
-        return own_keys_check.check(inventories, fresh=fresh).own(names)
+        inventories, such as a VMs page run's): anywhere but all's vars and group_vars/all; None if
+        ansible-inventory couldn't tell. And the SSH key variables all has other than the Defaults page's (a file
+        in group_vars/all overrides them): then no server gets the keys the Run page shows. The playbook uses
+        theirs, so the keys the Run page shows don't apply to them (keysettings.py)."""
+        found = own_keys_check.check(inventories, fresh=fresh)
+        return found.own(names), sorted(found.all_differs)
 
     def remember_keys(run: Run, installed: dict[str, Any]) -> None:
         """Gives each server the run reached without a failure the keys it installed (keys/servers.json, 0600).
         A server it didn't reach (a limit) keeps what it had; one with its own SSH key settings gets nothing, and
-        nothing is remembered if it couldn't be checked which servers set their own (at the start or now)."""
-        if installed.get("unchecked"):
+        nothing is remembered if it couldn't be checked which servers set their own, or the inventory's settings for
+        every server differ from the Defaults page's (at the start or now)."""
+        if installed.get("unchecked") or installed.get("all_settings"):
             return
         names = ({str(t.get("name")) for t in run.targets} if run.kind in VM_RUNS
                  else {str(s["name"]) for s in store.load().servers})
         inventories = (runner.path(run.id, ".inventory.yml"),) if run.inventory else ()
-        own = own_key_settings(sorted(names), inventories)
-        if own is None:
+        own, all_settings = own_key_settings(sorted(names), inventories)
+        if own is None or all_settings:
             return
         names -= set(installed.get("skip") or ()) | set(own)
         hosts = (runner.hosts(run.id) or {}).get("hosts") or {}
@@ -1886,18 +1889,19 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         last run from the web UI, some servers never had keys from it, or some set their own key settings. blocked:
         they couldn't be downloaded, or there are none at all and no server sets its own (no_keys). If it couldn't
         be checked which servers set their own (own_unchecked), a real run needs the tick, and isn't blocked for
-        having no keys here: some may have their own."""
+        having no keys here: some may have their own. If the inventory's settings for every server differ from the
+        Defaults page's (all_settings: the variables, never their values), every server has its own."""
         found = key_set(config, reuse)
         data = found.json()
-        checked = own_key_settings([str(s["name"]) for s in config.servers], fresh=not reuse)
+        checked, all_settings = own_key_settings([str(s["name"]) for s in config.servers], fresh=not reuse)
         own = checked or []
         # No keys here: the playbook stops at its check that there are keys, for every server unless some set
         # their own (they may have keys; the others would stop at that check).
         none_here = not found.error and not found.keys
-        if found.error or (none_here and checked == []):
+        if found.error or (none_here and checked == [] and not all_settings):
             # The playbook would stop: at the same download, or at its check that there are keys to install.
             data.update(warnings={"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
-                                  "own_unchecked": False, "none_for_others": False},
+                                  "own_unchecked": False, "all_settings": None, "none_for_others": False},
                         confirm=False, blocked=True, no_keys=none_here)
             return data
         current = set(found.fingerprints)
@@ -1905,7 +1909,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         changed, unknown, added, removed = [], [], set(), set()
         for server in config.servers:
             name = str(server["name"])
-            if name in own or none_here:
+            if name in own or none_here or all_settings:
                 continue
             record = known.get(name)
             if record is None:
@@ -1922,7 +1926,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             "unknown": unknown or None,
             "own_settings": own or None,
             "own_unchecked": checked is None,  # ansible-inventory couldn't tell which servers set their own
-            "none_for_others": none_here,  # the servers without their own settings would get no keys
+            "all_settings": all_settings or None,  # every server's key settings differ from the Defaults page's
+            # the servers without their own settings would get no keys (with all_settings, every server has its own)
+            "none_for_others": none_here and not all_settings,
         }
         data.update(warnings=warnings, confirm=any(warnings.values()), blocked=False, no_keys=False)
         return data
@@ -1998,7 +2004,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 installed = {"fingerprints": sorted({k["fingerprint"] for k in found["keys"]}),
                              "github_user": found["github_user"], "url": found["url"],
                              "skip": found["warnings"]["own_settings"] or [],
-                             "unchecked": found["warnings"]["own_unchecked"]}
+                             "unchecked": found["warnings"]["own_unchecked"],
+                             "all_settings": bool(found["warnings"]["all_settings"])}
         try:
             started = start_run(installed, action, check, form.get("diff") is not None, str(form.get("limit", "")),
                                 store.host_names(), secret_values())

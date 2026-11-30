@@ -69,6 +69,40 @@ def test_a_server_sets_its_own_when_its_value_isnt_alls(check, env):
     assert "s3cret" not in repr(found) and "someone-else" not in repr(found)
 
 
+def test_alls_values_are_compared_with_hosts_yml(check, env):
+    # hosts.yml gives all the Defaults page's values; a group_vars/all file may override them.
+    check.settings.inventory_file.write_text(
+        "all:\n  vars:\n    github_user: !unsafe 'octocat'\n    admin_extra_ssh_keys:\n      - !unsafe 'a'\n"
+        "    webui_authorize_ui_key: true\n    vm_cores: 2\n  hosts:\n    web-00:\n")
+    same = {"github_user": "octocat", "admin_extra_ssh_keys": ["a"], "webui_authorize_ui_key": True, "vm_cores": 4}
+    env["FAKE_INVENTORY_OUTPUT"] = printed({"web-00": same}, same)
+    found = check.check()
+    assert found.all_differs == frozenset() and found.own(["web-00"]) == []
+    for changes, expected in (({"github_user": "someone-else"}, {"github_user"}),
+                              ({"admin_extra_ssh_keys": ["a", "b"]}, {"admin_extra_ssh_keys"}),
+                              ({"webui_authorize_ui_key": False, "ssh_keys_exclusive": False},
+                               {"webui_authorize_ui_key", "ssh_keys_exclusive"}),  # one hosts.yml doesn't set
+                              ({"vm_cores": 8}, set())):
+        everywhere = {**same, **changes}
+        env["FAKE_INVENTORY_OUTPUT"] = printed({"web-00": everywhere}, everywhere)
+        found = check.check(fresh=True)
+        assert found.all_differs == expected and found.own(["web-00"]) == [], changes
+        assert "someone-else" not in repr(found)
+    # One hosts.yml sets that Ansible's all doesn't have (it can't, but the comparison goes both ways).
+    env["FAKE_INVENTORY_OUTPUT"] = printed({}, {"admin_extra_ssh_keys": ["a"], "webui_authorize_ui_key": True})
+    assert check.check(fresh=True).all_differs == {"github_user"}
+
+
+@pytest.mark.parametrize("text", ["all: [unclosed\n", b"\xff\xfe"])
+def test_a_hosts_yml_that_cant_be_read_is_a_failure(check, env, text):
+    if isinstance(text, bytes):
+        check.settings.inventory_file.write_bytes(text)
+    else:
+        check.settings.inventory_file.write_text(text)
+    assert check.check().own(["web-00"]) is None
+    assert calls(env) == []
+
+
 def test_all_without_vars_means_every_key_variable_is_a_servers_own(check, env):
     env["FAKE_INVENTORY_OUTPUT"] = printed({"web-00": {"github_user": "octocat"}, "web-01": {"vm_cores": 2}})
     assert check.check().own(["web-00", "web-01"]) == ["web-00"]
@@ -193,3 +227,15 @@ def test_only_a_few_answers_are_kept(check, env, tmp_path):
 def test_the_real_ansible_inventory_command_is_the_default():
     assert from_env({}).ansible_inventory == "ansible-inventory"
     assert from_env({"USAS_ANSIBLE_INVENTORY": "/opt/ansible-inventory"}).ansible_inventory == "/opt/ansible-inventory"
+
+
+def test_a_values_unsafe_tag_isnt_a_difference(check, env):
+    wrapped = {"github_user": {"__ansible_unsafe": "octocat"}, "admin_extra_ssh_keys": [{"__ansible_unsafe": "a"}]}
+    env["FAKE_INVENTORY_OUTPUT"] = printed(
+        {"web-00": {"github_user": "octocat", "admin_extra_ssh_keys": ["a"]}},  # written by hand without the tag
+        wrapped)
+    check.settings.inventory_file.write_text(
+        "all:\n  vars:\n    github_user: !unsafe 'octocat'\n    admin_extra_ssh_keys:\n      - !unsafe 'a'\n")
+    found = check.check()
+    assert found.all_differs == frozenset() and found.own(["web-00"]) == []
+    assert ks.plain({"a": {"__ansible_unsafe": "x"}, "b": {"c": 1}}) == {"a": "x", "b": {"c": 1}}

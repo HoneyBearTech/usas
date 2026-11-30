@@ -4,7 +4,11 @@ ansible-inventory reads the saved inventory the way a run does (the same invento
 file, the same environment): group_vars/ and host_vars/ next to it, groups of the same name in several places
 merged into one, child groups shared between groups. Two answers are read: each host's merged variables
 (--list), and the all group's own (--list --export). A host sets its own SSH key settings when one of SSH_KEY_VARS
-has a value for it other than all's, or has one when all has none: all's are the Defaults page's.
+has a value for it other than all's, or has one when all has none.
+
+all's own values are the Defaults page's only if nothing overrides them: a file in group_vars/all/ outranks the
+vars hosts.yml gives all (where the web UI saves the Defaults page), and would give every server keys other than
+those the Run page shows. So all's values as Ansible reads them are compared with hosts.yml's own (all_differs).
 
 The output can hold the Vault's values decrypted. It is read in memory only, and all that is kept of it is which
 of SSH_KEY_VARS each host sets; it is never logged, and nothing ansible-inventory prints on stderr is read at all.
@@ -23,7 +27,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from .config import Settings
+from .store import load_yaml
 
 # The variables that decide a server's SSH keys (roles/common/tasks/ssh_keys.yml, and the web UI's key): one with
 # a value of its own for a server makes the keys the Run page shows wrong for that server.
@@ -45,9 +52,11 @@ class CheckFailed(Exception):
 
 @dataclass(frozen=True)
 class KeySettings:
-    """Per host, the SSH key variables it sets other than all's; hosts is None if the check failed."""
+    """Per host, the SSH key variables it sets other than all's; hosts is None if the check failed. all_differs:
+    the SSH key variables all has, as Ansible reads it, other than hosts.yml's all vars (the Defaults page's)."""
 
     hosts: dict[str, frozenset[str]] | None
+    all_differs: frozenset[str] = frozenset()
 
     @property
     def checked(self) -> bool:
@@ -60,16 +69,30 @@ class KeySettings:
         return [name for name in names if self.hosts.get(name)]
 
 
+def plain(value: Any) -> Any:
+    """A value as ansible-inventory prints it, without the {"__ansible_unsafe": ...} it wraps a !unsafe string in:
+    the web UI writes the Defaults page's text as !unsafe and reads it back as plain text, and a value written by
+    hand may have no tag. (The one key setting whose text may be a template, the keys URL, the web UI writes
+    without the tag; the same text written by hand with the tag counts as the same value.)"""
+    if isinstance(value, dict):
+        if len(value) == 1 and "__ansible_unsafe" in value:
+            return plain(value["__ansible_unsafe"])
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    return value
+
+
 def own_vars(merged: dict[str, Any], all_vars: dict[str, Any]) -> frozenset[str]:
     """The SSH key variables of a host's merged variables that don't come from all: a value other than all's, or
     one where all has none."""
     return frozenset(name for name in SSH_KEY_VARS
-                     if name in merged and (name not in all_vars or merged[name] != all_vars[name]))
+                     if name in merged and (name not in all_vars or plain(merged[name]) != plain(all_vars[name])))
 
 
-def parse(listed: bytes, exported: bytes) -> dict[str, frozenset[str]]:
-    """Each host's own SSH key variables, from ansible-inventory --list and --list --export; CheckFailed if either
-    isn't what ansible-inventory prints."""
+def parse(listed: bytes, exported: bytes, saved: dict[str, Any]) -> KeySettings:
+    """Each host's own SSH key variables, from ansible-inventory --list and --list --export, and those all has
+    other than saved (hosts.yml's all vars); CheckFailed if either answer isn't what ansible-inventory prints."""
     try:
         merged = json.loads(listed)["_meta"]["hostvars"]
         all_group = json.loads(exported)["all"]
@@ -85,7 +108,19 @@ def parse(listed: bytes, exported: bytes) -> dict[str, frozenset[str]]:
         own = own_vars(host_vars, all_vars)
         if own:
             found[str(host)] = own
-    return found
+    return KeySettings(found, own_vars(all_vars, saved) | own_vars(saved, all_vars))
+
+
+def saved_all_vars(path: Path) -> dict[str, Any]:
+    """The SSH key variables hosts.yml gives all (where the web UI saves the Defaults page); CheckFailed if it
+    can't be read."""
+    try:
+        inventory = load_yaml(path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        raise CheckFailed("couldn't be compared with hosts.yml, which can't be read") from None
+    body = inventory.get("all") if isinstance(inventory, dict) else None
+    found = body.get("vars") if isinstance(body, dict) else None
+    return {k: v for k, v in found.items() if k in SSH_KEY_VARS} if isinstance(found, dict) else {}
 
 
 class KeySettingsCheck:
@@ -139,7 +174,7 @@ class KeySettingsCheck:
                 answer = KeySettings({})  # nothing saved yet: no servers
             else:
                 try:
-                    answer = KeySettings(self._ask(inventories))
+                    answer = self._ask(inventories)
                 except CheckFailed as exc:
                     log.warning("%s ansible-inventory %s.", FAILED, exc.why)
                     answer = KeySettings(None)
@@ -150,8 +185,9 @@ class KeySettingsCheck:
                 self._kept.pop(next(iter(self._kept)))
             return answer
 
-    def _ask(self, inventories: tuple[Path, ...]) -> dict[str, frozenset[str]]:
+    def _ask(self, inventories: tuple[Path, ...]) -> KeySettings:
         s = self.settings
+        saved = saved_all_vars(s.inventory_file)
         argv = [self.command, "-i", str(s.inventory_file)]
         for path in inventories:
             argv += ["-i", str(path)]
@@ -183,4 +219,4 @@ class KeySettingsCheck:
                     except OSError:  # pragma: no cover (it ended meanwhile)
                         pass
                     proc.communicate()
-        return parse(*outputs)
+        return parse(*outputs, saved)
