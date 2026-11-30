@@ -2023,7 +2023,8 @@ def test_the_run_page_shows_the_keys_and_every_new_server_needs_a_look(ui):
         ("ssh-ed25519", GITHUB_FINGERPRINT, "octocat@laptop", "github")]
     assert keys["github_user"] == "octocat" and keys["url"] == "https://github.com/octocat.keys"
     # The first time, no server has had keys from the web UI.
-    assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"]}
+    assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"],
+                                 "own_settings": None}
     assert keys["confirm"] is True and keys["blocked"] is False
 
 
@@ -2070,7 +2071,8 @@ def test_what_a_successful_run_remembers(ui, monkeypatch):
     text = path.read_text()
     assert "AAAA" not in text and "octocat@laptop" not in text  # no key material, no comments
     # The same keys again: nothing to look at, and no tick.
-    assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None}
+    assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None,
+                                        "own_settings": None}
     assert run_keys(ui)["confirm"] is False
     assert keys_run(ui, monkeypatch, "keys", tick=False).status == "succeeded"
 
@@ -2135,9 +2137,12 @@ def test_keys_that_cant_be_downloaded_stop_real_key_runs_only(ui, monkeypatch, k
         r = post(ui, "/run", form)
         assert r.status_code == 200, form
         wait_done(ui, r.json()["run"]["id"])
-    # A failed download is never reused: the next look downloads again.
+    # A failed download is shown again for 10 seconds, so reloading the page doesn't ask GitHub again; Try again
+    # (and the start of a run) downloads again.
     keys_server.error = ""
-    assert run_keys(ui)["blocked"] is False
+    asked = len(keys_server.urls)
+    assert run_keys(ui)["blocked"] is True and len(keys_server.urls) == asked
+    assert get(ui, "/api/run?keys=fresh").json()["keys"]["blocked"] is False and len(keys_server.urls) == asked + 1
 
 
 def test_without_a_github_user_nothing_is_downloaded(ui, monkeypatch, keys_server):
@@ -2186,3 +2191,149 @@ def test_a_vms_page_run_that_doesnt_install_keys_downloads_nothing(ui, monkeypat
     r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
     recorded(ui, r.json()["run"]["id"])
     assert len(keys_server.urls) == asked and server_keys(ui) == {}
+
+
+def another_user_saved(ui):
+    """Saves another GitHub user, as another request could while a download is going."""
+    store = ui.app_state.store
+    config = store.load()
+    config.values["github_user"] = "someone-else"
+    store.save(config)
+
+
+def test_settings_saved_during_the_download_refuse_the_run(ui, monkeypatch, keys_server):
+    configure(ui)
+    ticked = keys_ticked(ui)
+    keys_server.during = lambda: another_user_saved(ui)
+    r = post(ui, "/run", {"playbook": "baseline", **ticked})
+    assert r.status_code == 409 and "settings changed while the SSH keys were downloaded" in r.json()["error"]
+    assert r.json()["keys"]["github_user"] == "someone-else"  # the keys the run would install now
+    assert keys_server.urls[-1] == "https://github.com/someone-else.keys"
+    assert ui.app_state.runner.history() == [] and ui.app_state.pending_keys == {}
+    assert "keys.confirmed" not in [e["event"] for e in ui.app_state.audit.entries()]
+    # Without a change meanwhile, the same tick for the new keys starts it.
+    assert keys_run(ui, monkeypatch, "baseline").status == "succeeded"
+    assert server_keys(ui)["web-00"]["github_user"] == "someone-else"
+
+
+def test_a_vms_page_run_refuses_settings_saved_during_the_download(ui, monkeypatch, keys_server):
+    check = checked(ui, monkeypatch)
+    keys_server.during = lambda: another_user_saved(ui)
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    assert r.status_code == 422 and "Settings were saved since the check run" in r.json()["error"]
+    assert [x for x in ui.app_state.runner.history() if x.applied_from == check.id] == []
+    assert ui.app_state.pending_keys == {}
+
+
+def test_a_vms_page_run_doesnt_record_keys_when_the_ui_key_changes_meanwhile(ui, monkeypatch, keys_server):
+    check = checked(ui, monkeypatch)
+    keys_server.during = ui.app_state.keys.generate  # a new UI key: the keys downloaded aren't the run's
+    monkeypatch.setitem(ui.app_state.settings.run_env, "FAKE_HOSTS", json.dumps({"vm-101": REACHED}))
+    r = post(ui, "/vms/apply", {"run_id": check.id, "confirm": "on"})
+    assert r.status_code == 200, r.text
+    assert recorded(ui, r.json()["run"]["id"]).status == "succeeded"
+    assert server_keys(ui) == {}
+
+
+def own_key_settings_in_host_vars(ui, name, text="github_user: someone-else\n"):
+    folder = ui.app_state.settings.inventory_file.parent / "host_vars"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{name}.yml").write_text(text)
+
+
+def test_servers_with_their_own_key_settings_are_named_and_never_remembered(ui, monkeypatch, keys_server):
+    configure(ui, servers=3)
+    keys_run(ui, monkeypatch, "keys")  # every server remembered: nothing to look at
+    assert run_keys(ui)["confirm"] is False
+    own_key_settings_in_host_vars(ui, "web-00", "ssh_keys_exclusive: false\n")
+    own_key_settings_in_host_vars(ui, "web-02", "vm_cores: 4\n")  # not a key setting
+    # A Kubernetes member whose cluster group sets them.
+    path = ui.app_state.settings.inventory_file
+    inventory = load_yaml(path.read_text())
+    inventory["all"]["children"]["servers"].setdefault("children", {})["k8s_lab"] = {
+        "children": {"k8s_lab_servers": {"hosts": {"web-01": {"admin_extra_ssh_keys": [OTHER_KEY]}}}}}
+    path.write_text(dump_yaml(inventory))
+    keys = run_keys(ui)
+    assert keys["warnings"]["own_settings"] == ["web-00", "web-01"]
+    assert keys["warnings"]["changed"] is None and keys["warnings"]["unknown"] is None
+    assert keys["confirm"] is True
+    r = post(ui, "/run", {"playbook": "keys"})
+    assert r.status_code == 409 and "tick “These are my keys”" in r.json()["error"]
+    # Their records stay as they were: a run with other keys changes only web-02's.
+    before = server_keys(ui)
+    keys_server.body = f"{OTHER_KEY} new\n"
+    a_minute_later(ui)
+    run = keys_run(ui, monkeypatch, "keys")
+    after = server_keys(ui)
+    assert after["web-00"] == before["web-00"] and after["web-01"] == before["web-01"]
+    assert after["web-02"]["run"] == run.id and after["web-02"]["fingerprints"] != before["web-02"]["fingerprints"]
+
+
+def test_a_server_with_its_own_key_settings_is_never_written(ui, monkeypatch):
+    configure(ui, servers=2)
+    own_key_settings_in_host_vars(ui, "web-01")
+    keys = run_keys(ui)
+    assert keys["warnings"]["own_settings"] == ["web-01"] and keys["warnings"]["unknown"] == ["web-00"]
+    keys_run(ui, monkeypatch, "baseline")
+    assert set(server_keys(ui)) == {"web-00"}
+
+
+def test_turning_the_ui_key_off_on_save_shows_the_keys(ui):
+    configure(ui)
+    ui.app_state.keys.generate()
+    with_ui = post(ui, "/defaults", {"action": "save", **DEFAULTS}).json()
+    assert "keys" not in with_ui  # nothing changed
+    off = {k: v for k, v in DEFAULTS.items() if k != "authorize_ui_key"}
+    without = post(ui, "/defaults", {"action": "save", **off})
+    assert [k["source"] for k in without.json()["keys"]["keys"]] == ["github"]
+    again = post(ui, "/defaults", {"action": "save", **DEFAULTS}).json()
+    assert [k["source"] for k in again["keys"]["keys"]] == ["github", "ui"]
+
+
+def test_the_keys_url_is_kept_and_shown_without_credentials(ui, monkeypatch, keys_server):
+    # The page's own field takes no user name, query or fragment; an inventory edited by hand may have them.
+    configure(ui)
+    path = ui.app_state.settings.inventory_file
+    inventory = load_yaml(path.read_text())
+    inventory["all"]["vars"]["github_keys_url"] = "https://reader:hunter22@keys.example.lan/octocat.keys?token=abc123#frag"
+    path.write_text(dump_yaml(inventory))
+    keys = run_keys(ui)
+    assert keys_server.urls[-1] == "https://reader:hunter22@keys.example.lan/octocat.keys?token=abc123#frag"
+    assert keys["url"] == "https://keys.example.lan/octocat.keys" and keys["sources"] == ["url"]
+    keys_run(ui, monkeypatch, "keys")
+    text = ui.app_state.settings.server_keys_file.read_text()
+    assert "hunter22" not in text and "abc123" not in text and "reader" not in text and "frag" not in text
+    assert server_keys(ui)["web-00"]["url"] == "https://keys.example.lan/octocat.keys"
+    a_minute_later(ui)
+    assert run_keys(ui)["warnings"]["changed"] is None  # the same keys: nothing to look at
+    assert "hunter22" not in get(ui, "/api/run").text
+
+
+def test_a_run_that_doesnt_start_leaves_nothing_noted(ui, monkeypatch):
+    configure(ui)
+    ticked = keys_ticked(ui)
+
+    def broken(*args, **kwargs):
+        raise OSError("no such program")
+
+    monkeypatch.setattr("usas_web.runner.subprocess.Popen", broken)
+    with pytest.raises(OSError):
+        post(ui, "/run", {"playbook": "keys", **ticked})
+    assert ui.app_state.pending_keys == {}
+
+
+def test_no_keys_at_all_stop_real_key_runs_only(ui, monkeypatch, keys_server):
+    configure(ui)
+    form = {k: v for k, v in DEFAULTS.items() if k != "authorize_ui_key"}
+    r = post(ui, "/defaults", {"action": "save", **form, "github_user": "", "admin_extra_ssh_keys": ""})
+    assert r.status_code == 200
+    keys = run_keys(ui)
+    assert keys["keys"] == [] and keys["blocked"] is True and keys["no_keys"] is True and keys["error"] == ""
+    for playbook in ("keys", "baseline", "site", "provision"):
+        r = post(ui, "/run", {"playbook": playbook, "keys_confirm": "on", "keys_digest": keys["digest"]})
+        assert r.status_code == 409 and "no SSH keys to install" in r.json()["error"], playbook
+        assert "Defaults page" in r.json()["error"]
+    for form in ({"playbook": "keys", "check": "on"}, {"playbook": "build-installer"}):
+        r = post(ui, "/run", form)
+        assert r.status_code == 200, form
+        wait_done(ui, r.json()["run"]["id"])

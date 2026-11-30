@@ -34,9 +34,13 @@ class KeysServer:
         self.body = GITHUB_KEY + "\n"
         self.error = ""
         self.urls: list[str] = []
+        self.during = None  # called once, as if while the download is going (another request's change)
 
     def __call__(self, url: str) -> str:
         self.urls.append(url)
+        if self.during is not None:
+            during, self.during = self.during, None
+            during()
         if self.error:
             raise RemoteProblem(self.error)
         return self.body
