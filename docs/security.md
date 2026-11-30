@@ -285,8 +285,10 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   checked are the keys the run installs. Which servers set their own key settings is asked of Ansible itself:
   `ansible-inventory` reads the saved inventory as a run does (with the Vault password file, never the password
   on its command line), `group_vars` and `host_vars` included, and a server whose key settings end up other than
-  the Defaults page's (all's own variables and `group_vars/all`) is named, needs the tick, and is never
-  remembered. Its answer can hold the Vault's values decrypted: it is read in memory only, all that is kept is
+  all's is named, needs the tick, and is never remembered. all's own, as Ansible reads them, are compared with
+  the Defaults page's too: a file in `group_vars/all/` outranks them, and if it sets a key setting to something
+  else, the page says so for every server (naming the variables, never their values), a real run needs the tick,
+  and nothing is remembered for it. Its answer can hold the Vault's values decrypted: it is read in memory only, all that is kept is
   which key settings each server sets, and neither the answer nor what `ansible-inventory` prints about an error
   reaches a page, the audit log or the web UI's log. If it fails, takes longer than 30 seconds or answers
   something unreadable, the page says it couldn't check, a real run needs the tick, and nothing is remembered for

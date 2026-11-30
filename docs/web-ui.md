@@ -345,8 +345,12 @@ The overview lists the steps and whether each is done.
    in (each Kubernetes cluster included), in `group_vars/<group>` or in `host_vars/<server>`. The playbook uses
    theirs, so the keys shown don't apply to them, and the web UI never remembers what they get. The web UI asks
    `ansible-inventory` which servers these are, so it reads the inventory exactly as a run does: a setting that
-   ends up the same as the Defaults page's (because it repeats it, or because `group_vars/all` overrides it)
-   doesn't count. The answer is reused until a file in the inventory folder or the Vault password file changes,
+   ends up the same as all's (because it repeats it, or because `group_vars/all` overrides it) doesn't count.
+   A file in `group_vars/all/` outranks the Defaults page for every server: if it sets one of these variables to
+   something other than the Defaults page's, the page warns that the inventory's own settings for every server
+   differ from the Defaults page's, naming the variables; the keys shown then apply to no server, a real run
+   needs the tick, and nothing is remembered for it. (Ansible doesn't read a `group_vars/all.yml` file beside
+   the `group_vars/all/` folder, which holds the Vault.) The answer is reused until a file in the inventory folder or the Vault password file changes,
    and asked again when a run starts. If `ansible-inventory` fails or takes longer than 30 seconds, the page says
    it couldn't check which servers set their own, a real run needs the tick, nothing is remembered for that run,
    and **Try again** asks again. With a

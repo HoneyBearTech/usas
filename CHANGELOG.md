@@ -17,8 +17,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   their last run from the web UI, and when servers never had keys from it, and then needs a tick in
   **These are my keys** before a real run (check runs don't). It names the servers that set their own key
   settings anywhere in the inventory (on their entry, in any group they are in, in `group_vars` or `host_vars`),
-  as `ansible-inventory` reads it, which the keys shown don't apply to; if that can't be checked, the page says so
-  and a real run needs the tick. A typo that names
+  as `ansible-inventory` reads it, which the keys shown don't apply to, and warns when a `group_vars/all/` file
+  gives every server key settings other than the Defaults page's; if that can't be checked, the page says so and
+  a real run needs the tick. A typo that names
   another real GitHub account no longer replaces your keys unnoticed. The fingerprints each server got are kept in `/data/keys/servers.json`
   (no keys, no comments); the status API and the audit log get none of them.
 
