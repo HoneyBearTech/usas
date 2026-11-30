@@ -1,0 +1,186 @@
+"""Which servers set their own SSH key settings, as Ansible itself reads the inventory.
+
+ansible-inventory reads the saved inventory the way a run does (the same inventory file, the same Vault password
+file, the same environment): group_vars/ and host_vars/ next to it, groups of the same name in several places
+merged into one, child groups shared between groups. Two answers are read: each host's merged variables
+(--list), and the all group's own (--list --export). A host sets its own SSH key settings when one of SSH_KEY_VARS
+has a value for it other than all's, or has one when all has none: all's are the Defaults page's.
+
+The output can hold the Vault's values decrypted. It is read in memory only, and all that is kept of it is which
+of SSH_KEY_VARS each host sets; it is never logged, and nothing ansible-inventory prints on stderr is read at all.
+"""
+
+import hashlib
+import json
+import logging
+import os
+import signal
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .config import Settings
+
+# The variables that decide a server's SSH keys (roles/common/tasks/ssh_keys.yml, and the web UI's key): one with
+# a value of its own for a server makes the keys the Run page shows wrong for that server.
+SSH_KEY_VARS = frozenset({"github_user", "github_keys_url", "admin_extra_ssh_keys", "ssh_keys_exclusive",
+                          "authorize_ui_key", "webui_authorize_ui_key"})
+TIMEOUT = 30  # longest ansible-inventory may take, both answers together
+FAILED_TTL = 30  # a failed check may be shown again for this long when the answer is only shown
+KEPT = 4  # answers kept: the saved inventory's, and a few with a VMs page run's own inventory
+FAILED = "The web UI couldn't check which servers set their own SSH key settings."
+log = logging.getLogger("usas_web")
+
+
+class CheckFailed(Exception):
+    """ansible-inventory failed, timed out or printed something unreadable (why: a fixed phrase, for the log)."""
+
+    def __init__(self, why: str):
+        self.why = why
+
+
+@dataclass(frozen=True)
+class KeySettings:
+    """Per host, the SSH key variables it sets other than all's; hosts is None if the check failed."""
+
+    hosts: dict[str, frozenset[str]] | None
+
+    @property
+    def checked(self) -> bool:
+        return self.hosts is not None
+
+    def own(self, names: Iterable[str]) -> list[str] | None:
+        """The names that set their own SSH key settings, in order; None if they couldn't be checked."""
+        if self.hosts is None:
+            return None
+        return [name for name in names if self.hosts.get(name)]
+
+
+def own_vars(merged: dict[str, Any], all_vars: dict[str, Any]) -> frozenset[str]:
+    """The SSH key variables of a host's merged variables that don't come from all: a value other than all's, or
+    one where all has none."""
+    return frozenset(name for name in SSH_KEY_VARS
+                     if name in merged and (name not in all_vars or merged[name] != all_vars[name]))
+
+
+def parse(listed: bytes, exported: bytes) -> dict[str, frozenset[str]]:
+    """Each host's own SSH key variables, from ansible-inventory --list and --list --export; CheckFailed if either
+    isn't what ansible-inventory prints."""
+    try:
+        merged = json.loads(listed)["_meta"]["hostvars"]
+        all_group = json.loads(exported)["all"]
+    except (ValueError, KeyError, TypeError):
+        raise CheckFailed("printed something unreadable") from None
+    all_vars = all_group.get("vars", {}) if isinstance(all_group, dict) else None
+    if not isinstance(merged, dict) or not isinstance(all_vars, dict):
+        raise CheckFailed("printed something unreadable")
+    found: dict[str, frozenset[str]] = {}
+    for host, host_vars in merged.items():
+        if not isinstance(host_vars, dict):
+            raise CheckFailed("printed something unreadable")
+        own = own_vars(host_vars, all_vars)
+        if own:
+            found[str(host)] = own
+    return found
+
+
+class KeySettingsCheck:
+    """Asks ansible-inventory which hosts set their own SSH key settings. An answer is reused while the inventory
+    folder (hosts.yml, group_vars/, host_vars/), the extra inventories and the Vault password file are unchanged;
+    a failure only for FAILED_TTL seconds, and only when fresh is False. One check runs at a time."""
+
+    def __init__(self, settings: Settings, environment: Callable[[], dict[str, str]],
+                 clock: Callable[[], float] = time.monotonic):
+        self.settings = settings
+        self.command = settings.ansible_inventory
+        self.environment = environment
+        self.clock = clock
+        self.timeout: float = TIMEOUT
+        self._lock = threading.Lock()
+        self._kept: dict[str, tuple[float, KeySettings]] = {}
+
+    def fingerprint(self, inventories: tuple[Path, ...] = ()) -> str:
+        """A hash of everything the answer depends on that the web UI or a hand edit can change: every file
+        under the inventory folder, the extra inventories and the Vault password file (never kept or shown)."""
+        digest = hashlib.sha256()
+        folder = self.settings.inventory_file.parent
+
+        def add(label: str, path: Path) -> None:
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                data = f"unreadable: {exc.errno}".encode()
+            digest.update(f"{label}\0{len(data)}\0".encode())
+            digest.update(data)
+
+        for root, dirs, files in os.walk(folder):
+            dirs.sort()
+            for name in sorted(files):
+                path = Path(root) / name
+                add(str(path.relative_to(folder)), path)
+        for path in inventories:
+            add(f"-i {path}", path)
+        add("vault password", self.settings.vault_password_file)
+        return digest.hexdigest()
+
+    def check(self, inventories: tuple[Path, ...] = (), fresh: bool = False) -> KeySettings:
+        """Which hosts of the saved inventory (and inventories, such as a VMs page run's) set their own SSH key
+        settings. fresh: always ask ansible-inventory again."""
+        with self._lock:
+            key = self.fingerprint(inventories)
+            hit = self._kept.get(key)
+            if hit is not None and not fresh and (hit[1].checked or self.clock() - hit[0] <= FAILED_TTL):
+                return hit[1]
+            if not self.settings.inventory_file.exists():
+                answer = KeySettings({})  # nothing saved yet: no servers
+            else:
+                try:
+                    answer = KeySettings(self._ask(inventories))
+                except CheckFailed as exc:
+                    log.warning("%s ansible-inventory %s.", FAILED, exc.why)
+                    answer = KeySettings(None)
+            # Kept under the inventory as it was before the check: a change made meanwhile asks again.
+            self._kept.pop(key, None)
+            self._kept[key] = (self.clock(), answer)
+            while len(self._kept) > KEPT:
+                self._kept.pop(next(iter(self._kept)))
+            return answer
+
+    def _ask(self, inventories: tuple[Path, ...]) -> dict[str, frozenset[str]]:
+        s = self.settings
+        argv = [self.command, "-i", str(s.inventory_file)]
+        for path in inventories:
+            argv += ["-i", str(path)]
+        argv += ["--vault-password-file", str(s.vault_password_file), "--list"]
+        env = self.environment()
+        deadline = time.monotonic() + self.timeout
+        procs: list[subprocess.Popen] = []
+        try:
+            for extra in ([], ["--export"]):
+                # Both at once; stderr is never read (it can quote the inventory's values).
+                procs.append(subprocess.Popen(argv + extra, cwd=s.project_dir, env=env, stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                              start_new_session=True))
+            outputs = []
+            for proc in procs:
+                out, _ = proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
+                if proc.returncode != 0:
+                    raise CheckFailed(f"exited with {proc.returncode}")
+                outputs.append(out)
+        except subprocess.TimeoutExpired:
+            raise CheckFailed(f"took longer than {self.timeout:g} seconds") from None
+        except OSError:
+            raise CheckFailed("couldn't be started") from None
+        finally:
+            for proc in procs:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:  # pragma: no cover (it ended meanwhile)
+                        pass
+                    proc.communicate()
+        return parse(*outputs)

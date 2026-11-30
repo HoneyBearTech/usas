@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import (
     FileResponse,
@@ -38,6 +37,7 @@ from . import __version__, clusters, nodes, scheduler, status, vmplan, vms
 from .audit import AuditLog, session_fingerprint
 from .auth import Auth, csrf_ok, password_problem
 from .config import LOOPBACK_HOSTS, Settings, from_env
+from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
 from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
@@ -52,7 +52,7 @@ from .sshkeys import (
     saved_ca,
     vm_alias,
 )
-from .store import Config, Store, load_yaml, write_private
+from .store import Config, Store, write_private
 
 HERE = Path(__file__).parent
 # The page URLs and their titles (the browser tab shows the title before the app has loaded).
@@ -101,11 +101,6 @@ RECORDED_KEY_RUNS = ("keys", "baseline", "site")
 # The Defaults page's fields the keys come from: a Save that changes one (or the web UI's key authorization)
 # shows the keys.
 KEY_FIELDS = ("github_user", "github_keys_url", "admin_extra_ssh_keys")
-# The variables that decide a server's SSH keys: one set for a server alone (in host_vars/<server>, or in the
-# inventory on its entry or in a group that lists it, such as a Kubernetes cluster's) makes the keys the Run page
-# shows wrong for that server.
-SSH_KEY_VARS = frozenset({"github_user", "github_keys_url", "admin_extra_ssh_keys", "ssh_keys_exclusive",
-                          "authorize_ui_key", "webui_authorize_ui_key"})
 # Sign-ins and passkey changes, in the container's log (python -m usas_web sets it up).
 log = logging.getLogger("usas_web")
 
@@ -231,50 +226,27 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return {str(name): record for name, record in found.items()
                 if isinstance(record, dict) and isinstance(record.get("fingerprints"), list)}
 
-    def inventory_key_vars() -> dict[str, set[str]]:
-        """Per host, the SSH key variables the saved inventory sets for it other than as all's own vars: on its
-        entry in any group, or in the vars of any group it is listed in, directly or through child groups (every
-        Kubernetes cluster and member group it belongs to, and groups written by hand)."""
-        try:
-            inventory = load_yaml(settings.inventory_file.read_text(encoding="utf-8")) or {}
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
-            return {}
-        found: dict[str, set[str]] = {}
-
-        def walk(body: Any, inherited: set[str], depth: int) -> None:
-            if not isinstance(body, dict) or depth > 32:
-                return
-            own_vars = body.get("vars")
-            here = inherited | ({str(k) for k in own_vars} & SSH_KEY_VARS if isinstance(own_vars, dict) else set())
-            hosts = body.get("hosts")
-            for host, host_vars in (hosts.items() if isinstance(hosts, dict) else ()):
-                entry = {str(k) for k in host_vars} & SSH_KEY_VARS if isinstance(host_vars, dict) else set()
-                found.setdefault(str(host), set()).update(here | entry)
-            children = body.get("children")
-            for child in (children.values() if isinstance(children, dict) else ()):
-                walk(child, here, depth + 1)
-
-        for group, body in (inventory.items() if isinstance(inventory, dict) else ()):
-            if group == "all" and isinstance(body, dict):  # all's own vars are the Defaults page's
-                walk({"hosts": body.get("hosts"), "children": body.get("children")}, set(), 0)
-            else:
-                walk(body, set(), 0)
-        return found
-
-    def own_key_settings(config: Config, names: list[str] | None = None) -> list[str]:
-        """The servers (of names, by default the Servers page's) that set their own SSH key settings: in
-        host_vars/<server>, or anywhere in the inventory but all's own vars (inventory_key_vars). The playbook
-        uses theirs, so the keys the Run page shows don't apply to them."""
-        names = [str(s["name"]) for s in config.servers] if names is None else names
-        in_groups = inventory_key_vars()
-        return [name for name in names if (store.host_vars_set(name) & SSH_KEY_VARS) or in_groups.get(name)]
+    def own_key_settings(names: list[str], inventories: tuple[Path, ...] = (),
+                         fresh: bool = False) -> list[str] | None:
+        """The servers of names that set their own SSH key settings, as Ansible reads the inventory (and
+        inventories, such as a VMs page run's): anywhere but the Defaults page's (all's vars and group_vars/all).
+        The playbook uses theirs, so the keys the Run page shows don't apply to them. None if ansible-inventory
+        couldn't tell (keysettings.py)."""
+        return own_keys_check.check(inventories, fresh=fresh).own(names)
 
     def remember_keys(run: Run, installed: dict[str, Any]) -> None:
         """Gives each server the run reached without a failure the keys it installed (keys/servers.json, 0600).
-        A server it didn't reach (a limit) keeps what it had; one with its own SSH key settings gets nothing."""
+        A server it didn't reach (a limit) keeps what it had; one with its own SSH key settings gets nothing, and
+        nothing is remembered if it couldn't be checked which servers set their own (at the start or now)."""
+        if installed.get("unchecked"):
+            return
         names = ({str(t.get("name")) for t in run.targets} if run.kind in VM_RUNS
                  else {str(s["name"]) for s in store.load().servers})
-        names -= set(installed.get("skip") or ()) | set(own_key_settings(store.load(), sorted(names)))
+        inventories = (runner.path(run.id, ".inventory.yml"),) if run.inventory else ()
+        own = own_key_settings(sorted(names), inventories)
+        if own is None:
+            return
+        names -= set(installed.get("skip") or ()) | set(own)
         hosts = (runner.hosts(run.id) or {}).get("hosts") or {}
         reached = [name for name, r in hosts.items()
                    if name in names and isinstance(r, dict) and not r.get("failed") and not r.get("unreachable")]
@@ -314,6 +286,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     pending_keys: dict[str, dict[str, Any]] = {}
     key_fetcher = KeyFetcher()
     runner = Runner(settings, on_finish=run_ended, recover=background)
+    own_keys_check = KeySettingsCheck(settings, runner.environment)
     keys = Keys(settings)
     lister = VmLister(releases=vms.catalog_releases(schema.os_catalog))
     tokens = status.StatusTokens(settings.status_token_file, store.vault_password)
@@ -334,6 +307,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     app.state.schema, app.state.keys, app.state.vm_lister = schema, keys, lister
     app.state.passkeys = passkeys
     app.state.key_fetcher, app.state.pending_keys = key_fetcher, pending_keys
+    app.state.key_settings = own_keys_check
     app.state.audit = audit
     schedules = scheduler.ScheduleStore(settings.data_dir / "schedules.json")
     app.state.schedules = schedules
@@ -1901,25 +1875,29 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 pending_keys.pop(run_id, None)
             raise
 
-    def key_binding() -> tuple[str, str]:
-        """What the keys a run installs depend on besides the downloads: the saved inventory and the UI's key."""
-        return runner.settings_digest(), keys.public_key() or ""
+    def key_binding() -> tuple[str, str, str]:
+        """What the keys a run installs depend on besides the downloads: the saved inventory, the UI's key, and
+        everything else that decides which servers set their own key settings (group_vars/, host_vars/)."""
+        return runner.settings_digest(), keys.public_key() or "", own_keys_check.fingerprint()
 
     def run_keys(config: Config, reuse: bool) -> dict[str, Any]:
         """What a key-writing run would install (key_set), with the warnings that need a tick in "These are my keys"
         before a real run: the GitHub account has no keys, the keys differ from those the servers got at their
         last run from the web UI, some servers never had keys from it, or some set their own key settings. blocked:
-        they couldn't be downloaded, or there are none at all and no server sets its own (no_keys)."""
+        they couldn't be downloaded, or there are none at all and no server sets its own (no_keys). If it couldn't
+        be checked which servers set their own (own_unchecked), a real run needs the tick, and isn't blocked for
+        having no keys here: some may have their own."""
         found = key_set(config, reuse)
         data = found.json()
-        own = own_key_settings(config)
+        checked = own_key_settings([str(s["name"]) for s in config.servers], fresh=not reuse)
+        own = checked or []
         # No keys here: the playbook stops at its check that there are keys, for every server unless some set
         # their own (they may have keys; the others would stop at that check).
         none_here = not found.error and not found.keys
-        if found.error or (none_here and not own):
+        if found.error or (none_here and checked == []):
             # The playbook would stop: at the same download, or at its check that there are keys to install.
             data.update(warnings={"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
-                                  "none_for_others": False},
+                                  "own_unchecked": False, "none_for_others": False},
                         confirm=False, blocked=True, no_keys=none_here)
             return data
         current = set(found.fingerprints)
@@ -1943,6 +1921,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             "changed": {"servers": changed, "added": sorted(added), "removed": sorted(removed)} if changed else None,
             "unknown": unknown or None,
             "own_settings": own or None,
+            "own_unchecked": checked is None,  # ansible-inventory couldn't tell which servers set their own
             "none_for_others": none_here,  # the servers without their own settings would get no keys
         }
         data.update(warnings=warnings, confirm=any(warnings.values()), blocked=False, no_keys=False)
@@ -2018,7 +1997,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if action in RECORDED_KEY_RUNS:
                 installed = {"fingerprints": sorted({k["fingerprint"] for k in found["keys"]}),
                              "github_user": found["github_user"], "url": found["url"],
-                             "skip": found["warnings"]["own_settings"] or []}
+                             "skip": found["warnings"]["own_settings"] or [],
+                             "unchecked": found["warnings"]["own_unchecked"]}
         try:
             started = start_run(installed, action, check, form.get("diff") is not None, str(form.get("limit", "")),
                                 store.host_names(), secret_values())

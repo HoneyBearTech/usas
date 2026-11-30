@@ -1,3 +1,4 @@
+import shutil
 import sys
 import textwrap
 from dataclasses import replace
@@ -81,14 +82,57 @@ def fake_ansible(tmp_path):
     return script
 
 
+# What ansible-inventory prints for an inventory where no server sets its own SSH key settings (--list and
+# --list --export alike).
+NO_OWN_KEY_SETTINGS = '{"_meta": {"hostvars": {}}, "all": {"children": ["ungrouped"]}}'
+
+
+@pytest.fixture
+def fake_inventory(tmp_path):
+    """A stand-in for ansible-inventory: prints FAKE_INVENTORY_OUTPUT (by default, that no server sets its own SSH
+    key settings), after FAKE_INVENTORY_DELAY seconds, and exits with FAKE_INVENTORY_RC; with FAKE_INVENTORY_CALLS,
+    appends its arguments to that file. Its stderr holds a secret, which nothing may show."""
+    script = tmp_path / "ansible-inventory"
+    script.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import os, sys, time
+        if os.environ.get("FAKE_INVENTORY_CALLS"):
+            with open(os.environ["FAKE_INVENTORY_CALLS"], "a") as fh:
+                fh.write(" ".join(sys.argv[1:]) + "\\n")
+        print("ERROR! SECRET {TOKEN_SECRET}", file=sys.stderr, flush=True)
+        time.sleep(float(os.environ.get("FAKE_INVENTORY_DELAY", "0")))
+        print(os.environ.get("FAKE_INVENTORY_OUTPUT", {NO_OWN_KEY_SETTINGS!r}), flush=True)
+        sys.exit(int(os.environ.get("FAKE_INVENTORY_RC", "0")))
+        """))
+    script.chmod(0o755)
+    return script
+
+
+def real_ansible_inventory() -> str | None:
+    """The dev environment's ansible-inventory (beside this Python, or on PATH), or None."""
+    beside = Path(sys.executable).with_name("ansible-inventory")
+    return str(beside) if beside.exists() else shutil.which("ansible-inventory")
+
+
+@pytest.fixture
+def real_inventory(ui):
+    """The check of each server's own SSH key settings with the real ansible-inventory (skipped without it)."""
+    command = real_ansible_inventory()
+    if not command:
+        pytest.skip("ansible-inventory isn't installed")
+    ui.app_state.key_settings.command = command
+    return ui
+
+
 def make_client(settings, base_url="http://localhost"):
     app = create_app(settings)
     return TestClient(app, base_url=base_url), app
 
 
 @pytest.fixture
-def client(settings, fake_ansible):
-    c, app = make_client(replace(settings, ansible_playbook=str(fake_ansible)))
+def client(settings, fake_ansible, fake_inventory):
+    c, app = make_client(replace(settings, ansible_playbook=str(fake_ansible),
+                                 ansible_inventory=str(fake_inventory)))
     c.app_state = app.state
     return c
 
