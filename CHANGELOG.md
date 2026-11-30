@@ -15,8 +15,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   comment, titled by where they come from. The Run page shows them for `keys`, `baseline`, `site` and
   `provision`, warns when the GitHub account has no keys, when they differ from the keys the servers got at
   their last run from the web UI, and when servers never had keys from it, and then needs a tick in
-  **These are my keys** before a real run (check runs don't). A typo that names another real GitHub account no
-  longer replaces your keys unnoticed. The fingerprints each server got are kept in `/data/keys/servers.json`
+  **These are my keys** before a real run (check runs don't). It names the servers whose `host_vars` (or
+  Kubernetes cluster groups) set their own key settings, which the keys shown don't apply to. A typo that names
+  another real GitHub account no longer replaces your keys unnoticed. The fingerprints each server got are kept in `/data/keys/servers.json`
   (no keys, no comments); the status API and the audit log get none of them.
 
 ### Security
@@ -30,9 +31,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 - **Web UI:** **Preview the keys** shows what the playbook installs: it uses the Keys URL's default when the
   field is empty (it asked for the address "None"), shows the extra keys when GitHub has none, and works
   without a GitHub user when the extra keys are enough. The key download follows redirects only to `https://`
-  addresses, at most 3, and says plainly when GitHub answers "too many requests" (403 or 429) or can't be
-  reached; real runs that install the keys can't start while they can't be downloaded, as the playbook would
-  stop at the same download.
+  addresses, at most 3, within 10 seconds in all (a server that sends slowly is cut off), and says plainly when
+  GitHub answers "too many requests" (403 or 429) or can't be reached; real runs that install the keys can't
+  start while they can't be downloaded, or when there are no keys at all, as the playbook would stop.
 - **Web UI:** a Keys URL saved with the `{{ github_user }}` placeholder (a mirror such as
   `http://mirror.lan/{{ github_user }}.keys`) is filled in again during runs; it was passed to the roles as
   literal text, and the authorized-keys download failed. Any other template text in the field is still kept as
