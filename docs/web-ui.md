@@ -167,9 +167,17 @@ The overview lists the steps and whether each is done.
    and Defaults pages refuse them for the servers there and suggest AlmaLinux 10, which runs on older CPUs. The
    playbooks check the node again before they create a VM. A node no server uses any more keeps its address
    until you **remove** it.
-3. **Defaults**: the GitHub user whose keys are installed (**Preview the keys** shows what GitHub returns,
-   filtered exactly as the roles filter it), extra public keys, whether to authorize the UI's own key on the
-   servers (on by default: the baseline logs in with it), the admin user and password, the time zone,
+3. **Defaults**: the GitHub user whose keys are installed, extra public keys, whether to authorize the UI's own
+   key on the servers (on by default: the baseline logs in with it). A Save that changes the GitHub user, the
+   Keys URL or the extra keys shows the keys the servers will get, each with its type, `SHA256:` fingerprint and
+   comment, in a table titled by where they come from (the GitHub account, the Keys URL, the web UI's own key,
+   the extra keys); **Preview the keys** shows them before saving, or again. They are exactly what the
+   playbook installs: the keys file (only lines that look like keys, as the role filters them), the UI's key
+   when it is authorized and the extra keys, each once by its type and key material. Without a GitHub user
+   nothing is downloaded and the extra keys are used; a Keys URL may be `http://` for a mirror on your own
+   network. If the keys can't be downloaded (GitHub answers "too many requests" with 403 or 429, the network is
+   down, a redirect leads to an address that isn't `https://`) the page says why, and the Save still counts.
+   Also on this page: the admin user and password, the time zone,
    the **time servers** (NTP; empty leaves the OS's own, with the pools under More settings), the
    **Default OS** (`vm_os`: a dropdown of the releases the project's OS catalog supports, such as
    `Ubuntu 24.04 (noble) · until 2029-05-31`; a release drops out of it when its support ends), the
@@ -324,7 +332,25 @@ The overview lists the steps and whether each is done.
    with the Ubuntu installer, the cloud image of each release they install from one (marked `(cloud image)`,
    downloaded into the storage's Import folder), and which node builds or downloads it (one node for a storage the cluster shares, each node for its own storage), worked out by the
    playbooks' own code. With a limit, a node builds only if it
-   is in the limit too. The run's output streams live, with Ansible's status lines coloured (`ok`,
+   is in the limit too.
+
+   **The SSH keys a run installs.** `keys`, `baseline` and `site` write the admin user's `authorized_keys` on
+   the servers, and `provision` puts the same keys on the VMs it creates. With one of them chosen, the page
+   shows those keys (type, fingerprint, comment) and warns when the GitHub account has no keys (only the extra
+   keys or the UI's own would be left), when they differ from the keys the servers got at their last run from
+   the web UI (with the fingerprints added and removed, and which servers), and when some servers never had
+   keys from the web UI (the first time, every server). With a warning, a real run needs a tick in **These
+   are my keys**: the server downloads the keys again when the run starts and refuses it, showing the new
+   keys, if they aren't the ones you ticked for. Check runs never need the tick. If the keys can't be
+   downloaded while a GitHub user is set, a real run of these four can't start (the playbook would stop at
+   the same download): the page says why and offers **Try again**; check runs and the other runs still start.
+   After a successful real run, each server it reached without a failure is remembered with the keys it got
+   (only their fingerprints); a server left out by the limit keeps what it had. VMs page runs that install the
+   keys (the full baseline, or with `common` or `ssh_keys`) count too. The comparison is with what the web UI
+   saw when each server's last run started, not with the servers themselves: a key changed by hand on a server,
+   or a run from the command line, isn't seen.
+
+   The run's output streams live, with Ansible's status lines coloured (`ok`,
    `changed`, `skipping`, `fatal`, the play recap's counts) and numbered. **Follow the output** keeps the
    newest line in view; scrolling up pauses it. **Wrap long lines** wraps instead of scrolling sideways.
    **Stop the run** interrupts it like Ctrl-C. A
@@ -408,6 +434,7 @@ directories):
 | `updates/reports/` | The updates playbook's reports from the web UI's runs (`<run id>.json` and `.txt`, [updates.md](updates.md#the-report)). |
 | `schedules.json` | The updates schedules: each one's window, VMs, choices, who made it (a hash of the session) and from which check run, and its last outcome. |
 | `updates/state.json` | Each server's newest result from the web UI's updates runs (the run, whether it was a check, when it finished, and the result as the run's page shows it). |
+| `keys/servers.json` | Each server's SSH keys at its last successful run from the web UI that installed them: their `SHA256:` fingerprints only (no keys, no comments), the GitHub user, the Keys URL, the run and when. The Run page compares the keys it shows with them. |
 
 **The Vault password is in the same volume by default**, so the encryption protects `vault.yml` when it is
 copied on its own (into a backup, a ticket or a repository), not against someone who has the whole volume.
@@ -596,7 +623,7 @@ For reference:
 | `/api/theme` | POST | Remember the theme (`dark`, `light` or `system`) for this browser. |
 | `/api/status` | GET | The summary for dashboards ([interfaces.md](interfaces.md#the-status-api)). No sign-in and no session: it needs the status token as `Authorization: Bearer`, and answers 404 until one exists. |
 | `/api/status-token/create`, `/api/status-token/revoke` | POST | Make (or replace) the status token, which needs the current password and is answered once with the token; revoke it. |
-| `/api/overview`, `/api/proxmox`, `/api/ssh`, `/api/defaults`, `/api/clusters`, `/api/servers`, `/api/hardening`, `/api/run`, `/api/runs`, `/api/runs/<id>` | GET | A page's data: the fields (label, help, default, variable), the saved values (never a secret), the steps, the runs. |
+| `/api/overview`, `/api/proxmox`, `/api/ssh`, `/api/defaults`, `/api/clusters`, `/api/servers`, `/api/hardening`, `/api/run`, `/api/runs`, `/api/runs/<id>` | GET | A page's data: the fields (label, help, default, variable), the saved values (never a secret), the steps, the runs. `/api/run` also has the SSH keys a key-writing run installs (`keys`: each key's type, fingerprint, comment and source, the warnings, whether a real run needs the tick, and the `digest` to send with it), and which runs write them (`writes_keys`). |
 | `/api/vms` | GET | The cluster's VMs and containers with their status, use, address and its source, whether the playbooks support them and whether they can be selected, and their pinned host keys. Answers 409 until the Proxmox page has the API host and token, and 502 if the cluster can't be listed. |
 | `/api/vms/hostkey` | POST | A VM's host keys: `scan` (address and port), `trust` (the scanned keys, with `confirm`), `forget`, or `test` the login. |
 | `/api/vms/plan` | POST | Check the selected VMs (`vmid`, up to 25) and their settings (`vm-<vmid>-address`, `-port`, `-user`, `-ufw`, `-hostname`, `-override`) with a `preset` (and `tags` for custom; `updates` with `updates-scope`, `updates-reboot`, `updates-snapshot` and `updates-window` for the updates playbook), and answer the plan to review with a plan ID that lasts 10 minutes, or the errors per field. |
@@ -611,8 +638,8 @@ For reference:
 | `/api/kubernetes/apply` | POST | Run a Kubernetes check run for real (`run_id`, `confirm`, and for an upgrade `confirm_version`, the version typed again): only if that check passed in the last 30 minutes, wasn't run for real yet, and no settings were saved since. |
 | `/audit.jsonl` | GET | The audit log as a download (signed in). |
 | `/api/runs/<id>/hosts` | GET | Each host's result so far (the summary callback's), for the run's page; for the updates playbook also each server's result (`updates`). |
-| `/api/proxmox`, `/api/ssh`, `/api/defaults`, `/api/servers`, `/api/hardening` | POST | Save (or test, preview, scan…) with the form's `action`; errors come back by field name with status 422. |
-| `/api/run` | POST | Start a run (not `kubernetes`, which starts with `/api/kubernetes/run`). |
+| `/api/proxmox`, `/api/ssh`, `/api/defaults`, `/api/servers`, `/api/hardening` | POST | Save (or test, preview, scan…) with the form's `action`; errors come back by field name with status 422. `/api/defaults` answers a preview, and a Save that changed the GitHub user, the Keys URL or the extra keys, with the keys (`keys`, or why they couldn't be downloaded in `keys.error`). |
+| `/api/run` | POST | Start a run (not `kubernetes`, which starts with `/api/kubernetes/run`). A real `keys`, `baseline`, `site` or `provision` run with a warning about its keys needs `keys_confirm` and the `keys_digest` of the keys shown; it answers 409 with the keys it downloaded when they don't match, or when they can't be downloaded. |
 | `/api/runs/<id>/stop` | POST | Interrupt the run. |
 | `/ssh/id_ed25519.pub` | GET | The UI's public key, as a download. |
 | `/runs/<id>/log` | GET | The run's log as text. |
