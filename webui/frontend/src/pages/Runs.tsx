@@ -202,6 +202,19 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
             {warnings.own_settings ? (
               <Notice notice={{ kind: "warning", message: ownSettingsText(warnings.own_settings) }} />
             ) : null}
+            {warnings.own_unchecked ? (
+              <Notice notice={{ kind: "warning", message: "The web UI couldn't check which servers set their own " +
+                "SSH key settings, so it can't tell whether these keys apply to every server, and it won't remember " +
+                "the keys this run installs." }}>
+                <p>
+                  Ansible couldn't read the inventory, or took longer than 30 seconds. If you edited it by hand (its
+                  groups, group_vars or host_vars), check it; otherwise try again.
+                </p>
+                <div className="actions">
+                  <button type="button" className="button secondary" onClick={onRetry}>Try again</button>
+                </div>
+              </Notice>
+            ) : null}
             {warnings.none_for_others ? (
               <Notice notice={{ kind: "warning", message: "There are no SSH keys here for the other servers: those " +
                 "without their own key settings would get no keys, and the playbook stops for them at its check " +
@@ -231,12 +244,12 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
   );
 }
 
-// The servers whose own host_vars or inventory groups (their entry, a Kubernetes cluster's group) set the SSH key
-// variables: the playbook uses theirs.
+// The servers for which Ansible reads SSH key variables other than the Defaults page's (from their entry, a group
+// they are in, group_vars or host_vars): the playbook uses theirs.
 function ownSettingsText(names: string[]): string {
   const one = names.length === 1;
   return `${plural(names.length, "server sets its", "servers set their")} own SSH key settings (${names.join(", ")}), ${
-    ""}in host_vars or in the inventory's groups: the keys shown don't apply to ${
+    ""}in the inventory's groups, group_vars or host_vars: the keys shown don't apply to ${
     one ? "it" : "them"}, and the web UI doesn't remember the keys ${one ? "it gets" : "they get"}.`;
 }
 

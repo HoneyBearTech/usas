@@ -859,7 +859,7 @@ describe("the run page", () => {
     renderAt("/run");
     await loaded();
     await userEvent.click(screen.getByLabelText("baseline"));
-    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\), in host_vars or in the inventory's groups: the keys shown don't apply to it/)).toBeTruthy();
+    expect(screen.getByText(/1 server sets its own SSH key settings \(web-01\), in the inventory's groups, group_vars or host_vars: the keys shown don't apply to it/)).toBeTruthy();
     cleanup();
     new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...own, warnings: { ...own.warnings, own_settings: ["web-01", "db-01"] } } }) });
     renderAt("/run");
@@ -867,6 +867,18 @@ describe("the run page", () => {
     await userEvent.click(screen.getByLabelText("baseline"));
     expect(screen.getByText(/2 servers set their own SSH key settings \(web-01, db-01\).*don't apply to them, and the web UI doesn't remember the keys they get/)).toBeTruthy();
     expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+  });
+
+  it("warns, offers to try again and asks for the tick when the servers' own key settings couldn't be checked", async () => {
+    const unchecked = { ...fixtures.runKeys, warnings: { ...fixtures.runKeys.warnings, own_unchecked: true } };
+    const api = new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: unchecked }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    expect(screen.getByText(/couldn't check which servers set their own SSH key settings.*won't remember the keys this run installs/)).toBeTruthy();
+    expect(screen.getByLabelText("These are my keys")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/api/run" && (c.search ?? "").includes("keys=fresh"))).toBe(true));
   });
 
   it("shows a refused run and a run that is going", async () => {

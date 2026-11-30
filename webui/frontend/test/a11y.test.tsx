@@ -143,6 +143,15 @@ describe("pages with errors", () => {
     checkStructure(document.body, "/run with a server's own key settings");
     await checkAxe("/run with a server's own key settings");
     cleanup();
+    new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys,
+      warnings: { ...fixtures.runKeys.warnings, own_unchecked: true } } }) });
+    renderAt("/run");
+    await loaded();
+    await userEvent.click(screen.getByLabelText("baseline"));
+    await screen.findByText(/couldn't check which servers set their own SSH key settings/);
+    checkStructure(document.body, "/run when the servers' own key settings couldn't be checked");
+    await checkAxe("/run when the servers' own key settings couldn't be checked");
+    cleanup();
     new FakeApi({ "GET /api/run": () => ({ ...fixtures.runPage, keys: { ...fixtures.runKeys, keys: [], sources: [],
       warnings: { ...fixtures.runKeys.warnings, own_settings: ["web-01"], none_for_others: true } } }) });
     renderAt("/run");
