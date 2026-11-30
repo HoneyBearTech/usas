@@ -110,7 +110,8 @@ def test_key_lines_filter_like_the_role():
 
 class KeysHandler(BaseHTTPRequestHandler):
     """/<name>.keys answers with keys, /hop/<n> redirects n times (over HTTPS), /to-http redirects to plain HTTP,
-    /relative redirects to /octocat.keys, /status/<code> answers with code, /slow waits, /big is too large."""
+    /relative redirects to /octocat.keys, /status/<code> answers with code, /slow waits, /big is too large, and
+    /drip-body and /drip-headers send one byte at a time (the body, or a header line)."""
 
     tls_port = 0
     plain_port = 0
@@ -126,6 +127,14 @@ class KeysHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def drip(self, data):
+        try:
+            for i in range(len(data)):
+                self.wfile.write(data[i:i + 1])
+                time.sleep(0.02)  # each byte well within any read timeout
+        except OSError:  # the client shut the connection
+            pass
 
     def do_GET(self):  # noqa: N802 (http.server naming)
         KeysHandler.seen.append(self.path)
@@ -149,6 +158,14 @@ class KeysHandler(BaseHTTPRequestHandler):
             self.answer(200, KEY.encode())
         elif path == "/big":
             self.answer(200, b"x" * (remote.MAX_KEYS_BYTES + 10))
+        elif path == "/drip-body":
+            self.send_response(200)
+            self.send_header("Content-Length", "2000")
+            self.end_headers()
+            self.drip(b"s" * 2000)
+        elif path == "/drip-headers":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            self.drip(b"s" * 2000)
         else:
             self.answer(404)
 
@@ -251,11 +268,33 @@ def test_download_timeout_and_no_connection(keys_site, monkeypatch):
         DOWNLOAD(f"http://127.0.0.1:{port}/octocat.keys")
 
 
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("path", ["/drip-body", "/drip-headers"])
+def test_a_server_that_drips_is_cut_off_at_the_deadline(keys_site, monkeypatch, scheme, path):
+    # Each byte comes well within a read timeout, so only a deadline for the whole download stops it, and what
+    # came before it is never taken for the keys file.
+    monkeypatch.setattr(remote, "KEYS_TIMEOUT", 0.5)
+    started = time.monotonic()
+    with pytest.raises(RemoteProblem, match="didn't (answer|send the keys) within 0.5 seconds"):
+        DOWNLOAD(f"{keys_site[scheme]}{path}")
+    assert time.monotonic() - started < 0.5 + 0.4
+
+
 def test_download_checks_the_certificate(keys_site, monkeypatch):
     monkeypatch.delenv("REQUESTS_CA_BUNDLE")
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", certifi_where())
     with pytest.raises(RemoteProblem, match="TLS certificate of 127.0.0.1 couldn't be verified"):
         DOWNLOAD(f"{keys_site['https']}/octocat.keys")
+
+
+@pytest.mark.parametrize("url,shown", [
+    ("https://github.com/octocat.keys", "https://github.com/octocat.keys"),
+    ("https://user:pass@keys.example.lan:8443/a/b.keys?token=x#y", "https://keys.example.lan:8443/a/b.keys"),
+    ("http://[2001:db8::1]/k.keys?x", "http://[2001:db8::1]/k.keys"),
+    ("not a url", ""),
+])
+def test_the_keys_url_is_shown_without_credentials(url, shown):
+    assert remote.shown_url(url) == shown
 
 
 def test_download_needs_http():
@@ -271,7 +310,7 @@ def test_github_404_names_the_user(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(remote.requests, "get", lambda url, **kw: Gone())
+    monkeypatch.setattr(remote.requests.Session, "get", lambda self, url, **kw: Gone())
     with pytest.raises(RemoteProblem, match="No such GitHub user"):
         DOWNLOAD("https://github.com/nobody-at-all.keys")
 
@@ -298,11 +337,20 @@ def test_reuse_only_a_good_download_for_a_minute(monkeypatch):
     assert fetcher.body("https://k/a.keys", reuse=False) == "second" and len(calls) == 2  # Preview, a run: never
     with pytest.raises(RemoteProblem):
         fetcher.body("https://k/a.keys", reuse=False)
-    # A failed download isn't kept, and drops the good one before it.
+    # A failed download replaces the good one before it, and is shown again for 10 seconds (a reload doesn't ask a
+    # server that refuses again), but never to start a run or to try again.
+    with pytest.raises(RemoteProblem, match="down"):
+        fetcher.body("https://k/a.keys", reuse=True)
+    assert len(calls) == 3
+    clock.now += 11
     assert fetcher.body("https://k/a.keys", reuse=True) == "fourth" and len(calls) == 4
     clock.now += 61
     answers.append("fifth")
     assert fetcher.body("https://k/a.keys", reuse=True) == "fifth"  # older than a minute: downloaded again
+    answers.extend([RemoteProblem("down again"), "seventh"])
+    with pytest.raises(RemoteProblem):
+        fetcher.body("https://k/a.keys", reuse=False)
+    assert fetcher.body("https://k/a.keys", reuse=False) == "seventh"  # Try again, a run: downloaded again
 
 
 def keyset(monkeypatch, body, user="octocat", template=GITHUB, extra=(), ui=""):
