@@ -37,9 +37,27 @@ by default).
   10-second total; a Save in the moment between the run starting and the playbook reading the inventory isn't
   caught (as in the check-then-apply runs); a timer that fires just as a download finishes reports it as late
   (a retry). The VMs page keeps its check-first flow without the tick.
-- **Open at approval:** a child group shared by name between hand-written groups, and `group_vars` files next to
-  the inventory, aren't followed when looking for a server's own key settings. Both need a hand-written
-  inventory. The follow-up reads the settings from Ansible's own view of the inventory (on the roadmap).
+- **Ask Ansible, not a copy of its rules:** the first version found a server's own key settings by reading
+  hosts.yml and the web UI's host_vars files, and missed hand-written layouts (`group_vars` files, a group split
+  across hosts.yml, child groups shared by name). The maintainer asked for that to be fixed before approval. Now
+  `ansible-inventory --list` and `--list --export` (with `--playbook-dir`, the Vault password file and the runs'
+  environment) give each server's merged variables and `all`'s own. A server whose key variable is missing from,
+  or differs from, `all`'s has its own settings; a `group_vars/all` value that differs from the Defaults page warns
+  for every server. Only variable names leave the check, never values. Rejected: following more of Ansible's rules
+  by hand (each review round found another one).
+- **Fail safe:** if the check fails, times out (30 s), prints something unreadable, or the inventory folder can't
+  be read in full (more than 20,000 entries, a broken link), the Run page warns, a real run needs the tick, "no
+  keys" doesn't block, and nothing is remembered. The answer is reused while nothing under the inventory folder,
+  the playbooks' vars folders or the Vault password file changes (linked folders followed, each real folder read
+  once); a run's start always asks again, and the tick also covers the answer, so a change after the page was
+  shown refuses the run.
+- **Review findings acted on in that round:** the playbooks' own `group_vars`/`host_vars`, edits inside linked
+  folders and links moved between folders, process cleanup after a timeout, unexpected parse errors, a missing
+  hosts.yml beside a VMs page run's inventory, the tick not covering the settings answer, an exponential walk of
+  repeated linked folders, and a cached answer reused under a fingerprint that couldn't be worked out. All fixed.
+- **Accepted in that round:** a VMs page run doesn't note the settings answer when it starts, only when it ends
+  (removing a VM's own settings mid-run could let its keys be remembered); files under the inventory folder are
+  read without a size limit for the fingerprint. Both need write access to the data folder.
 
 ## 2026-11-29: make the Kubernetes integration test stop failing at random
 

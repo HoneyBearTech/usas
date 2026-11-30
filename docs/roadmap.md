@@ -88,10 +88,9 @@ clusters built, upgraded and kept updated from the inventory
   the GitHub user, keys URL or extra keys are saved, and on the Run page before a run that writes
   `authorized_keys`, with a warning when the account has no keys, when the keys differ from what each server got
   at its last run, or when a server has never had keys from the web UI. With a warning, a real run needs
-  **These are my keys**, checked again by the server ([web-ui.md](web-ui.md)).
-- Read each server's key settings (`github_user`, `github_keys_url`, `admin_extra_ssh_keys`) from Ansible's own
-  view of the inventory, so a hand-written layout (a child group shared by name between groups, or `group_vars`
-  files next to the inventory) can't change a server's keys without the Run page's warning.
+  **These are my keys**, checked again by the server ([web-ui.md](web-ui.md)). Which servers set their own key
+  settings comes from `ansible-inventory` itself, so hand-written layouts (`group_vars`, split or shared groups,
+  the playbooks' own vars folders, linked folders) are caught too.
 
 **Supply chain**
 - Done: CI and the image install hash-pinned sets of Python packages (`requirements-ci.txt`,
