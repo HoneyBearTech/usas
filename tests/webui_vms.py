@@ -224,7 +224,14 @@ def main() -> None:
     check("vms@ubuntu-server-auto-setup" in keys and "ubuntu-server-auto-setup-webui" in keys,
           "its user has the GitHub key and still the UI's", keys)
     # The keys it installed are remembered for the VM: their fingerprints, without the keys or their comments.
-    remembered = json.loads(docker("exec", ARGS.app, "cat", "/data/keys/servers.json"))["servers"].get("vm-4071", {})
+    # They are recorded just after the run ends (once ansible-inventory says the VM has no key settings of its own).
+    remembered: dict = {}
+    for _ in range(60):
+        found = docker("exec", ARGS.app, "sh", "-c", "cat /data/keys/servers.json 2>/dev/null || true")
+        remembered = json.loads(found)["servers"].get("vm-4071", {}) if found.strip() else {}
+        if remembered.get("run") == real["run"]["id"]:
+            break
+        time.sleep(0.5)
     check(len(remembered.get("fingerprints", [])) == 2 and remembered.get("run") == real["run"]["id"]
           and remembered.get("url") == "http://pve-mock:8081/test.keys"
           and all(f.startswith("SHA256:") for f in remembered["fingerprints"]) and "AAAA" not in json.dumps(remembered),
