@@ -87,11 +87,18 @@ def fake_inventory(tmp_path):
     """A stand-in for ansible-inventory: prints FAKE_INVENTORY_OUTPUT, or by default what ansible-inventory would
     for an inventory where no server sets its own SSH key settings (all's vars as hosts.yml has them, nothing for
     any host), after FAKE_INVENTORY_DELAY seconds, and exits with FAKE_INVENTORY_RC; with FAKE_INVENTORY_CALLS,
-    appends its arguments to that file. Its stderr holds a secret, which nothing may show."""
+    appends its arguments to that file. With FAKE_INVENTORY_CHILD, it first starts a process that keeps its
+    output open for a minute (in a session of its own with FAKE_INVENTORY_ESCAPE) and writes its PID to that
+    file. Its stderr holds a secret, which nothing may show."""
     script = tmp_path / "ansible-inventory"
     script.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
-        import json, os, sys, time
+        import json, os, subprocess, sys, time
+        if os.environ.get("FAKE_INVENTORY_CHILD"):
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                     start_new_session=bool(os.environ.get("FAKE_INVENTORY_ESCAPE")))
+            with open(os.environ["FAKE_INVENTORY_CHILD"], "a") as fh:
+                fh.write(f"{{child.pid}}\\n")
         if os.environ.get("FAKE_INVENTORY_CALLS"):
             with open(os.environ["FAKE_INVENTORY_CALLS"], "a") as fh:
                 fh.write(" ".join(sys.argv[1:]) + "\\n")

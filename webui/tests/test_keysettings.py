@@ -4,6 +4,8 @@ comparison with all's values, failures, the time limit, unreadable output, and w
 import json
 import logging
 import os
+import signal
+import time
 from dataclasses import replace
 
 import pytest
@@ -34,6 +36,7 @@ def check(tmp_path, fake_inventory, env):
     settings.inventory_file.write_text("all:\n  hosts:\n    web-00:\n")
     settings.vault_password_file.write_text("vault password\n")
     found = ks.KeySettingsCheck(settings, lambda: dict(env))
+    found.playbook_dir = tmp_path / "playbooks"
     found.now = 1000.0
     found.clock = lambda: found.now
     return found
@@ -62,8 +65,10 @@ def test_a_server_sets_its_own_when_its_value_isnt_alls(check, env):
     assert found.own(["plain", "other-keys", "missing", "not-in-all"]) == ["other-keys", "not-in-all"]
     # Both answers, from the saved inventory with the Vault password file (never the password itself).
     inventory, vault = str(check.settings.inventory_file), str(check.settings.vault_password_file)
-    assert sorted(calls(env)) == [f"-i {inventory} --vault-password-file {vault} --list",
-                                  f"-i {inventory} --vault-password-file {vault} --list --export"]
+    playbooks = str(check.playbook_dir)
+    assert sorted(calls(env)) == [
+        f"-i {inventory} --playbook-dir {playbooks} --vault-password-file {vault} --list",
+        f"-i {inventory} --playbook-dir {playbooks} --vault-password-file {vault} --list --export"]
     assert all("vault password" not in c for c in calls(env))
     # Only which variables each host sets is kept: no values.
     assert "s3cret" not in repr(found) and "someone-else" not in repr(found)
@@ -112,7 +117,7 @@ def test_a_run_inventory_is_read_too(check, env, tmp_path):
     extra = tmp_path / "run.inventory.yml"
     extra.write_text("all:\n  hosts:\n    vm-101:\n")
     check.check((extra,))
-    assert calls(env)[0].startswith(f"-i {check.settings.inventory_file} -i {extra} --vault-password-file")
+    assert calls(env)[0].startswith(f"-i {check.settings.inventory_file} -i {extra} --playbook-dir")
 
 
 def test_no_inventory_yet_is_no_servers(check, env):
@@ -164,10 +169,10 @@ def test_an_answer_is_reused_while_nothing_it_reads_changed(check, env):
     folder = check.settings.inventory_file.parent
     changes = [  # each with whether it asks again
         (lambda: check.settings.inventory_file.write_text("all:\n  hosts:\n    web-00:\n    web-01:\n"), True),
-        (lambda: (folder / "group_vars" / "lab").mkdir(parents=True), False),  # an empty folder changes nothing
+        (lambda: (folder / "group_vars" / "lab").mkdir(parents=True), True),  # a new folder, even empty
         (lambda: (folder / "group_vars" / "lab" / "keys.yml").write_text("github_user: lab\n"), True),
         (lambda: (folder / "group_vars" / "lab.yml").write_text("github_user: lab\n"), True),
-        (lambda: (folder / "host_vars").mkdir(), False),
+        (lambda: (folder / "host_vars").mkdir(), True),
         (lambda: (folder / "host_vars" / "web-00.yml").write_text("github_user: x\n"), True),
         (lambda: (folder / "host_vars" / "web-00.yml").write_text("github_user: y\n"), True),  # same size
         (lambda: check.settings.vault_password_file.write_text("another password\n"), True),
@@ -239,3 +244,143 @@ def test_a_values_unsafe_tag_isnt_a_difference(check, env):
     found = check.check()
     assert found.all_differs == frozenset() and found.own(["web-00"]) == []
     assert ks.plain({"a": {"__ansible_unsafe": "x"}, "b": {"c": 1}}) == {"a": "x", "b": {"c": 1}}
+
+
+def test_the_playbooks_group_vars_and_host_vars_count(check):
+    before = check.fingerprint()
+    (check.playbook_dir / "group_vars").mkdir(parents=True)
+    (check.playbook_dir / "group_vars" / "servers.yml").write_text("github_user: a\n")
+    after_group = check.fingerprint()
+    (check.playbook_dir / "host_vars").mkdir()
+    (check.playbook_dir / "host_vars" / "web-00.yml").write_text("github_user: b\n")
+    after_host = check.fingerprint()
+    assert len({before, after_group, after_host}) == 3
+    (check.playbook_dir / "baseline.yml").write_text("- hosts: all\n")  # the playbooks themselves don't count
+    assert check.fingerprint() == after_host
+
+
+def test_the_group_vars_and_host_vars_beside_a_run_inventory_count(check, tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    extra = runs / "run.inventory.yml"
+    extra.write_text("all:\n  hosts:\n    vm-101:\n")
+    before = check.fingerprint((extra,))
+    (runs / "host_vars").mkdir()
+    (runs / "host_vars" / "vm-101.yml").write_text("github_user: x\n")
+    assert check.fingerprint((extra,)) != before
+
+
+def test_linked_folders_and_files_are_followed(check, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "web-00.yml").write_text("github_user: a\n")
+    folder = check.settings.inventory_file.parent
+    (folder / "host_vars").symlink_to(outside)
+    (folder / "group_vars").mkdir()
+    (folder / "group_vars" / "loop").symlink_to(folder)  # a link back up: followed once
+    before = check.fingerprint()
+    (outside / "web-00.yml").write_text("github_user: b\n")  # an edit inside the linked folder
+    assert check.fingerprint() != before
+    linked_file = tmp_path / "lab.yml"
+    linked_file.write_text("github_user: c\n")
+    (folder / "group_vars" / "lab.yml").symlink_to(linked_file)
+    before = check.fingerprint()
+    linked_file.write_text("github_user: d\n")
+    assert check.fingerprint() != before
+
+
+def test_a_fifo_is_not_read(check, env):
+    folder = check.settings.inventory_file.parent / "group_vars"
+    folder.mkdir()
+    os.mkfifo(folder / "pipe")  # reading it would block
+    started = time.monotonic()
+    assert check.check().checked
+    assert time.monotonic() - started < 10 and len(calls(env)) == 2
+
+
+@pytest.mark.parametrize("problem", ["broken link", "no access", "linked folder gone"])
+def test_something_that_cant_be_read_fails_the_check(check, env, tmp_path, caplog, problem):
+    folder = check.settings.inventory_file.parent / "host_vars"
+    folder.mkdir()
+    if problem == "broken link":
+        (folder / "web-00.yml").symlink_to(tmp_path / "missing.yml")
+    elif problem == "no access":
+        if os.geteuid() == 0:
+            pytest.skip("root reads every file")
+        (folder / "web-00.yml").write_text("github_user: a\n")
+        (folder / "web-00.yml").chmod(0)
+    else:
+        check.playbook_dir.mkdir()
+        (check.playbook_dir / "group_vars").symlink_to(tmp_path / "gone")
+    with caplog.at_level(logging.WARNING, logger="usas_web"):
+        assert check.check().own(["web-00"]) is None
+    assert calls(env) == []  # not asked
+    assert caplog.messages == [f"{ks.FAILED} ansible-inventory wasn't asked: a file it would read can't be read."]
+
+
+def gone(pid):
+    """Whether the process has ended (or only waits to be reaped)."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            with open(f"/proc/{pid}/stat") as fh:
+                if fh.read().rsplit(")", 1)[1].split()[0] == "Z":
+                    return True
+        except FileNotFoundError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_timeout_ends_what_ansible_inventory_started(check, env, tmp_path):
+    # ansible-inventory has ended, but something it started still holds its output open.
+    pids = tmp_path / "pids"
+    env["FAKE_INVENTORY_CHILD"] = str(pids)
+    check.timeout = 1
+    assert check.check().own(["web-00"]) is None
+    children = [int(p) for p in pids.read_text().split()]
+    assert len(children) == 2 and all(gone(pid) for pid in children)
+
+
+def test_a_process_in_its_own_session_cant_hold_the_check_up(check, env, tmp_path):
+    pids = tmp_path / "pids"
+    env.update(FAKE_INVENTORY_CHILD=str(pids), FAKE_INVENTORY_ESCAPE="1")
+    check.timeout = 1
+    started = time.monotonic()
+    try:
+        assert check.check().own(["web-00"]) is None
+        assert time.monotonic() - started < 1 + 2 * ks.STOP_WAIT + 2
+    finally:
+        for pid in (int(p) for p in pids.read_text().split()):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_an_answer_too_long_or_too_deep_fails_the_check(check, env, monkeypatch):
+    env["FAKE_INVENTORY_OUTPUT"] = "[" * 200000 + "]" * 200000
+    assert check.check().own(["web-00"]) is None
+    monkeypatch.setattr(ks, "MAX_OUTPUT", 1000)
+    env["FAKE_INVENTORY_OUTPUT"] = printed({f"web-{i:03d}": {"vm_cores": i} for i in range(100)})
+    assert check.check(fresh=True).own(["web-00"]) is None
+    monkeypatch.setattr(ks, "MAX_OUTPUT", 1 << 20)
+    assert check.check(fresh=True).own(["web-00"]) == []
+
+
+def test_an_unexpected_error_fails_the_check(check, monkeypatch, caplog):
+    def broken(path):
+        raise RuntimeError("s3cret")
+
+    monkeypatch.setattr(ks, "saved_all_vars", broken)
+    with caplog.at_level(logging.WARNING, logger="usas_web"):
+        assert check.check().own(["web-00"]) is None
+    assert caplog.messages == [f"{ks.FAILED} ansible-inventory failed unexpectedly (RuntimeError)."]
+
+
+def test_no_hosts_yml_with_a_run_inventory_isnt_no_servers(check, env, tmp_path):
+    check.settings.inventory_file.unlink()
+    extra = tmp_path / "run.inventory.yml"
+    extra.write_text("all:\n  hosts:\n    vm-101:\n")
+    assert check.check((extra,)).own(["vm-101"]) is None  # fails safe: no hosts.yml to compare with
+    assert check.check().own(["web-00"]) == []  # nothing saved and no run: no servers
