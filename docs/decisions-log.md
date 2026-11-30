@@ -4,6 +4,44 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-11-29: make the Kubernetes integration test stop failing at random
+
+Job `k8s-test-flakes`, [#224](https://github.com/HoneyBearTech/usas/pull/224).
+
+**Decision:** in `tests/kubernetes.sh`, Argo CD's redis comes from Docker Hub and is loaded on the agent `k3s-a1`
+before the Argo CD step. In `tests/verify-k3s.yml`, the pod check waits for kube-system's Jobs and Deployments to
+finish before its first pod list, and leaves out pods being removed. **Why:** the Kubernetes jobs failed in 9 of the
+last 40 runs (11 jobs), all passing on a re-run. 9 of the 11 were the chart's registry, `ecr-public.aws.com`,
+refusing redis (`toomanyrequests: Data limit exceeded`) for the runners' shared addresses. The other 2 were k3s
+still replacing traefik on its own while the check compared the pods a minute apart.
+
+- **Docker Hub, not a retry:** the runner and the test's nodes share one address, and kubelet's own 10 minutes of
+  retries had already lost. Docker Hub serves the same official image, and none of the test's Docker Hub downloads
+  failed in those 40 runs.
+- **Same image, checked:** the test reads redis's name, tag and pull policy from the pinned chart after checking the
+  chart's SHA-256, and stops if the chart stops taking redis from `ecr-public.aws.com/docker/library/` or would
+  always download it fresh. It compares the Docker Hub copy's index digest with what the chart's registry serves
+  for that tag (one manifest request), stops on a difference, and goes on with a notice if that registry can't be
+  reached.
+- **Test-only:** real servers install the chart exactly as before. A role setting for an image mirror or a private
+  registry would be a new feature; a registry login or image cache on the runner would need a workflow change.
+  Neither was needed.
+- **Wait for the update, don't excuse traefik:** leaving traefik out of the comparison, as kube-vip is, would hide a
+  real traefik restart. The comparison itself is unchanged, so a crash loop or a pod the playbook restarts still
+  fails it. Why k3s replaces traefik a second time on a new cluster wasn't looked into.
+- **No regex backreferences in `until`:** the first version matched the Deployment fields with `\1` and `\3`.
+  In a bare conditional (`until`, `that`, `when`) Jinja decodes escapes in string literals, so they became control
+  characters and the wait never passed in CI, though the same expression worked inside `{{ }}`. The waits now
+  compare the fields of `kubectl get -o json`.
+- **Review findings acted on:** the plan review showed that downloading redis again from the chart's registry
+  would hit the same limit (hence Docker Hub), and asked for the `k8s.io` containerd namespace and a check of the
+  pull policy at run time. The code audit found that the first rollout wait could pass while a k3s `helm-install`
+  Job was still running, and that the fresh pod list wasn't checked for readiness. Both security reviews asked
+  that the tag-only Docker Hub pull be checked against a digest. All fixed.
+- **Declined:** pinning redis by digest in the test. The chart pins only the tag, and the official image is rebuilt
+  under the same tag, so a pinned digest would need updating by hand. The digest comparison covers the concern
+  whenever the chart's registry answers.
+
 ## 2026-11-29: name every pip-compile input on the command line
 
 Job `pip-compile-sources`, this pull request.

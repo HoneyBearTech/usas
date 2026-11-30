@@ -72,7 +72,10 @@
       delay: 5
 
     # Every add-on pod reaches the API and its peers: running and ready (or a finished job), and a minute later with
-    # no more restarts, so a crash loop or a node firewall in the way can't pass as healthy.
+    # no more restarts, so a crash loop or a node firewall in the way can't pass as healthy. k3s may still be
+    # installing or replacing an add-on on its own (traefik, on a new cluster), so the check first waits until every
+    # Job (k3s' helm-install ones) has finished and every Deployment has finished updating, then reads the pods until
+    # they're all ready again, leaving out those on their way out (both times).
     - name: Wait until every pod in kube-system is ready
       ansible.builtin.command:
         argv:
@@ -85,11 +88,72 @@
           - >-
             jsonpath={range .items[*]}{.metadata.name} {.status.phase} {.status.containerStatuses[*].ready}
             {.status.containerStatuses[*].restartCount}{"\n"}{end}
+      register: verify_pods_ready
+      changed_when: false
+      until: >-
+        verify_pods_ready.rc == 0 and verify_pods_ready.stdout_lines | reject('search', ' Succeeded ')
+        | select('search', '( false|^\S+ (?!Running ))') | list | length == 0
+      retries: 60
+      delay: 5
+
+    # A Job still running (k3s' helm-install ones, with their pods running and ready) can still change an add-on.
+    # Every Job must have succeeded, with a completion time and nothing still active. The fields are compared as
+    # read from JSON (an absent count is 0), not matched with regular expressions: in a condition such as until,
+    # Jinja turns a backslash and a digit in a string into a control character.
+    - name: Wait until every Job in kube-system has finished
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, --namespace=kube-system, get, jobs, -o, json]
+      register: verify_jobs
+      changed_when: false
+      until: >-
+        verify_jobs.rc == 0
+        and jobs | map(attribute='status.succeeded', default=0) | select('lt', 1) | list | length == 0
+        and jobs | map(attribute='status.active', default=0) | select('gt', 0) | list | length == 0
+        and jobs | selectattr('status.completionTime', 'undefined') | list | length == 0
+      retries: 60
+      delay: 5
+      vars:
+        jobs: "{{ (verify_jobs.stdout | from_json)['items'] }}"
+
+    # Kubernetes has seen the latest version (observedGeneration equals generation), and every copy is the new one
+    # and available, with no old copy left (replicas, updatedReplicas and availableReplicas all equal spec.replicas;
+    # an absent count is 0, as for a Deployment scaled to none). k3s' add-ons have Deployments, so an empty list
+    # means something is wrong.
+    - name: Wait until every Deployment in kube-system has finished updating
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, --namespace=kube-system, get, deployments, -o, json]
+      register: verify_deployments
+      changed_when: false
+      until: >-
+        verify_deployments.rc == 0 and deployments | length > 0
+        and deployments | map(attribute='status.observedGeneration', default=0) | list
+          == deployments | map(attribute='metadata.generation') | list
+        and deployments | map(attribute='status.replicas', default=0) | list == wanted
+        and deployments | map(attribute='status.updatedReplicas', default=0) | list == wanted
+        and deployments | map(attribute='status.availableReplicas', default=0) | list == wanted
+      retries: 60
+      delay: 5
+      vars:
+        deployments: "{{ (verify_deployments.stdout | from_json)['items'] }}"
+        wanted: "{{ deployments | map(attribute='spec.replicas', default=0) | list }}"
+
+    - name: Read the pods
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - --namespace=kube-system
+          - get
+          - pods
+          - -o
+          - >-
+            jsonpath={range .items[*]}{.metadata.name} {.status.phase} {.status.containerStatuses[*].ready}
+            {.status.containerStatuses[*].restartCount} deleting={.metadata.deletionTimestamp}{"\n"}{end}
       register: verify_pods
       changed_when: false
       until: >-
-        verify_pods.rc == 0 and verify_pods.stdout_lines | reject('search', ' Succeeded ')
-        | select('search', '( false|^\S+ (?!Running ))') | list | length == 0
+        verify_pods.rc == 0 and verify_pods.stdout_lines | reject('search', ' deleting=[^ ]')
+        | reject('search', ' Succeeded ') | select('search', '( false|^[^ ]+ (?!Running ))') | list | length == 0
       retries: 60
       delay: 5
 
@@ -104,15 +168,20 @@
       changed_when: false
 
     # kube-vip exits and restarts when it misses a lease renewal, which is how it hands the VIP over: its pods only
-    # have to be ready (above).
+    # have to be ready (above). A pod marked for removal is left out of both lists.
     - name: Check that no pod restarted or went unready in that minute
       ansible.builtin.assert:
         that:
-          - verify_pods_later.stdout_lines | reject('match', '^kube-vip-ds-') | sort
-            == verify_pods.stdout_lines | reject('match', '^kube-vip-ds-') | sort
+          - pods_later == pods
         fail_msg: >-
-          kube-system's pods changed (name, phase, ready, restarts): {{ verify_pods.stdout_lines }}, a minute later
-          {{ verify_pods_later.stdout_lines }}
+          kube-system's pods changed (name, phase, ready, restarts): {{ pods }}, a minute later {{ pods_later }}
+      vars:
+        pods: >-
+          {{ verify_pods.stdout_lines | reject('search', ' deleting=[^ ]') | map('regex_replace', ' deleting=$', '')
+             | reject('match', '^kube-vip-ds-') | sort }}
+        pods_later: >-
+          {{ verify_pods_later.stdout_lines | reject('search', ' deleting=[^ ]') | map('regex_replace', ' deleting=$', '')
+             | reject('match', '^kube-vip-ds-') | sort }}
 
     - name: Look at the admin kubeconfig
       ansible.builtin.stat:
