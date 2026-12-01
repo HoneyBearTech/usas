@@ -61,10 +61,6 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   small grey box, which read as disabled.
 - **Web UI:** on a phone, once VMs are selected on the VMs page, a bar at the bottom of the screen goes to the run
   panel, which comes after every VM in the list.
-- **Web UI:** "1 VM(s)" in the VMs page's guest-agent warning now reads "1 VM".
-- **Web UI:** in a run's results per host, the failed-task disclosure no longer draws a dashed line across its
-  cell that looked like a broken row border, and a failed task's message follows its name on the same line.
-- **Web UI:** on the Account page, no "0" beside the Passkeys heading when there are none.
 
 ### Changed
 
