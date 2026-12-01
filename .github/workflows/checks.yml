@@ -6,6 +6,7 @@ name: CI
 # run against containers and a mock Proxmox API), the web UI's unit tests (server and app) and browser tests, and a smoke
 # test of the container image (see docs/testing.md). The job names are the required status checks in the main branch ruleset; keep
 # them stable.
+# A pull request that changes none of the files the integration suites read skips them (the changes job).
 on:  # yamllint disable-line rule:truthy
   push:
     branches: [main]
@@ -15,7 +16,55 @@ on:  # yamllint disable-line rule:truthy
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run still going for its last push, so stale runs don't hold the
+# account's runners. Every other run (a push to main, a scheduled or manual run) has a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Pull requests that change only files the integration suites never read (the web UI, the docs, the fuzz
+  # targets, the image's own files, the other workflows) skip those suites, which take most of the runners: the
+  # web UI, image and VMs jobs still test such a change. Pushes to main and manual runs always run them.
+  changes:
+    name: What the change touches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      integration: ${{ steps.files.outputs.integration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge commit and its parents
+
+      # A pull request's checkout is the pull request merged into its base, so its first parent is the base and
+      # the diff is exactly what the pull request changes. Any file not listed here runs the suites.
+      - name: Do the integration suites need to run?
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "integration=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          integration=false
+          while IFS= read -r file; do
+            case "$file" in
+              webui/* | docs/* | tests/fuzz/* | tests/webui-*.sh | tests/webui_*.py) ;;
+              .github/ISSUE_TEMPLATE/* | .github/PULL_REQUEST_TEMPLATE.md | .github/CODEOWNERS) ;;
+              .github/workflows/codeql.yml | .github/workflows/dco.yml | .github/workflows/dependency-review.yml) ;;
+              .github/workflows/fuzz.yml | .github/workflows/scorecard.yml) ;;
+              */*) echo "Needs the integration suites: $file"; integration=true ;;
+              *.md | Dockerfile | start.ps1 | docker-compose.yml | renovate.json | LICENSE) ;;
+              requirements-webui.* | requirements-fuzz.*) ;;
+              *) echo "Needs the integration suites: $file"; integration=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed"
+          echo "integration=$integration" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     name: Lint + syntax check
     runs-on: ubuntu-latest
@@ -77,6 +126,8 @@ jobs:
 
   playbooks:
     name: Integration tests (playbooks)
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -103,6 +154,8 @@ jobs:
 
   updates:
     name: Integration tests (updates, ${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -163,6 +216,8 @@ jobs:
 
   baseline:
     name: Integration tests (baseline, ${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
     # 45 like the updates jobs: a run takes 20 to 25 minutes, and on a slow day for the runners 30 cancelled it.
     timeout-minutes: 45
@@ -216,6 +271,8 @@ jobs:
 
   kubernetes:
     name: Integration tests (kubernetes, ${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -269,22 +326,32 @@ jobs:
           OS: ${{ matrix.os }}
         run: tests/kubernetes.sh
 
-  # The required status check: passes only when every integration suite above passed, so the branch ruleset
-  # names one check however the suites are split.
+  # The required status check: passes only when every integration suite above passed, or when the change
+  # doesn't need them and they were all skipped, so the branch ruleset names one check however the suites are
+  # split.
   test:
     name: Integration tests
     if: always()
-    needs: [playbooks, updates, baseline, kubernetes]
+    needs: [changes, playbooks, updates, baseline, kubernetes]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every integration suite passed
+      - name: Every integration suite passed, or none was needed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+          INTEGRATION: ${{ needs.changes.outputs.integration }}
+          RESULTS: >-
+            ${{ needs.playbooks.result }} ${{ needs.updates.result }} ${{ needs.baseline.result }}
+            ${{ needs.kubernetes.result }}
         run: |
+          if [ "$CHANGES" != success ]; then echo "Working out what the change touches ended with: $CHANGES"; exit 1; fi
           for result in $RESULTS; do
-            if [ "$result" != success ]; then echo "An integration suite ended with: $result"; exit 1; fi
+            if [ "$result" = success ]; then continue; fi
+            if [ "$result" = skipped ] && [ "$INTEGRATION" = false ]; then continue; fi
+            echo "An integration suite ended with: $result"
+            exit 1
           done
+          if [ "$INTEGRATION" = false ]; then echo "The change touches nothing the integration suites test."; fi
 
   osv:
     name: Vulnerability scan (OSV)

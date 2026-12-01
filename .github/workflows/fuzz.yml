@@ -17,11 +17,19 @@ on:  # yamllint disable-line rule:truthy
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run still going for its last push, so stale runs don't hold the
+# account's runners. Every other run (a push to main, a scheduled or manual run) has a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   fuzz:
     name: Fuzz targets
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The targets run one per CPU (4 on a runner): about 5 minutes on a pull request, about 50 for the weekly
+    # run's ten minutes per target.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
