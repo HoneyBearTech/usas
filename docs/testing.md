@@ -33,7 +33,10 @@ CodeQL, DCO, dependency review, fuzzing and Scorecard workflows) skips the integ
 suites; the required "Integration tests" check passes with them skipped. The `changes` job in
 `.github/workflows/checks.yml` holds the list and names, in its log, each file that needs the suites. Pushes to
 `main` always run everything. A new push to a pull request cancels the CI, CodeQL and fuzzing runs still going
-for its last push.
+for its last push. The CI jobs restore the Ansible collections from a cache
+(`.github/actions/ansible-collections`), keyed on `requirements.yml` and the ISO week, so each week's first run
+installs the newest releases within `requirements.yml`'s ranges from Galaxy and the rest of the week's runs reuse
+them.
 
 ## The integration tests
 

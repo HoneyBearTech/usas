@@ -64,6 +64,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Changed
 
+- **CI:** the jobs restore the Ansible collections from a cache kept for a week (keyed on `requirements.yml`)
+  instead of downloading them from Galaxy on every run, which took between 17 seconds and almost 2 minutes a job.
 - **CI:** the playbooks integration tests (`tests/run.sh`) run in three parts on their own runners, installer and
   provisioning, the baseline, and the baseline's options, so the longest job takes about 20 minutes instead of
   45. A new job checks the three parts' task coverage together (still at least 80%). `make test` still runs
