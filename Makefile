@@ -49,8 +49,8 @@ catalog: ## Pin the newest image of every supported release in the OS catalog (v
 catalog-check: ## Check every image the OS catalog pins against the vendors again, and list newer builds
 	python3 tools/update_os_catalog.py --check
 
-k3s-catalog: ## Add k3s' newest patch releases and the newest kube-vip images to the k3s catalog (checksums and digests from upstream)
-	python3 tools/update_k3s_catalog.py
+k3s-catalog: ## Add k3s' newest patch releases and the newest kube-vip images and Helm to the k3s catalog; CHART=<version>|newest moves Argo CD's chart
+	python3 tools/update_k3s_catalog.py $(if $(CHART),--chart="$$CHART")
 
 k3s-catalog-check: ## Check every pin in the k3s catalog against upstream again, and list newer releases
 	python3 tools/update_k3s_catalog.py --check

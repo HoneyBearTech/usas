@@ -14,6 +14,14 @@ k3s_catalog:
       arm64:
         url: https://github.com/k3s-io/k3s/releases/download/v1.36.5%2Bk3s1/k3s-arm64
         sha256: "135e34cb9e8a1cfae3cb55577789e93501efe7edc080a8b2630458a85b07721e"
+  - version: v1.36.6+k3s1
+    binaries:
+      amd64:
+        url: https://github.com/k3s-io/k3s/releases/download/v1.36.6%2Bk3s1/k3s
+        sha256: "66ceb8e67edfa547195135d74783bfadc2ecc04a91059e90ae5f70a3dbc98c15"
+      arm64:
+        url: https://github.com/k3s-io/k3s/releases/download/v1.36.6%2Bk3s1/k3s-arm64
+        sha256: "49dcecdb4f64f5e92bdc52d204d407fb39729e492f09074488125ee58b6f2895"
   - version: v1.37.1+k3s1
     binaries:
       amd64:
@@ -22,13 +30,21 @@ k3s_catalog:
       arm64:
         url: https://github.com/k3s-io/k3s/releases/download/v1.37.1%2Bk3s1/k3s-arm64
         sha256: "a1561ca4aef8b99f5588a840d4468ac39c8c1cd92470bbcb9634823fa221741a"
+  - version: v1.37.2+k3s1
+    binaries:
+      amd64:
+        url: https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s
+        sha256: "265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda"
+      arm64:
+        url: https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s-arm64
+        sha256: "a779ccf1e5e2e33a62f5a29c2f1c0bbf99431e100579d4c10f0aa0742a6aa84b"
 
 # kube-vip (the API address and LoadBalancer addresses, by ARP) and its cloud provider (hands out the pool's
 # addresses): multi-arch image indexes, by digest.
 k3s_kube_vip_image:
   name: ghcr.io/kube-vip/kube-vip
-  tag: v1.3.1
-  digest: sha256:1962f9daf226503f7e6b107f595cb28b7917fd2d0113957075e19a3e5a6c1e33
+  tag: v1.3.2
+  digest: sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade
 k3s_kube_vip_cloud_provider_image:
   name: ghcr.io/kube-vip/kube-vip-cloud-provider
   tag: v0.0.13
@@ -37,16 +53,16 @@ k3s_kube_vip_cloud_provider_image:
 # The optional Argo CD bootstrap (k8s_bootstrap_argocd): Helm's archive, by the SHA-256 in its signed checksum
 # file, and Argo CD's chart, by the SHA-256 in its signed provenance file (app_version is the Argo CD release in it).
 k3s_helm:
-  version: v4.3.1
+  version: v4.3.2
   binaries:
     amd64:
-      url: https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz
-      sha256: "0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b"
+      url: https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+      sha256: "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983"
     arm64:
-      url: https://get.helm.sh/helm-v4.3.1-linux-arm64.tar.gz
-      sha256: "8cf8f66ecbc252ac8f7f06cca68aba88508ddfde3a6a34feb1678ad1694b4f88"
+      url: https://get.helm.sh/helm-v4.3.2-linux-arm64.tar.gz
+      sha256: "df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0"
 k3s_argocd_chart:
-  version: 10.11.6
-  app_version: v3.5.6
-  url: https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.11.6/argo-cd-10.11.6.tgz
-  sha256: "d8f096d87513b41ff754053a7f9604c943bf29c15436a79226fd51595ea67d05"
+  version: 10.17.1
+  app_version: v3.6.1
+  url: https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.17.1/argo-cd-10.17.1.tgz
+  sha256: "1f2abd0368b5cd9562ea9316876a4e4dc2afcbcd3df2298fef6e0b9843100394"

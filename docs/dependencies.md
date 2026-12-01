@@ -139,9 +139,9 @@ stay in the image's build stage.
 - **The k3s catalog** (k3s, kube-vip, its cloud provider, Helm and Argo CD's chart) has no Renovate support
   either. The weekly "OS catalog" workflow runs `tools/update_k3s_catalog.py --check` and opens or updates one
   issue when a pin no longer matches upstream, a download is gone, or newer releases are out (k3s' newest
-  patch of its two newest minor lines among them); the maintainer adds it with `make k3s-catalog` in a pull request. A new pin
-  never upgrades a cluster: its `k8s_version` does, and Argo CD, once handed over, is upgraded from its GitOps
-  repository. The maintainer reads k3s', kube-vip's, Helm's and Argo CD's security advisories before every
+  patch of its two newest minor lines among them); the maintainer adds it with `make k3s-catalog` in a pull
+  request (Argo CD's chart only with `CHART=<version>` or `CHART=newest`). A new pin never upgrades a cluster:
+  its `k8s_version` does, and Argo CD, once handed over, is upgraded from its GitOps repository. The maintainer reads k3s', kube-vip's, Helm's and Argo CD's security advisories before every
   release, and re-checks before each one whether Rancher has a stable `k3s-selinux` for EL10.
 - Every release carries an SBOM (SPDX) of the source tree, and the container image an SBOM of its own
   contents, see [verifying-releases.md](verifying-releases.md).

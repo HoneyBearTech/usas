@@ -76,6 +76,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   10 (10.3-20261112.0) and AlmaLinux 9 (9.9-20261116) and 10 (10.3-20261116.0), each checked against the vendor's
   checksums (and their signatures for Ubuntu, Rocky Linux and AlmaLinux; Debian and CentOS Stream publish none, so
   theirs come over HTTPS). Rocky Linux and AlmaLinux move to point releases 9.9 and 10.3.
+- **k3s catalog:** adds k3s v1.36.6+k3s1 and v1.37.2+k3s1, moves kube-vip to v1.3.2, Helm to v4.3.2 and Argo
+  CD's chart to 10.17.1 (Argo CD v3.6.1); `make k3s-catalog` now keeps the pinned chart unless `CHART=<version>`
+  or `CHART=newest` asks for another.
 
 ## [0.8.1] - 2026-11-02
 

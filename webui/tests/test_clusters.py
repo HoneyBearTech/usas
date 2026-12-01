@@ -56,7 +56,7 @@ def test_the_cluster_name_is_what_the_roles_group_patterns_take():
 def test_the_cluster_fields_come_from_the_roles():
     sch = s.Schema(REPO)
     fields = {f.name: f for f in sch.cluster_fields}
-    assert fields["k8s_version"].choices == ("v1.36.5+k3s1", "v1.37.1+k3s1")
+    assert fields["k8s_version"].choices == ("v1.36.5+k3s1", "v1.36.6+k3s1", "v1.37.1+k3s1", "v1.37.2+k3s1")
     assert fields["k8s_disable"].choices == tuple(sch.roles.var("k3s_disable_choices"))
     assert fields["k8s_lb_pool"].pattern == sch.roles.var("k3s_pool_pattern")
     assert fields["k8s_api_sources"].pattern == sch.roles.var("k8s_node_source_pattern")

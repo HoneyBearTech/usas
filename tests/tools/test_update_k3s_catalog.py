@@ -307,7 +307,7 @@ def test_newer_helm_and_chart_releases_are_listed_and_built():
     failures, newer = ukc.check(upstream(http), pinned())
     assert failures == []
     assert newer == ["Helm `v4.4.0`", "Argo CD chart `10.12.0`"]
-    built = ukc.build(upstream(http), pinned())
+    built = ukc.build(upstream(http), pinned(), "newest")
     assert built["k3s_helm"]["binaries"]["arm64"] == {"url": ukc.helm_url("v4.4.0", "arm64"), "sha256": H["b"]}
     assert built["k3s_argocd_chart"] == {"version": "10.12.0", "app_version": "v3.5.6",
                                          "url": ukc.chart_url("10.12.0"), "sha256": H["c"]}
@@ -329,6 +329,64 @@ def test_a_changed_or_unsigned_helm_checksum_and_a_changed_chart_fail_the_check(
     assert any("Helm `v4.3.1` amd64" in f and "can't be downloaded" in f for f in failures)
     assert any("Argo CD chart `10.11.6`" in f and "can't be downloaded" in f for f in failures)
     assert any("Argo CD chart's releases: no release of the argo-cd chart" in f for f in failures)
+
+
+def chart_world():
+    """Upstream with a newer chart (10.12.0) than the pinned one, and one in between (10.11.7)."""
+    return world(chart_tags=("argo-cd-10.11.6", "argo-cd-10.11.7", "argo-cd-10.12.0"),
+                 charts={"10.11.6": CHART, "10.11.7": H["b"], "10.12.0": H["c"]})
+
+
+def test_the_chart_is_kept_unless_asked_for():
+    http = chart_world()
+    built = ukc.build(upstream(http), pinned())
+    assert built["k3s_argocd_chart"] == pinned()["k3s_argocd_chart"]
+    assert not any("argo" in url for _method, url, _headers in http.calls)
+
+
+def test_a_chosen_chart_version_is_pinned():
+    built = ukc.build(upstream(chart_world()), pinned(), "10.11.7")
+    assert built["k3s_argocd_chart"] == {"version": "10.11.7", "app_version": "v3.5.6",
+                                         "url": ukc.chart_url("10.11.7"), "sha256": H["b"]}
+
+
+@pytest.mark.parametrize("version", ["v10.11.7", "10.11", "10.11.7-rc.1", "10.11.7\n", "latest", "../10.11.7", ""])
+def test_a_malformed_chart_version_is_refused_before_anything_is_downloaded(version):
+    http = chart_world()
+    with pytest.raises(ukc.CatalogError, match="isn't a chart version"):
+        ukc.build(upstream(http), pinned(), version)
+    assert http.calls == []
+
+
+def test_an_unknown_badly_signed_or_missing_chart_is_refused():
+    with pytest.raises(ukc.CatalogError, match="HTTP 404"):
+        ukc.build(upstream(chart_world()), pinned(), "10.99.0")
+    http = chart_world()
+    http.answers[f"{ukc.chart_url('10.11.7')}.prov"] = (b"bad", {})
+    with pytest.raises(ukc.CatalogError, match="bad or isn't by a pinned key"):
+        ukc.build(upstream(http), pinned(), "10.11.7")
+    http = chart_world()
+    del http.answers[("HEAD", ukc.chart_url("10.11.7"))]
+    with pytest.raises(ukc.CatalogError, match="can't be downloaded"):
+        ukc.build(upstream(http), pinned(), "10.11.7")
+
+
+def test_main_pins_the_chart_asked_for_and_leaves_the_catalog_alone_when_refused(tmp_path, capsys):
+    catalog = tmp_path / "catalog.yml"
+    catalog.write_text(ukc.render(pinned()), encoding="utf-8")
+    for version in ("10.99.0", "v10.11.7", ""):
+        assert ukc.main(["--catalog", str(catalog), f"--chart={version}"], upstream(chart_world())) == 1
+        assert catalog.read_text(encoding="utf-8") == ukc.render(pinned())
+    assert ukc.main(["--catalog", str(catalog), "--chart=10.11.7"], upstream(chart_world())) == 0
+    assert ukc.read_catalog(catalog.read_text(encoding="utf-8"))["k3s_argocd_chart"]["version"] == "10.11.7"
+    with pytest.raises(SystemExit):
+        ukc.main(["--check", "--chart=10.11.7", "--catalog", str(catalog)], upstream(chart_world()))
+    assert "can't be used with --check" in capsys.readouterr().err
+
+
+def test_the_report_says_how_the_chart_is_chosen():
+    text = ukc.report([], ["Argo CD chart `10.12.0`"])
+    assert "keeps the pinned Argo CD chart" in text and "CHART=<version>" in text and "CHART=newest" in text
 
 
 @pytest.mark.parametrize(("answer", "message"), [

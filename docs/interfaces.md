@@ -476,7 +476,7 @@ node at a time. Set the new release in the cluster's `group_vars` and run it; `-
 
 - **Checks first, on every member,** as for an install, and then that it already runs k3s and that
   `k8s_version` is the same release, a newer patch or k3s build of its minor release, or the next minor
-  (`v1.36.5+k3s1` → `v1.37.1+k3s1`). Going back to an older release, or skipping a minor, is refused before
+  (`v1.36.6+k3s1` → `v1.37.2+k3s1`). Going back to an older release, or skipping a minor, is refused before
   anything changes: go through the catalog's releases of each minor in turn.
 - **The lock:** the run creates the ConfigMap `kube-system/usas-upgrade-lock` (its release and start time); the
   API refuses a second one, so a second run of the same cluster stops before it changes anything, naming the
@@ -587,7 +587,7 @@ group written under `all` instead of `servers` stays there. The Run page runs `k
 | `make test-updates` | none | none | The updates playbook's integration tests (`OS=debian-12` or `OS=ubuntu-24.04` picks the release). |
 | `make catalog` | none (`tools/update_os_catalog.py`) | none | For maintainers: pin the newest build of every supported release in the OS catalog, checking the vendors' signatures (needs `gpgv`). Writes `roles/os_catalog/vars/catalog.yml` only. |
 | `make catalog-check` | none (`tools/update_os_catalog.py --check`) | none | Check every image the catalog pins against the vendors again (signature, checksum, still downloadable) and list newer builds. Exit code 1 if a pin fails. |
-| `make k3s-catalog` | none (`tools/update_k3s_catalog.py`) | none | For maintainers: add the newest patch release of k3s' two newest minor lines to the k3s catalog, with the checksums k3s publishes, pin the newest kube-vip and cloud provider images by digest, and the newest Helm and Argo CD chart by the checksums in their signed files (checked with `gpgv` against the keys in `tools/k3s-catalog-keys/`). Keeps the k3s releases already pinned. Writes `roles/k3s/vars/catalog.yml` only. |
+| `make k3s-catalog` | none (`tools/update_k3s_catalog.py`) | none | For maintainers: add the newest patch release of k3s' two newest minor lines to the k3s catalog, with the checksums k3s publishes, pin the newest kube-vip and cloud provider images by digest, and the newest Helm by the checksums in its signed files (checked with `gpgv` against the keys in `tools/k3s-catalog-keys/`). Keeps the k3s releases and the Argo CD chart already pinned; `CHART=<version>` or `CHART=newest` pins another chart, by the checksum in its signed provenance file. Writes `roles/k3s/vars/catalog.yml` only. |
 | `make k3s-catalog-check` | none (`tools/update_k3s_catalog.py --check`) | none | Check every pin in the k3s catalog against upstream again (checksum, signature where upstream signs, still downloadable, digest) and list newer releases. Exit code 1 if a pin fails. |
 | `make deps`, `make lint`, `make syntax`, `make catalog-test` | none | none | Development and setup (see [CONTRIBUTING.md](../CONTRIBUTING.md)). |
 
