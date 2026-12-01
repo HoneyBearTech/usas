@@ -28,7 +28,7 @@ What you need:
 git clone https://github.com/HoneyBearTech/usas.git && cd usas
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements-ci.txt   # the exact, hash-pinned versions CI uses
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml --upgrade
 make lint        # yamllint ., ansible-lint and ruff check
 make syntax      # syntax-check playbooks/site.yml against inventory/hosts.example.yml
 make test        # integration tests against containers and a mock Proxmox API (docs/testing.md)
@@ -39,7 +39,9 @@ make smoke       # build the image and smoke-test it (needs Docker)
 ```
 
 `make deps` installs the same packages from the version ranges in `requirements.txt`,
-`requirements-dev.txt` and `requirements-webui.in` instead of the hash-pinned set.
+`requirements-dev.txt` and `requirements-webui.in` instead of the hash-pinned set. The collections in
+`requirements.yml` are exact versions either way, and Renovate's pull requests move them (a change to that file
+runs the full tests).
 
 Dependencies come only from `requirements.txt`, `requirements-dev.txt`, `requirements-webui.in` and
 `requirements.yml` (CI and the image install the hash-pinned `requirements-ci.txt` and

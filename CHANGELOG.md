@@ -64,6 +64,11 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Changed
 
+- **Ansible collections are pinned to exact versions** in `requirements.yml` (`community.proxmox` 2.1.0,
+  `community.general` 12.6.8, `ansible.posix` 2.2.2, the ones CI tests with) instead of ranges, so every install gets
+  the same tested versions. `make deps` replaces a collection whose version differs, Renovate proposes each new
+  version as its own pull request, and the release notes' "Tested with" section fails if an installed collection
+  differs from its pin.
 - **CI:** the jobs restore the Ansible collections from a cache kept for a week (keyed on `requirements.yml`)
   instead of downloading them from Galaxy on every run, which took between 17 seconds and almost 2 minutes a job.
 - **CI:** the playbooks integration tests (`tests/run.sh`) run in three parts on their own runners, installer and

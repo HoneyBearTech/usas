@@ -243,7 +243,7 @@ You need:
 
 | Command | What it does |
 | --- | --- |
-| `make deps` | Install the Python packages (`requirements.txt`, `requirements-dev.txt`, `requirements-webui.in`) and the Ansible collections (`requirements.yml`). |
+| `make deps` | Install the Python packages (`requirements.txt`, `requirements-dev.txt`, `requirements-webui.in`) and the Ansible collections at the exact versions `requirements.yml` pins. |
 | `make lint` | `yamllint .`, `ansible-lint` and `ruff check`. |
 | `make syntax` | Syntax-check every playbook against the example inventory. |
 | `make test` | Run the integration tests against containers and a mock Proxmox API (needs Docker; see [docs/testing.md](docs/testing.md)). |

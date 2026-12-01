@@ -36,6 +36,10 @@ the Vault opens with `ansible-vault view inventory/group_vars/all/vault.yml`.
    . .venv/bin/activate && make deps
    ```
 
+   `make deps` leaves the collections at exactly the versions `requirements.yml` pins, newer or older than the ones
+   you had. If you install the collections without it, run `ansible-galaxy collection install -r requirements.yml
+   --upgrade`.
+
 3. Compare your inventory with the new `inventory/hosts.example.yml` and the roles' `defaults/main.yml`
    for new or renamed variables.
 4. Preview what the new baseline would change on one server, apply it there, then everywhere:

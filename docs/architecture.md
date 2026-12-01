@@ -216,7 +216,7 @@ the app's lock file and builds the app; only the built files and the licences of
 The other two are from `python:3.14-slim` (pinned by digest; Python 3.14 is the newest that ansible-core
 2.20 supports); the runtime image carries no pip, Node or npm: the second installs the hash-pinned
 `requirements-webui.txt` (wheels only) into a virtual environment and the collections from
-`requirements.yml`; the third adds `openssh-client` and `tzdata`, the security updates published since the
+`requirements.yml` (exact versions); the third adds `openssh-client` and `tzdata`, the security updates published since the
 base image, the playbooks, roles and web UI, and runs as UID 10001 with everything it writes in `/data`.
 Release builds are multi-architecture (`linux/amd64`, `linux/arm64`).
 

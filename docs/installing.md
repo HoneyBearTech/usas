@@ -53,9 +53,12 @@ make deps
 `make deps` installs `requirements.txt` (ansible-core, proxmoxer, requests, passlib) and
 `requirements-dev.txt` (ansible-lint, yamllint) with pip, and the collections in `requirements.yml`
 (`community.proxmox`, `community.general`, `ansible.posix`) with `ansible-galaxy` into `collections/`.
-Both files allow a range of versions; the release notes of each release list the exact ansible-core and
-collection versions its checks ran with, and `ansible --version` and `ansible-galaxy collection list` show
-the ones you have.
+`requirements.txt` allows a range of versions; `requirements.yml` pins each collection to one exact version,
+the one the release was tested with, and `make deps` replaces a collection you already have if its version
+differs. The release notes of each release list the exact ansible-core and collection versions its checks ran
+with, and `ansible --version` and `ansible-galaxy collection list` show the ones you have. If you installed
+the collections yourself instead of with `make deps`, `ansible-galaxy collection install -r requirements.yml
+--upgrade` replaces any whose version differs from the pin.
 
 ## 2. Create the Proxmox API token
 
