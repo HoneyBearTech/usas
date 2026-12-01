@@ -1,8 +1,11 @@
 ---
+# Exact versions: the ones CI tests with, so every install (CI, the release, the container image, `make deps`) gets
+# the same collections. Renovate proposes each new version as its own pull request; merging one is what moves a pin.
+# tests/tools/test_requirements_pins.py fails on a range, a missing version or a duplicate.
 collections:
   - name: community.proxmox
-    version: ">=1.6.0,<3.0.0"  # 1.6.0 adds api_timeout
+    version: "2.1.0"
   - name: community.general
-    version: ">=10.0.0,<13.0.0"
+    version: "12.6.8"
   - name: ansible.posix
-    version: ">=2.0.0,<3.0.0"
+    version: "2.2.2"
