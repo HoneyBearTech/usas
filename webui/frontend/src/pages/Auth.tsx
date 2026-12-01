@@ -233,8 +233,8 @@ function TextField({ name, label, help, error, ...input }: InputHTMLAttributes<H
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <input id={id} name={name} aria-describedby={described || undefined} aria-invalid={error ? true : undefined}
-             {...input} />
+      <input id={id} name={name} type="text" aria-describedby={described || undefined}
+             aria-invalid={error ? true : undefined} {...input} />
       {help ? <p className="help" id={`${id}-help`}>{help}</p> : null}
       {error ? (
         <p className="error" id={`${id}-error`}>

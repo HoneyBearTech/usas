@@ -1220,6 +1220,19 @@ td a {
   margin: 0 0 var(--space-3);
 }
 
+/* The jump to the run panel: only on a phone, where the panel comes after every VM card (see the media query). */
+.run-jump {
+  display: none;
+}
+
+#vm-run-heading {
+  scroll-margin-top: 6rem;
+}
+
+#vm-run-heading:focus {
+  outline: none;
+}
+
 /* What guests report can be one long word: it wraps rather than widening the page. */
 .vm-part,
 .review td,
@@ -1807,6 +1820,20 @@ pre.log .line::before {
 @media (max-width: 40rem) {
   .fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .run-jump {
+    display: block;
+    position: sticky;
+    bottom: max(var(--space-3), env(safe-area-inset-bottom, 0px));
+    z-index: 5;
+    margin-block: var(--space-4);
+  }
+
+  .run-jump .button {
+    width: 100%;
+    justify-content: center;
+    box-shadow: var(--shadow-pop);
   }
 
   .card-body {

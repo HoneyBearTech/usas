@@ -257,6 +257,9 @@ describe("the account page", () => {
     expect(screen.getByRole("heading", { level: 2, name: /Passkeys/ }).textContent).toContain("2");
     checkStructure(document.body, "/account");
     await checkAxe("/account");
+    // Every field is one the input styles match: an input with no type got the browser's own look.
+    expect((screen.getByLabelText("Name") as HTMLInputElement).getAttribute("type")).toBe("text");
+    expect(document.querySelectorAll("input:not([type])")).toHaveLength(0);
   });
 
   it("adds a passkey", async () => {

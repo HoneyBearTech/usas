@@ -546,7 +546,7 @@ export function VmRun({ vms, dropped, info, fetched, refresh }: {
       <section className="card" aria-labelledby="vm-run-heading">
         <form noValidate onSubmit={review}>
           <div className="card-body">
-            <h2 id="vm-run-heading">
+            <h2 id="vm-run-heading" tabIndex={-1}>
               {updates ? "Update" : "Run the baseline on"} {plural(vms.length, "selected VM", "selected VMs")}
             </h2>
             <p className="lead">
