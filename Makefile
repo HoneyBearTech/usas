@@ -12,9 +12,9 @@ CLUSTER_ARG := $(if $(CLUSTER_INVENTORY),-i $(CLUSTER_INVENTORY),)
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-deps: ## Install Python deps (including the web UI's) and Ansible collections
+deps: ## Install Python deps (including the web UI's) and the Ansible collections at the exact versions requirements.yml pins
 	pip install -r requirements.txt -r requirements-dev.txt -r requirements-webui.in
-	ansible-galaxy collection install -r requirements.yml
+	ansible-galaxy collection install -r requirements.yml --upgrade
 
 app: ## Install the web UI app's packages (npm ci) and build it into webui/usas_web/static/app
 	cd webui/frontend && npm ci --ignore-scripts && npm run build
@@ -55,7 +55,7 @@ k3s-catalog: ## Add k3s' newest patch releases and the newest kube-vip images an
 k3s-catalog-check: ## Check every pin in the k3s catalog against upstream again, and list newer releases
 	python3 tools/update_k3s_catalog.py --check
 
-catalog-test: ## Unit tests for tools/update_os_catalog.py and tools/update_k3s_catalog.py, offline (needs gpg; pytest from requirements-dev.txt)
+catalog-test: ## Unit tests for tools/ and the checks on requirements.yml and scripts/tested-versions.sh, offline (needs gpg; pytest from requirements-dev.txt)
 	python3 -m pytest tests/tools -p no:cacheprovider --cov=tools --cov-report=term-missing --cov-fail-under=80
 
 fuzz: ## Atheris fuzz targets, FUZZ_SECONDS each (Linux x86-64; needs requirements-fuzz.txt)
