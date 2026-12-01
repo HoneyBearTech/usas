@@ -61,7 +61,7 @@ cleanup() {
 trap cleanup EXIT
 step() { printf '\n=== %s: %s\n' "$OS" "$*"; }
 
-for tool in qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ssh-keyscan python3 ansible-playbook openssl; do
+for tool in qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ssh-keyscan python3 ansible ansible-playbook openssl; do
   command -v "$tool" >/dev/null || { echo "ERROR: $tool is missing" >&2; exit 1; }
 done
 [ -r "$OVMF_CODE" ] && [ -r "$OVMF_VARS" ] || { echo "ERROR: no OVMF Secure Boot firmware at $OVMF_CODE" >&2; exit 1; }
@@ -91,9 +91,7 @@ cool_down() { sleep 31; }
 wait_for_login() {
   local out
   for login_tries in $(seq 1 12); do
-    # TEMPORARY: try 1 counts as failed without connecting, to show the retry output in CI. Revert this commit.
-    if (( login_tries == 1 )); then out="TEMPORARY: the first try is forced to fail"
-    elif out="$(ansible "${INV[@]}" srv-01 -m ansible.builtin.ping 2>&1)"; then return 0; fi
+    if out="$(ansible "${INV[@]}" srv-01 -m ansible.builtin.ping 2>&1)"; then return 0; fi
     printf 'login try %s of 12 failed:\n%s\n' "$login_tries" "$out"
     if (( login_tries < 12 )); then sleep 10; fi
   done
