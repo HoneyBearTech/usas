@@ -353,7 +353,7 @@ function PasskeysCard() {
 
   const title = (
     <h2 id="passkeys-heading" tabIndex={-1} ref={heading} className="section-title">
-      Passkeys {data ? <span className="count">{data.passkeys.length}</span> : null}
+      Passkeys {data?.passkeys.length ? <span className="count">{data.passkeys.length}</span> : null}
     </h2>
   );
   if (!data) return <section className="stack" aria-labelledby="passkeys-heading">{title}<Loading error={page.error} /></section>;

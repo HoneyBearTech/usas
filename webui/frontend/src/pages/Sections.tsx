@@ -121,6 +121,12 @@ function ClusterFacts({ cluster }: { cluster: Cluster }) {
             No test yet. <strong>Test the connection</strong> to pick the node and the ISO storage from lists.
           </p>
         )}
+        {cluster?.import_storages?.length ? (
+          <p className="help">
+            <strong>Import</strong>: the storage also allows Import content, where cloud images go for servers
+            installed from one.
+          </p>
+        ) : null}
         <p className="help">A test saves nothing. Test again after adding a node or a storage.</p>
       </div>
     </aside>

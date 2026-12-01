@@ -96,7 +96,7 @@ export function HostResults({ runId, initial, targets, running, check }: {
                           <summary>{plural(r.failed_tasks.length, "failed task", "failed tasks")}</summary>
                           <ul className="plain-list">
                             {r.failed_tasks.map((f, i) => (
-                              <li key={i}><strong>{f.task}</strong>{f.message ? `: ${f.message}` : ""}</li>
+                              <li key={i}><span><strong>{f.task}</strong>{f.message ? `: ${f.message}` : ""}</span></li>
                             ))}
                           </ul>
                         </details>

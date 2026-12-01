@@ -76,6 +76,8 @@ describe("the router", () => {
     expect(document.activeElement?.id).toBe("page-title");
     expect(within(nav).getByText("Servers").closest("a")?.getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByText("Overview").closest("a")?.getAttribute("aria-current")).toBeNull();
+    // The overview stands alone at the top, with no group heading of its own.
+    expect([...nav.querySelectorAll(".nav-group")].map((e) => e.textContent)).toEqual(["Set up", "Playbooks"]);
     act(() => {
       window.history.back();
     });

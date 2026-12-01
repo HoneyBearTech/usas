@@ -1457,6 +1457,7 @@ def test_vms_explains_a_forbidden_agent(ui, monkeypatch, version, words):
     fake_pve(monkeypatch, version=version, agent_status=403)
     data = get(ui, "/api/vms").json()
     assert data["forbidden"] == 1 and len(data["notes"]) == 1 and words in data["notes"][0]["message"]
+    assert "of 1 VM for" in data["notes"][0]["message"]
 
 
 def test_vms_without_tls_verification_says_so(ui, monkeypatch):
