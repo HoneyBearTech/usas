@@ -1083,13 +1083,27 @@ caption {
 
 th {
   text-align: left;
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+/* Column headings are labels. A row heading is data, such as a host name, and keeps its case. */
+thead th {
   font: 600 var(--text-xs) / 1.3 var(--font-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
-  padding: var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
+}
+
+tbody th {
+  font-weight: 600;
+  color: var(--text);
+  vertical-align: middle;
+}
+
+tbody tr:last-child th {
+  border-bottom: 0;
 }
 
 td {
@@ -1156,6 +1170,18 @@ td a {
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
 }
 
+/* The VMs table has nine columns: its page drops the reading width so the address and playbook columns stay
+   in view on a laptop instead of behind a sideways scroll. */
+.content:has(table.vms) > main,
+.content:has(table.vms) > footer {
+  max-width: 110rem;
+}
+
+.vms td,
+.vms th {
+  padding-inline: var(--space-3);
+}
+
 .vms td,
 .vms tbody th {
   vertical-align: top;
@@ -1163,24 +1189,21 @@ td a {
 
 .vms tbody th {
   font: 600 var(--text-base) / var(--leading-tight) var(--font-sans);
-  letter-spacing: normal;
-  text-transform: none;
-  color: var(--text);
   white-space: normal;
-  padding: var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--line);
-}
-
-.vms tbody tr:last-child th {
-  border-bottom: 0;
-}
-
-.vms tbody th {
-  min-width: 10rem;
+  min-width: 8rem;
 }
 
 .vms .reason {
-  min-width: 16rem;
+  min-width: 11rem;
+}
+
+/* "1.5 GiB of 4 GiB" may break after the amount, which keeps the usage columns narrow on a laptop. */
+.vms .usage {
+  min-width: 6rem;
+}
+
+.vms .usage-text {
+  white-space: normal;
 }
 
 .vms .select-cell {
@@ -1344,6 +1367,10 @@ meter::-moz-meter-bar {
 }
 
 /* --- Overview ---------------------------------------------------------------------------------------------- */
+
+.steps-done[open] > .steps {
+  margin-top: var(--space-4);
+}
 
 .steps {
   list-style: none;
@@ -1807,7 +1834,8 @@ pre.log .line::before {
   table.stacked tbody,
   table.stacked tr,
   table.stacked td,
-  table.stacked tbody th {
+  table.stacked tbody th,
+  table.stacked caption {
     display: block;
   }
 

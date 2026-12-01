@@ -45,6 +45,20 @@ describe("the overview", () => {
     expect(document.querySelector('.nav a[href="/servers"]')?.textContent).toBe("Servers (done)");
   });
 
+  it("puts the runs first and folds the steps away once every step is done", async () => {
+    const steps = fixtures.overview.steps.map((s) => ({ ...s, done: true }));
+    new FakeApi({ "GET /api/overview": () => reply(200, { ...fixtures.overview, steps }) });
+    renderAt("/");
+    await loaded();
+    const folded = document.querySelector("details.steps-done") as HTMLDetailsElement;
+    expect(folded.open).toBe(false);
+    expect(within(folded).getByText(`Setup steps: all ${steps.length} done`)).toBeTruthy();
+    // The runs come before the folded steps.
+    const recent = screen.getByRole("heading", { name: "Recent runs" });
+    expect(recent.compareDocumentPosition(folded) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/of 5 done/)).toBeNull();
+  });
+
   it("says when there are no runs, and when the server fails", async () => {
     const api = new FakeApi({ "GET /api/overview": () => ({ ...fixtures.overview, runs: [], current_run: null, node: "" }) });
     renderAt("/");

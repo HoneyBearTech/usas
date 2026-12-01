@@ -43,6 +43,22 @@ export function RunsTable({ runs, caption }: { runs: Run[]; caption: string }) {
   );
 }
 
+function StepList({ steps, next }: { steps: OverviewData["steps"]; next: number }) {
+  return (
+    <ol className="steps">
+      {steps.map((step, i) => (
+        <li key={step.label} className={`card step${i === next ? " next" : ""}`}>
+          <div className="step-top">
+            <span className="step-number" aria-hidden="true">{i + 1}</span>
+            <DoneBadge done={step.done} />
+          </div>
+          <Link href={step.href}>{step.label}</Link>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function Overview() {
   const { data, error } = useData<OverviewData>("/api/overview");
   const done = data ? data.steps.filter((s) => s.done).length : 0;
@@ -59,22 +75,14 @@ export function Overview() {
       </p>
       {!data ? <Loading error={error} /> : (
         <>
-          <section className="stack" aria-labelledby="steps-heading">
-            <h2 className="section-title" id="steps-heading">
-              Steps <span className="count">{done} of {data.steps.length} done</span>
-            </h2>
-            <ol className="steps">
-              {data.steps.map((step, i) => (
-                <li key={step.label} className={`card step${i === next ? " next" : ""}`}>
-                  <div className="step-top">
-                    <span className="step-number" aria-hidden="true">{i + 1}</span>
-                    <DoneBadge done={step.done} />
-                  </div>
-                  <Link href={step.href}>{step.label}</Link>
-                </li>
-              ))}
-            </ol>
-          </section>
+          {next === -1 ? null : (
+            <section className="stack" aria-labelledby="steps-heading">
+              <h2 className="section-title" id="steps-heading">
+                Steps <span className="count">{done} of {data.steps.length} done</span>
+              </h2>
+              <StepList steps={data.steps} next={next} />
+            </section>
+          )}
           <section className="stack" aria-labelledby="recent-heading">
             <h2 id="recent-heading">Recent runs</h2>
             {data.current_run ? (
@@ -87,6 +95,13 @@ export function Overview() {
               <p className="lead">No runs yet.</p>
             )}
           </section>
+          {next === -1 ? (
+            // Every step is done: the runs come first, and the steps fold away below them.
+            <details className="steps-done">
+              <summary>Setup steps: all {data.steps.length} done</summary>
+              <StepList steps={data.steps} next={next} />
+            </details>
+          ) : null}
         </>
       )}
     </>

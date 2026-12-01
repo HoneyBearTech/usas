@@ -26,6 +26,16 @@ export const location_ = {
   },
 };
 
+// The message for an answer that isn't JSON. A server error's own text ("Internal Server Error") gives neither
+// the cause nor what to do, so it says where the cause is.
+export function plainError(status: number, text: string): string {
+  if (status >= 500) {
+    return `The web UI hit an error it didn't expect (${status}), so this didn't happen. ` +
+      "Its log has the cause: run docker logs usas (or look at the window start.ps1 opened).";
+  }
+  return text.trim() || `The server answered ${status}.`;
+}
+
 async function call<T>(method: string, path: string, body?: FormData): Promise<Reply<T>> {
   const headers: Record<string, string> = { Accept: "application/json", "X-USAS-Page": window.location.pathname };
   if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
@@ -40,7 +50,7 @@ async function call<T>(method: string, path: string, body?: FormData): Promise<R
   try {
     data = JSON.parse(text) as T;
   } catch {
-    data = { error: text.trim() || `The server answered ${response.status}.` } as T;
+    data = { error: plainError(response.status, text) } as T;
   }
   const redirect = (data as { redirect?: string }).redirect;
   if (response.status === 401 && redirect) {

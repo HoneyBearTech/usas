@@ -213,7 +213,9 @@ describe("the API client", () => {
     expect(r.ok).toBe(false);
     expect((r.data as { error: string }).error).toBe("Cross-site request refused.");
     window.fetch = (() => Promise.resolve(new Response("", { status: 500 }))) as typeof fetch;
-    expect(((await get("/x")).data as { error: string }).error).toBe("The server answered 500.");
+    // A server error's own text ("Internal Server Error") gives no cause: the message says where to find it.
+    window.fetch = (() => Promise.resolve(new Response("Internal Server Error", { status: 500 }))) as typeof fetch;
+    expect(((await get("/x")).data as { error: string }).error).toMatch(/error it didn't expect \(500\).*docker logs usas/);
   });
 
   it("sends the button that submitted a form", () => {
