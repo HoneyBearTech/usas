@@ -38,7 +38,16 @@ for its last push.
 ## The integration tests
 
 `tests/run.sh` runs the real playbooks, unchanged, against stand-ins for the systems they talk to. Nothing
-leaves the machine except the container image builds:
+leaves the machine except the container image builds.
+
+It has three parts, which CI runs on three runners at once: `installer` (build-installer, provision-vms and
+prepare-node), `baseline` (the baseline's runs, keys, SSH and sudo) and `options` (the optional hardening,
+notifications and time sources, Docker's published ports, the Kubernetes node profile and sudo-rs). The two
+baseline parts first provision srv-01 and srv-dhcp, and `options` first applies the baseline on port 2222 with
+passwordless sudo, as `baseline` leaves the server. `make test` runs all three in turn and then checks the task
+coverage; `make test PART=baseline` runs one. In CI each part keeps its coverage records and the
+"Integration tests (playbooks, task coverage)" job checks the three together (`tests/run.sh coverage FILE...`).
+
 
 | Real system | Stand-in |
 | --- | --- |
@@ -632,7 +641,8 @@ chromium`), and ports 18106, 18180 and 18181 (`make webui-browser`; `APP_PORT`, 
 
 - A new behaviour in a role: add the check to the matching `tests/verify-*.yml` playbook (what should
   happen), and to `tests/run.sh` if it needs its own run, for example with `-e` variables or a `play_fails`
-  step for what should be refused.
+  step for what should be refused. Put the step in the part (`if part installer; then` ... `fi` and so on) whose
+  server state it needs; a step that needs a state no part sets up yet goes in its part's opening step too.
 - A new Proxmox API call: add it to `tests/mock_pve.py`, which answers anything it doesn't know with HTTP
   501, so a missing call fails the test rather than passing silently.
 - A new or changed role variable that the web UI shows: add or change its field in

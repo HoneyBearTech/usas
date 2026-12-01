@@ -28,8 +28,8 @@ syntax: ## Syntax-check every playbook against the example inventory
 	ansible-playbook -i inventory/hosts.example.yml --syntax-check playbooks/site.yml playbooks/prepare-node.yml \
 	  playbooks/updates.yml playbooks/kubernetes.yml
 
-test: ## Integration tests against containers and a mock Proxmox API (needs Docker)
-	tests/run.sh
+test: ## Integration tests against containers and a mock Proxmox API (needs Docker; PART=installer, baseline or options runs one part)
+	USAS_PART=$(PART) tests/run.sh
 
 test-updates: ## Integration tests of the updates playbook (needs Docker; OS=debian-12, rocky-9, ... picks the release)
 	tests/updates.sh
