@@ -61,7 +61,7 @@ cleanup() {
 trap cleanup EXIT
 step() { printf '\n=== %s: %s\n' "$OS" "$*"; }
 
-for tool in qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ssh-keyscan python3 ansible-playbook openssl; do
+for tool in qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ssh-keyscan python3 ansible ansible-playbook openssl; do
   command -v "$tool" >/dev/null || { echo "ERROR: $tool is missing" >&2; exit 1; }
 done
 [ -r "$OVMF_CODE" ] && [ -r "$OVMF_VARS" ] || { echo "ERROR: no OVMF Secure Boot firmware at $OVMF_CODE" >&2; exit 1; }
