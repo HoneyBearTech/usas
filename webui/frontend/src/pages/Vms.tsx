@@ -217,7 +217,12 @@ function Usage({ id, label, value, max, text }: { id: string; label: string; val
   return (
     <span className="usage">
       <meter id={id} min={0} max={max} value={Math.min(value, max)} aria-label={label} />
-      <span className="usage-text">{text}</span>
+      {/* Breaks only before "of", never inside an amount. */}
+      <span className="usage-text">
+        {text.split(" of ").map((part, i) => (
+          <span key={part}>{i ? " " : null}<span className="nowrap">{i ? `of ${part}` : part}</span></span>
+        ))}
+      </span>
     </span>
   );
 }

@@ -35,6 +35,11 @@ afterEach(() => {
   Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
 });
 
+// The usage text, which may break before "of" and so spans several elements.
+function usage(text: string) {
+  return (_: string, el: Element | null) => el?.className === "usage-text" && el.textContent === text;
+}
+
 describe("the VMs page", () => {
   it("lists every VM with its status, use, address and support", async () => {
     new FakeApi();
@@ -50,9 +55,9 @@ describe("the VMs page", () => {
     const cpu = web.getByLabelText("CPU use of web-01") as HTMLMeterElement;
     expect(cpu.tagName).toBe("METER");
     expect(cpu.value).toBeCloseTo(0.12);
-    expect(web.getByText("12 % of 4 vCPUs")).toBeTruthy();
+    expect(web.getByText(usage("12 % of 4 vCPUs"))).toBeTruthy();
     expect((web.getByLabelText("Memory use of web-01") as HTMLMeterElement).max).toBe(4294967296);
-    expect(web.getByText("1.5 GiB of 4 GiB")).toBeTruthy();
+    expect(web.getByText(usage("1.5 GiB of 4 GiB"))).toBeTruthy();
     expect(web.getByText("10.0.0.21")).toBeTruthy();
     expect(web.getByText("from the guest agent")).toBeTruthy();
     expect(web.getByText("Also 192.168.50.21")).toBeTruthy();

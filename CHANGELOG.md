@@ -49,9 +49,19 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   "DebuginfoInstall ... is a built-in class" once dnf-plugins-core is installed. Two of its plugins (copr and
   debuginfo-install) can fail to load in a way that breaks dnf's next transaction; the playbooks now leave
   them out of their own dnf runs. dnf on the command line is unchanged.
+- **Web UI:** host and node names in the run results, the Run page's ISO table, Updates and the VM run page
+  keep their case; the table heading style had turned them into capitals (`SRV-01`).
+- **Web UI:** on the VMs page the table uses the width of the window, so the address and playbook columns are in
+  view on a laptop screen instead of behind a sideways scroll.
+- **Web UI:** a server error that comes back as plain text no longer shows as a bare "Internal Server Error": the
+  message says it wasn't done and that the container's log (`docker logs usas`) has the cause.
+- **Web UI:** on a phone, a table's title (such as "The last runs, newest first") spans the card instead of
+  wrapping one word per line.
 
 ### Changed
 
+- **Web UI:** once every setup step is done, the overview shows the recent runs first and folds the steps into a
+  "Setup steps: all 5 done" line below them.
 - **Dependency updates:** Renovate (`renovate.json`) proposes them in place of Dependabot, moving the pins in
   `requirements-ci.txt` and `requirements-webui.txt` (never the hand-set floors in `requirements.txt`,
   `requirements-dev.txt` or the `.in` files), with the same
