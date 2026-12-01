@@ -64,6 +64,10 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Changed
 
+- **CI:** the playbooks integration tests (`tests/run.sh`) run in three parts on their own runners, installer and
+  provisioning, the baseline, and the baseline's options, so the longest job takes about 20 minutes instead of
+  45. A new job checks the three parts' task coverage together (still at least 80%). `make test` still runs
+  everything; `make test PART=baseline` runs one part.
 - **CI:** a new push to a pull request cancels the CI, CodeQL and fuzzing runs still going for its last push. A
   pull request that changes only the web UI, the docs, the fuzz targets or other files the integration suites
   never read skips the OS matrix (the required "Integration tests" check passes with the suites skipped); pushes

@@ -3,10 +3,40 @@
 # checks that a second run changes nothing, and reports task coverage. Needs Docker (privileged containers,
 # for systemd), Python with requirements-ci.txt (or requirements.txt + requirements-dev.txt) and the Ansible
 # collections. Run it with `make test`. See docs/testing.md.
+#
+# USAS_PART runs one part, as CI does on three runners: installer (build-installer, provision-vms and
+# prepare-node), baseline (the baseline's runs, keys, SSH and sudo) or options (its optional settings, Docker's
+# published ports, the Kubernetes node profile). The baseline parts first provision the servers they log in to.
+# Unset or "all" runs every part in turn, then checks the task coverage. USAS_COVERAGE_OUT keeps the part's
+# coverage records; `tests/run.sh coverage FILE...` checks the coverage of several parts' records together.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+# The updates and k3s roles have their own suites and figures (tests/updates.sh, tests/kubernetes.sh).
+# Ubuntu only here: the RHEL family's task files are tests/baseline.sh's.
+check_coverage() {
+  python3 tests/coverage.py "$1" --min "${MIN_COVERAGE:-80}" --skip-roles updates,k3s \
+    --skip-files '*/RedHat.yml,roles/common/tasks/epel.yml,roles/kubernetes_node/tasks/selinux.yml'
+}
+
+if [ "${1:-}" = coverage ]; then
+  shift
+  [ "$#" -gt 0 ] || { echo "usage: tests/run.sh coverage RECORDS_FILE..." >&2; exit 2; }
+  merged="$(mktemp)"
+  trap 'rm -f "$merged"' EXIT
+  cat "$@" >"$merged"
+  check_coverage "$merged"
+  exit
+fi
+
+PART="${USAS_PART:-all}"
+case "$PART" in
+  all | installer | baseline | options) ;;
+  *) echo "ERROR: USAS_PART must be all, installer, baseline or options, not '$PART'" >&2; exit 2 ;;
+esac
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/usas-test.XXXXXX")"
 export TEST_TMP
@@ -27,7 +57,6 @@ PVE2=usas-test-pve2
 SRV=usas-test-srv
 # The cluster's shared ISO storage (synology-nfs): one volume both node containers mount at its folder.
 NFS=usas-test-nfs
-MIN_COVERAGE="${MIN_COVERAGE:-80}"
 mock_pid=""
 last_log=""
 
@@ -223,6 +252,7 @@ for node in "$PVE" "$PVE2"; do
   docker cp "$TEST_TMP/cloud/." "$node":/srv/ubuntu/cloud/
 done
 
+if part installer; then
 step "build-installer: local ISO storage, so each server's ISO is remastered on its node (26.04 and 24.04)"
 play_says 'local on pve-test-2: built by pve-test-2 (ubuntu-24.04.5-live-server-amd64.iso)' playbooks/build-installer.yml
 grep -q 'local on pve-test: built by pve-test (ubuntu-26.04.1-live-server-amd64.iso)' "$last_log"
@@ -565,7 +595,17 @@ play tests/verify-node-user.yml
 # usb-iso allows ISO images on pve-test (so the API check passes), but prepare-node.yml didn't record it.
 play_fails "doesn't name a folder for storage 'usb-iso'" playbooks/build-installer.yml --limit srv-01,pve-test \
   -e pve_ssh_user=usas-build -e pve_iso_storage=usb-iso
+fi
 
+# On its own runner, a baseline part needs what the installer part leaves: srv-01's host key in known_hosts (the
+# provisioning role adds it) and srv-dhcp's VM, whose guest agent reports its address.
+if [ "$PART" = baseline ] || [ "$PART" = options ]; then
+  step "Provisioning srv-01 and srv-dhcp for the baseline steps"
+  play playbooks/build-installer.yml --limit srv-01,srv-dhcp,pve-test
+  play playbooks/provision-vms.yml --limit srv-01,srv-dhcp
+fi
+
+if part baseline; then
 step "baseline: check mode on the fresh server fails nothing and changes nothing"
 # Before the first run UFW and Fail2Ban aren't installed and nothing limits SSH connections.
 play playbooks/baseline.yml --limit srv-01 --check --diff
@@ -670,7 +710,18 @@ play_fails "couldn't use sudo afterwards" playbooks/baseline.yml --limit srv-01 
   -e admin_sudo_nopasswd=false -e admin_password= -e ansible_become_password=
 cool_down
 play tests/verify-baseline.yml -e expect_port=2222 -e ansible_port=2222 -e expect_nopasswd=true
+fi
 
+# Where the baseline part leaves srv-01: the baseline with SSH on port 2222 and passwordless sudo.
+if [ "$PART" = options ]; then
+  step "baseline: on port 2222 with passwordless sudo, as the baseline part leaves the server"
+  play playbooks/baseline.yml --limit srv-01 -e ssh_port=2222 -e admin_sudo_nopasswd=true
+  cool_down
+  play --idempotent playbooks/baseline.yml --limit srv-01 -e ssh_port=2222 -e ansible_port=2222 \
+    -e admin_sudo_nopasswd=true
+fi
+
+if part options; then
 step "baseline: optional hardening, notifications and time sources, all on, then a rerun that changes nothing"
 P2222=(-e ssh_port=2222 -e ansible_port=2222 -e admin_sudo_nopasswd=true)
 HARDENING=(-e @tests/hardening-vars.yml)
@@ -788,11 +839,13 @@ docker exec "$SRV" mv /usr/bin/sudo.ws /usr/bin/sudo.ws.hidden
 play_fails "whose password prompt Ansible doesn't recognise" playbooks/baseline.yml --limit srv-01 \
   -e ssh_port=2222 -e ansible_port=2222 -e admin_sudo_nopasswd=false
 docker exec "$SRV" mv /usr/bin/sudo.ws.hidden /usr/bin/sudo.ws
+fi
 
-step "Task coverage"
-# The updates and k3s roles have their own suites and figures (tests/updates.sh, tests/kubernetes.sh).
-# Ubuntu only here: the RHEL family's task files are tests/baseline.sh's.
-python3 tests/coverage.py "$TASK_COVERAGE_FILE" --min "$MIN_COVERAGE" --skip-roles updates,k3s \
-  --skip-files '*/RedHat.yml,roles/common/tasks/epel.yml,roles/kubernetes_node/tasks/selinux.yml'
-
-step "All integration tests passed"
+if [ -n "${USAS_COVERAGE_OUT:-}" ]; then cp "$TASK_COVERAGE_FILE" "$USAS_COVERAGE_OUT"; fi
+if [ "$PART" = all ]; then
+  step "Task coverage"
+  check_coverage "$TASK_COVERAGE_FILE"
+  step "All integration tests passed"
+else
+  step "The $PART part passed (its task coverage is checked with the other parts')"
+fi
