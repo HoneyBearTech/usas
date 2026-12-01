@@ -61,7 +61,7 @@ cleanup() {
 trap cleanup EXIT
 step() { printf '\n=== %s: %s\n' "$OS" "$*"; }
 
-for tool in qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ssh-keyscan python3 ansible-playbook openssl; do
+for tool in qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ssh-keyscan python3 ansible ansible-playbook openssl; do
   command -v "$tool" >/dev/null || { echo "ERROR: $tool is missing" >&2; exit 1; }
 done
 [ -r "$OVMF_CODE" ] && [ -r "$OVMF_VARS" ] || { echo "ERROR: no OVMF Secure Boot firmware at $OVMF_CODE" >&2; exit 1; }
@@ -84,8 +84,25 @@ play() {
 }
 # The firewall limits SSH to 6 new connections in 30 s per source, and every connection comes from 10.0.2.2.
 cool_down() { sleep 31; }
+# By now the test has connected many times from one address within seconds (key scans, logins, checks), after which
+# an image's SSH server may refuse the next login for a moment (likely PerSourcePenalties, OpenSSH 9.8 and later).
+# So wait until Ansible itself can log in; the run that follows reuses the connection this leaves open. A server
+# that keeps refusing still fails the test.
+wait_for_login() {
+  local out
+  for login_tries in $(seq 1 12); do
+    if out="$(ansible "${INV[@]}" srv-01 -m ansible.builtin.ping 2>&1)"; then return 0; fi
+    printf 'login try %s of 12 failed:\n%s\n' "$login_tries" "$out"
+    if (( login_tries < 12 )); then sleep 10; fi
+  done
+  printf '%s\n' "$out" >&2
+  echo "ERROR: Ansible couldn't log in to the VM in 12 tries" >&2; return 1
+}
+# One shared connection per port (kept 60 s), so a port's checks need one login, not one each. The master ssh
+# leaves behind moves its stdin, stdout and stderr to /dev/null, so $(on_vm ...) doesn't wait for it.
 on_vm() { ssh -i "$W/id_ed25519" -p "${port:-2201}" -o UserKnownHostsFile="$W/known_hosts" \
-  -o StrictHostKeyChecking=yes -o BatchMode=yes sysadmin@127.0.0.1 "$@"; }
+  -o StrictHostKeyChecking=yes -o BatchMode=yes -o ControlMaster=auto -o ControlPath="$W/cm-%p" \
+  -o ControlPersist=60 sysadmin@127.0.0.1 "$@"; }
 
 step "Finding the image the OS catalog pins"
 read -r URL CHECKSUM FILE < <(python3 - "$OS" <<'EOF'
@@ -225,6 +242,14 @@ mock_pid=$!
 sleep 2
 
 step "The baseline: first run, second run, checks"
+wait_for_login
+# The SSH server's log, read on every run (so this step is known to work) and shown only after a refused login.
+# The unit is sshd on the RHEL family and ssh on Debian and Ubuntu. It never fails the test.
+ssh_log="$(ansible "${INV[@]}" srv-01 -b -m ansible.builtin.command \
+  -a 'journalctl -b -u sshd -u ssh --no-pager -n 40' 2>&1)" || true
+if (( login_tries > 1 )); then
+  printf '\n--- SSH server log from the VM (the login took %s tries):\n%s\n---\n' "$login_tries" "$ssh_log"
+fi
 play playbooks/baseline.yml --limit srv-01
 cool_down
 play --idempotent playbooks/baseline.yml --limit srv-01

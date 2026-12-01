@@ -411,6 +411,8 @@ with the MAC address `network-config` matches, and the seed on a SCSI CD-ROM (`s
 - cloud-init sets the server up from the seed and powers it off, within 15 minutes;
 - booted again without the seed, as provisioning does, it has Secure Boot on (the vendor's shim, boot loader and
   kernel verified by the firmware), cloud-init disabled, its host name, and the admin user's sudoers file;
+- before the baseline, the test waits until Ansible can log in (up to 12 tries, 10 seconds apart), and when it had
+  to retry it prints the end of the SSH server's log;
 - the baseline runs twice, the second run changing nothing, and `tests/verify-baseline.yml` passes (it also
   checks that cloud-init's cached copies of the seed are gone);
 - SSH moves to port 2222, the checks pass there, and a rerun changes nothing; on the RHEL family SELinux is

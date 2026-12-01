@@ -32,6 +32,9 @@ clusters built, upgraded and kept updated from the inventory
 - Done: the Kubernetes integration test no longer fails at random: Argo CD's redis comes from Docker Hub in the
   test, past the chart registry's download limit, and the pod check waits for k3s' own add-on updates to finish
   ([testing.md](testing.md)).
+- Done: the real-image boot test no longer fails at random on its first login: it waits until Ansible can log in,
+  shares one SSH connection for its own checks, and prints the SSH server's log when it had to retry
+  ([testing.md](testing.md#real-cloud-images-in-a-vm)).
 
 **Provisioning**
 - Done: Ubuntu's GPG signature on `SHA256SUMS` is verified, with its CD image signing key pinned by

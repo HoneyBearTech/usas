@@ -4,6 +4,33 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-01: stop the real-image boot test failing at random on its first login
+
+Job `cloud-boot-ssh-burst`, [#230](https://github.com/HoneyBearTech/usas/pull/230).
+
+**Decision:** before the first baseline run, the boot test waits until Ansible itself can log in (up to 12 tries,
+10 seconds apart, each failure printed), and that run reuses the connection the wait left open. The test's own SSH
+checks share one connection per port. **Why:** "Boot and harden rocky-10" failed in 3 of about 30 runs, each time
+on the first Ansible login, about a second after the test's own checks had logged in, and passed on a re-run.
+
+- **Not the firewall:** the 2026-11-20 notes blamed the firewall's SSH limit, but the baseline hadn't set up a
+  firewall yet at that point. The waits between the later runs, which are for the firewall, stay.
+- **Likely cause, not proven:** the test makes many SSH connections from one address within seconds, and OpenSSH
+  9.8 and later briefly refuse an address after failed or unfinished logins (`PerSourcePenalties`). The saved logs
+  had no SSH server log to show it, so the test now reads the server's log on every run and prints it when a retry
+  was needed.
+- **Keep the image's settings:** turning `PerSourcePenalties` off in the VM, as the container tests do, or changing
+  the firewall's SSH limit would stop the test checking the real image and baseline. Rejected, as was retrying the
+  playbook runs themselves.
+- **The log step was proven in CI:** a one-off commit forced the first try to fail, and every OS that got that far
+  printed the SSH server's log (sshd on the RHEL family, ssh on Debian and Ubuntu). The commit was then reverted.
+  In that run, the three Ubuntu jobs and rocky-10 failed on an Ubuntu package server outage, not on the login.
+- **Review findings acted on:** the plan review asked for the log read to run as root without failing the test and
+  over the same connection, for the wait to sit right before the first run, for the log step to be shown working,
+  and for fewer logins before the first run. QA noticed the start-up check didn't list `ansible`. All done.
+- **Not done:** AlmaLinux 10 failed once (2026-11-12) on a package mirror sending a broken file; a retry when dnf
+  downloads would cover it, as its own job.
+
 ## 2026-11-30: refresh the version catalogs (#170)
 
 Job `catalog-refresh-170`, [#226](https://github.com/HoneyBearTech/usas/pull/226) (k3s catalog) and
