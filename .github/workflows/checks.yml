@@ -85,8 +85,8 @@ jobs:
       - name: Install the control-node packages and lint tools
         run: python -m pip install --require-hashes -r requirements-ci.txt
 
-      - name: Install the Ansible collections
-        run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
+      - name: Install the Ansible collections (cached for the week)
+        uses: ./.github/actions/ansible-collections
 
       # Coding standards (CONTRIBUTING.md#coding-standards). Any finding fails the build.
       - name: Lint YAML (yamllint)
@@ -151,8 +151,8 @@ jobs:
       - name: Install the control-node packages
         run: python -m pip install --require-hashes -r requirements-ci.txt
 
-      - name: Install the Ansible collections
-        run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
+      - name: Install the Ansible collections (cached for the week)
+        uses: ./.github/actions/ansible-collections
 
       # Builds the test images, runs this part's playbooks against them (installer and provisioning through the
       # mock Proxmox API, or the baseline), and checks the results and idempotence.
@@ -225,8 +225,8 @@ jobs:
       - name: Install the control-node packages
         run: python -m pip install --require-hashes -r requirements-ci.txt
 
-      - name: Install the Ansible collections
-        run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
+      - name: Install the Ansible collections (cached for the week)
+        uses: ./.github/actions/ansible-collections
 
       # As in the baseline job below: the runner's AppArmor profiles also confine the test containers' copies, so
       # the RHEL family's sshd can't log anyone in while unix_chkpwd can't read /etc/shadow.
@@ -289,8 +289,8 @@ jobs:
       - name: Install the control-node packages
         run: python -m pip install --require-hashes -r requirements-ci.txt
 
-      - name: Install the Ansible collections
-        run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
+      - name: Install the Ansible collections (cached for the week)
+        uses: ./.github/actions/ansible-collections
 
       # The runner's AppArmor profiles for unix_chkpwd and chronyd are attached by path, so they also confine
       # the test container's copies: unix_chkpwd then can't read /etc/shadow, which the RHEL family's PAM needs
@@ -341,8 +341,8 @@ jobs:
       - name: Install the control-node packages
         run: python -m pip install --require-hashes -r requirements-ci.txt
 
-      - name: Install the Ansible collections
-        run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
+      - name: Install the Ansible collections (cached for the week)
+        uses: ./.github/actions/ansible-collections
 
       # As in the baseline job: the RHEL family's sshd needs unix_chkpwd to read /etc/shadow in the containers.
       - name: Unload the runner's unix_chkpwd and chronyd AppArmor profiles
@@ -476,8 +476,8 @@ jobs:
         run: npm run build
 
       # The browser tests start a provisioning run, and the playbook needs the collections.
-      - name: Install the Ansible collections
-        run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
+      - name: Install the Ansible collections (cached for the week)
+        uses: ./.github/actions/ansible-collections
 
       # Chromium, at the build the lock file's Playwright expects: the download is cached by that version; the
       # system libraries it needs come from Ubuntu's archive on every run.

@@ -1,0 +1,29 @@
+---
+name: Ansible collections
+description: >-
+  Installs the collections requirements.yml asks for into ./collections (ansible.cfg's collections_path),
+  from a cache when one is there.
+
+# requirements.yml gives version ranges, so the cache is keyed on the ISO week as well as on the file: a new
+# week installs afresh from Galaxy and picks up new releases within the ranges, as an install without the
+# cache would. There are no restore keys, so a stale week's versions never stand in. A job that runs into
+# the week's first cache miss installs from Galaxy and saves the cache when it succeeds.
+runs:
+  using: composite
+  steps:
+    - name: Work out the cache week
+      id: week
+      shell: bash
+      run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Ansible collections
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: collections
+        key: ansible-collections-${{ steps.week.outputs.week }}-${{ hashFiles('requirements.yml') }}
+
+    - name: Install the Ansible collections
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/retry.sh ansible-galaxy collection install -r requirements.yml
