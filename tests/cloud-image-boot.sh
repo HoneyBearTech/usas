@@ -84,6 +84,20 @@ play() {
 }
 # The firewall limits SSH to 6 new connections in 30 s per source, and every connection comes from 10.0.2.2.
 cool_down() { sleep 31; }
+# By now the test has connected many times from one address within seconds (key scans, logins, checks), after which
+# an image's SSH server may refuse the next login for a moment (likely PerSourcePenalties, OpenSSH 9.8 and later).
+# So wait until Ansible itself can log in; the run that follows reuses the connection this leaves open. A server
+# that keeps refusing still fails the test.
+wait_for_login() {
+  local out
+  for login_tries in $(seq 1 12); do
+    if out="$(ansible "${INV[@]}" srv-01 -m ansible.builtin.ping 2>&1)"; then return 0; fi
+    printf 'login try %s of 12 failed:\n%s\n' "$login_tries" "$out"
+    if (( login_tries < 12 )); then sleep 10; fi
+  done
+  printf '%s\n' "$out" >&2
+  echo "ERROR: Ansible couldn't log in to the VM in 12 tries" >&2; return 1
+}
 on_vm() { ssh -i "$W/id_ed25519" -p "${port:-2201}" -o UserKnownHostsFile="$W/known_hosts" \
   -o StrictHostKeyChecking=yes -o BatchMode=yes sysadmin@127.0.0.1 "$@"; }
 
@@ -225,6 +239,7 @@ mock_pid=$!
 sleep 2
 
 step "The baseline: first run, second run, checks"
+wait_for_login
 play playbooks/baseline.yml --limit srv-01
 cool_down
 play --idempotent playbooks/baseline.yml --limit srv-01
