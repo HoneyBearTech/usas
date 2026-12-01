@@ -211,14 +211,14 @@ group names and starts `ansible-playbook -i /data/inventory/hosts.yml --vault-pa
 public key to `admin_extra_ssh_keys`, so the baseline can log in to the servers it installed. The browser
 follows the log through `/runs/<id>/stream`.
 
-The image is built in three stages. The first, from `node:24-slim` (pinned by digest), runs `npm ci` on
-the app's lock file and builds the app; only the built files and the licences of what they contain go on.
-The other two are from `python:3.14-slim` (pinned by digest; Python 3.14 is the newest that ansible-core
-2.20 supports); the runtime image carries no pip, Node or npm: the second installs the hash-pinned
-`requirements-webui.txt` (wheels only) into a virtual environment and the collections from
-`requirements.yml` (exact versions); the third adds `openssh-client` and `tzdata`, the security updates published since the
-base image, the playbooks, roles and web UI, and runs as UID 10001 with everything it writes in `/data`.
-Release builds are multi-architecture (`linux/amd64`, `linux/arm64`).
+The image is built in three stages. The first, from `node:24-slim` (pinned by digest), runs `npm ci` on the
+app's lock file and builds the app; only the built files and the licences of what they contain go on. The
+other two are from `python:3.14-slim` (pinned by digest; Python 3.14 is the newest that ansible-core 2.20
+supports); the runtime image carries no pip, Node or npm: the second installs the hash-pinned
+`requirements-webui.txt` (wheels only) into a virtual environment and the collections from `requirements.yml`
+(exact versions); the third adds `openssh-client` and `tzdata`, the security updates published since the base
+image, the playbooks, roles and web UI, and runs as UID 10001 with everything it writes in `/data`. Release
+builds are multi-architecture (`linux/amd64`, `linux/arm64`).
 
 ## Key properties
 
