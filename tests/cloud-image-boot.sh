@@ -243,6 +243,13 @@ sleep 2
 
 step "The baseline: first run, second run, checks"
 wait_for_login
+# The SSH server's log, read on every run (so this step is known to work) and shown only after a refused login.
+# The unit is sshd on the RHEL family and ssh on Debian and Ubuntu. It never fails the test.
+ssh_log="$(ansible "${INV[@]}" srv-01 -b -m ansible.builtin.command \
+  -a 'journalctl -b -u sshd -u ssh --no-pager -n 40' 2>&1)" || true
+if (( login_tries > 1 )); then
+  printf '\n--- SSH server log from the VM (the login took %s tries):\n%s\n---\n' "$login_tries" "$ssh_log"
+fi
 play playbooks/baseline.yml --limit srv-01
 cool_down
 play --idempotent playbooks/baseline.yml --limit srv-01
