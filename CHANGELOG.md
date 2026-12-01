@@ -64,6 +64,11 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Changed
 
+- **CI:** a new push to a pull request cancels the CI, CodeQL and fuzzing runs still going for its last push. A
+  pull request that changes only the web UI, the docs, the fuzz targets or other files the integration suites
+  never read skips the OS matrix (the required "Integration tests" check passes with the suites skipped); pushes
+  to `main` still run everything. The fuzz targets run one per CPU, so the fuzzing job takes about 5 minutes
+  instead of 20, and the weekly ten-minute run fits its time limit again.
 - **Web UI:** once every setup step is done, the overview shows the recent runs first and folds the steps into a
   "Setup steps: all 5 done" line below them.
 - **Web UI:** the VMs page's CPU and memory bars are grey, turning amber above 75 % and red above 90 %, instead

@@ -27,6 +27,14 @@ on the new release change nothing, going back is refused; at least 80% task cove
 | Real cloud images | every cloud image the OS catalog pins, downloaded and checked against the catalog's checksum, then booted in QEMU with KVM, OVMF with Secure Boot and the proxmox_vm role's own cloud-init seed; then the baseline, twice, `tests/verify-baseline.yml`, and again on port 2222, with SELinux enforcing on the RHEL family | `tests/cloud-image-boot.sh <id>` (Linux with KVM; set `USAS_IMAGE_CACHE` to a folder that keeps the images) | weekly, by hand, and on pull requests that change the catalog, the seed templates or the test; one job per release; CI caches each image by its checksum and keeps the serial console and the playbook logs of a failed job for 14 days |
 | Real run | a disposable VM on a real Proxmox VE node | `make provision`, `make baseline` with `LIMIT=` | no, by hand (see the test policy), and before every release with the [pre-release checklist](release-checklist.md) |
 
+A pull request that changes only files the integration suites never read (the web UI, `docs/`, the fuzz targets,
+the web UI's test scripts, the Dockerfile and `start.ps1`, Markdown at the top of the repository, and the
+CodeQL, DCO, dependency review, fuzzing and Scorecard workflows) skips the integration, updates, baseline and Kubernetes
+suites; the required "Integration tests" check passes with them skipped. The `changes` job in
+`.github/workflows/checks.yml` holds the list and names, in its log, each file that needs the suites. Pushes to
+`main` always run everything. A new push to a pull request cancels the CI, CodeQL and fuzzing runs still going
+for its last push.
+
 ## The integration tests
 
 `tests/run.sh` runs the real playbooks, unchanged, against stand-ins for the systems they talk to. Nothing
@@ -478,7 +486,7 @@ filters and tests, and checks a property for every input the role would accept:
 | `fuzz_status_token.py` | `parse_bearer` and `TOKEN_PATTERN` in `webui/usas_web/status.py` (the status API's `Authorization` header) | any header gives nothing or a well-formed token taken from it (the prefix and 43 URL-safe characters, nothing before or after, no line break); a well-formed header in any case and with blanks around the token always gives it back; only the token a digest was made from matches it |
 | `fuzz_vm_inventory.py` | `webui/usas_web/vmplan.py` (the VMs page's run plans and their inventory), `inventory_names`, `parse_limit` and `parse_tags` in `webui/usas_web/runner.py`, and `vm_alias`, `ALIAS` and `Keys.pins` in `webui/usas_web/sshkeys.py` | any listing and settings give a plan or a refusal, nothing else; a plan's inventory loads back to exactly the hosts planned (servers by name, other VMs as `vm-<vmid>` in `usas_vms`), with every typed or reported value `!unsafe` and no line break; a VM outside the inventory gets none of the Vault's secrets, passwordless sudo, a usable IPv4 address and its pinned alias; the plan's limit and tags pass the runner's own checks unchanged; aliases always match `ALIAS`, and any `known_hosts` text yields only aliases |
 
-`make fuzz` runs each target for `FUZZ_SECONDS` (default 60). Atheris only ships Linux x86-64 wheels, so it
+`make fuzz` runs each target for `FUZZ_SECONDS` (default 60), `FUZZ_JOBS` at a time (default: one per CPU). Atheris only ships Linux x86-64 wheels, so it
 runs in CI (`.github/workflows/fuzz.yml`) or on such a machine:
 `pip install --require-hashes -r requirements-ci.txt -r requirements-fuzz.txt`. A finding prints the input
 and saves it as `tests/fuzz/crash-*` (uploaded as an artifact in CI); fix the role, then add a case to the
