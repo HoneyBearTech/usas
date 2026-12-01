@@ -349,6 +349,8 @@ describe("the account page", () => {
     new FakeApi({ "GET /api/account": () => ({ ...fixtures.account, passkeys: [], broken: true }) });
     renderAt("/account");
     await screen.findByText("No passkeys yet.");
+    // No count beside the heading: "No passkeys yet" says it, and a lone 0 read as a "not allowed" sign.
+    expect(screen.getByRole("heading", { level: 2, name: /Passkeys/ }).textContent).toBe("Passkeys ");
     screen.getByText(/Passkeys need a secure page/);
     screen.getByText(/passkeys file can't be read/);
     expect(screen.queryByRole("button", { name: "Add a passkey" })).toBeNull();

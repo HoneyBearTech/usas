@@ -23,7 +23,7 @@ interface NavItem {
 }
 
 export const NAV: { group: string; items: NavItem[] }[] = [
-  { group: "Workspace", items: [{ href: "/", label: "Overview", icon: "overview" }] },
+  { group: "", items: [{ href: "/", label: "Overview", icon: "overview" }] },
   {
     group: "Set up",
     items: [
@@ -161,9 +161,10 @@ export function Layout({ version, children }: { version: string; children: React
         <div className={`sidebar-panel${open ? " open" : ""}`} id="sidebar-panel">
           <nav className="nav" aria-label="Main">
             {NAV.map(({ group, items }) => (
-              <div key={group}>
-                <p className="nav-group" id={`nav-${group.toLowerCase().replace(" ", "-")}`}>{group}</p>
-                <ul aria-labelledby={`nav-${group.toLowerCase().replace(" ", "-")}`}>
+              // The first group, the overview on its own, has no heading: one item needs none.
+              <div key={group || items[0].href}>
+                {group ? <p className="nav-group" id={`nav-${group.toLowerCase().replace(" ", "-")}`}>{group}</p> : null}
+                <ul aria-labelledby={group ? `nav-${group.toLowerCase().replace(" ", "-")}` : undefined}>
                   {items.map((item) => {
                     const done = item.steps ? stepDone(item.steps) : null;
                     return (

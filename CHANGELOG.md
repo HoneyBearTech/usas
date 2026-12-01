@@ -61,11 +61,21 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   small grey box, which read as disabled.
 - **Web UI:** on a phone, once VMs are selected on the VMs page, a bar at the bottom of the screen goes to the run
   panel, which comes after every VM in the list.
+- **Web UI:** "1 VM(s)" in the VMs page's guest-agent warning now reads "1 VM".
+- **Web UI:** in a run's results per host, the failed-task disclosure no longer draws a dashed line across its
+  cell that looked like a broken row border, and a failed task's message follows its name on the same line.
+- **Web UI:** on the Account page, no "0" beside the Passkeys heading when there are none.
 
 ### Changed
 
 - **Web UI:** once every setup step is done, the overview shows the recent runs first and folds the steps into a
   "Setup steps: all 5 done" line below them.
+- **Web UI:** the VMs page's CPU and memory bars are grey, turning amber above 75 % and red above 90 %, instead
+  of all orange whatever the value.
+- **Web UI:** the VMs page keeps its filters and sort in the address (such as `/vms?q=web&sort=-cpu`), so a
+  reload, the back button and a shared link keep them.
+- **Web UI:** the sidebar's Overview link has no "Workspace" heading of its own.
+- **Web UI:** the Proxmox page says what the "Import" badge on an ISO storage means.
 - **Dependency updates:** Renovate (`renovate.json`) proposes them in place of Dependabot, moving the pins in
   `requirements-ci.txt` and `requirements-webui.txt` (never the hand-set floors in `requirements.txt`,
   `requirements-dev.txt` or the `.in` files), with the same

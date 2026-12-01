@@ -92,6 +92,7 @@ describe("the Proxmox page", () => {
     expect(within(facts).getByText("olympus")).toBeTruthy();
     expect(within(facts).getByText("offline")).toBeTruthy();
     expect(within(facts).getByText("synology-nfs").closest("li")?.textContent).toBe("synology-nfsallows Import content");
+    within(facts).getByText(/also allows Import content, where cloud images go/);
     expect(within(facts).getByText("local").closest("li")?.textContent).toBe("local");
     // The help says which variable a field sets, and its default.
     expect(document.getElementById("f-pve_api_port-help")?.textContent).toContain("Variable pve_api_port, default 8006.");

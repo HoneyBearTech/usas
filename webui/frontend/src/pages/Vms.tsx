@@ -216,7 +216,9 @@ function useVms(): Poll {
 function Usage({ id, label, value, max, text }: { id: string; label: string; value: number; max: number; text: string }) {
   return (
     <span className="usage">
-      <meter id={id} min={0} max={max} value={Math.min(value, max)} aria-label={label} />
+      {/* Grey up to 75 %, amber above it, red above 90 %: the number beside it says the same. */}
+      <meter id={id} min={0} max={max} low={max * 0.75} high={max * 0.9} optimum={0} value={Math.min(value, max)}
+             aria-label={label} />
       {/* Breaks only before "of", never inside an amount. */}
       <span className="usage-text">
         {text.split(" of ").map((part, i) => (
@@ -311,12 +313,46 @@ function SortButton({ column, sort, onSort }: { column: (typeof COLUMNS)[number]
 }
 
 const NO_FILTERS: Filters = { text: "", node: "", status: "", support: "", cluster: "" };
+const DEFAULT_SORT: Sort = { key: "vmid", ascending: true };
+
+// The filters and the sort live in the page's address (?q=web&node=pve1&sort=-cpu), so a reload, the back
+// button and a shared link keep them. Unknown values are ignored.
+const PARAMS: [keyof Filters, string][] = [["text", "q"], ["node", "node"], ["status", "status"],
+  ["support", "support"], ["cluster", "cluster"]];
+
+export function viewFromSearch(search: string): { sort: Sort; filters: Filters } {
+  const params = new URLSearchParams(search);
+  const filters = { ...NO_FILTERS };
+  for (const [field, param] of PARAMS) filters[field] = params.get(param) ?? "";
+  const raw = params.get("sort") ?? "";
+  const key = raw.replace(/^-/, "");
+  const sort = COLUMNS.some((c) => c.key === key) ? { key: key as SortKey, ascending: !raw.startsWith("-") } : DEFAULT_SORT;
+  return { sort, filters };
+}
+
+export function searchFromView(sort: Sort, filters: Filters): string {
+  const params = new URLSearchParams();
+  for (const [field, param] of PARAMS) if (filters[field]) params.set(param, filters[field]);
+  if (sort.key !== DEFAULT_SORT.key || sort.ascending !== DEFAULT_SORT.ascending) {
+    params.set("sort", `${sort.ascending ? "" : "-"}${sort.key}`);
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
 
 export function Vms() {
   const { data, error, setup, busy, refresh } = useVms();
-  const [sort, setSort] = useState<Sort>({ key: "vmid", ascending: true });
+  const [initial] = useState(() => viewFromSearch(window.location.search));
+  const [sort, setSort] = useState<Sort>(initial.sort);
   const [order, setOrder] = useState<number[]>([]);
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filters, setFilters] = useState<Filters>(initial.filters);
+  // Replaces the address rather than adding to the history: typing in Find would otherwise fill the back button.
+  useEffect(() => {
+    const search = searchFromView(sort, filters);
+    if (search !== window.location.search) {
+      window.history.replaceState(window.history.state, "", window.location.pathname + search + window.location.hash);
+    }
+  }, [sort, filters]);
   const [selected, setSelected] = useState<number[]>([]);
   const selectAll = useRef<HTMLInputElement>(null);
 

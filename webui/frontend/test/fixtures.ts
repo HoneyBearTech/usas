@@ -164,7 +164,7 @@ export const vms: VmsData = {
   vms: vmList,
   complete: true,
   forbidden: 1,
-  notes: [{ kind: "warning", message: "The token may not ask the guest agents of 1 VM(s) for their addresses: add VM.GuestAgent.Audit to its role (see docs/installing.md)." }],
+  notes: [{ kind: "warning", message: "The token may not ask the guest agents of 1 VM for their addresses: add VM.GuestAgent.Audit to its role (see docs/installing.md)." }],
   cluster: "olympus",
   fetched: 1792591331,
   run: {

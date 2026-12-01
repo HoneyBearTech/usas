@@ -1007,6 +1007,14 @@ details {
   padding-top: var(--space-3);
 }
 
+/* In a table cell a disclosure follows a badge: the dashed line, which ends at the cell's edge, read as a
+   broken row border. */
+td details {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: var(--space-2);
+}
+
 details > div {
   display: grid;
   gap: var(--space-5);
@@ -1369,14 +1377,33 @@ meter::-webkit-meter-bar {
   background: var(--surface-2);
 }
 
+/* The fill follows the meter's own levels (low, high, optimum): neutral, then warning, then error. */
 meter::-webkit-meter-optimum-value {
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--muted);
+}
+
+meter::-webkit-meter-suboptimum-value {
+  border-radius: var(--radius-pill);
+  background: var(--warning);
+}
+
+meter::-webkit-meter-even-less-good-value {
+  border-radius: var(--radius-pill);
+  background: var(--error);
 }
 
 meter::-moz-meter-bar {
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--muted);
+}
+
+meter:-moz-meter-sub-optimum::-moz-meter-bar {
+  background: var(--warning);
+}
+
+meter:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+  background: var(--error);
 }
 
 /* --- Overview ---------------------------------------------------------------------------------------------- */

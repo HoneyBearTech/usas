@@ -4,7 +4,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BACKOFF_MS, FILL_MS, NO_CLUSTER, POLL_MS, arrange, bytes, compareVms, matches, statusLabel } from "../src/pages/Vms";
+import { BACKOFF_MS, FILL_MS, NO_CLUSTER, POLL_MS, arrange, bytes, compareVms, matches, searchFromView, statusLabel,
+  viewFromSearch } from "../src/pages/Vms";
 import type { Vm } from "../src/types";
 import * as fixtures from "./fixtures";
 import { FakeApi, reply, renderAt } from "./server";
@@ -55,6 +56,8 @@ describe("the VMs page", () => {
     const cpu = web.getByLabelText("CPU use of web-01") as HTMLMeterElement;
     expect(cpu.tagName).toBe("METER");
     expect(cpu.value).toBeCloseTo(0.12);
+    // Neutral up to 75 %, a warning above it, an error above 90 %: the browser colours the meter by these levels.
+    expect([cpu.low, cpu.high, cpu.optimum]).toEqual([0.75, 0.9, 0]);
     expect(web.getByText(usage("12 % of 4 vCPUs"))).toBeTruthy();
     expect((web.getByLabelText("Memory use of web-01") as HTMLMeterElement).max).toBe(4294967296);
     expect(web.getByText(usage("1.5 GiB of 4 GiB"))).toBeTruthy();
@@ -115,6 +118,30 @@ describe("the VMs page", () => {
     expect(names().slice(0, 3)).toEqual(["web-01", "db-01", "jammy"]);
     await userEvent.click(screen.getByRole("button", { name: "Playbooks" }));
     expect(names()[0]).toBe("web-01");
+  });
+
+  it("keeps the filters and the sort in the address", async () => {
+    new FakeApi();
+    renderAt("/vms?node=ares&sort=-name");
+    await loaded();
+    expect(names()).toEqual(["db-01"]);
+    expect((screen.getByLabelText("Node") as HTMLSelectElement).value).toBe("ares");
+    await userEvent.click(screen.getByRole("button", { name: "Clear the filters" }));
+    expect(names()[0]).toBe("win-11");
+    expect(window.location.search).toBe("?sort=-name");
+    await userEvent.type(screen.getByLabelText("Find"), "web");
+    await userEvent.click(screen.getByRole("button", { name: "VMID" }));
+    expect(window.location.search).toBe("?q=web");
+  });
+
+  it("reads and writes the address's filters and sort", () => {
+    expect(viewFromSearch("")).toEqual({ sort: { key: "vmid", ascending: true },
+      filters: { text: "", node: "", status: "", support: "", cluster: "" } });
+    expect(viewFromSearch("?sort=-cpu&q=a b&status=other").sort).toEqual({ key: "cpu", ascending: false });
+    expect(viewFromSearch("?sort=nonsense").sort).toEqual({ key: "vmid", ascending: true });
+    const view = viewFromSearch("?q=a+b&cluster=-&sort=ip");
+    expect(view.filters.text).toBe("a b");
+    expect(searchFromView(view.sort, view.filters)).toBe("?q=a+b&cluster=-&sort=ip");
   });
 
   it("filters, and announces the count", async () => {

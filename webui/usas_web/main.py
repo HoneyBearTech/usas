@@ -1411,14 +1411,16 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         """Why some data is missing, and what to do about it."""
         notes = []
         if data["forbidden"]:
+            count = data["forbidden"]
+            vms = f"{count} VM" if count == 1 else f"{count} VMs"
             major = data["version"].split(".", 1)[0]
             if major.isdigit() and int(major) < 9:
-                message = (f"The token may not ask the guest agents of {data['forbidden']} VM(s) for their addresses. "
+                message = (f"The token may not ask the guest agents of {vms} for their addresses. "
                            "On Proxmox VE 8 that needs VM.Monitor, which allows much more than reading: adding it "
                            "is optional (see docs/installing.md). Without it, addresses come from the inventory "
                            "or cloud-init.")
             else:
-                message = (f"The token may not ask the guest agents of {data['forbidden']} VM(s) for their addresses: "
+                message = (f"The token may not ask the guest agents of {vms} for their addresses: "
                            "add VM.GuestAgent.Audit to its role (see docs/installing.md). Until then, addresses "
                            "come from the inventory or cloud-init.")
             notes.append({"kind": "warning", "message": message})
