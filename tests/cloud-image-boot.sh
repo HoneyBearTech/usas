@@ -91,9 +91,7 @@ cool_down() { sleep 31; }
 wait_for_login() {
   local out
   for login_tries in $(seq 1 12); do
-    # TEMPORARY: try 1 counts as failed without connecting, to show the retry output in CI. Revert this commit.
-    if (( login_tries == 1 )); then out="TEMPORARY: the first try is forced to fail"
-    elif out="$(ansible "${INV[@]}" srv-01 -m ansible.builtin.ping 2>&1)"; then return 0; fi
+    if out="$(ansible "${INV[@]}" srv-01 -m ansible.builtin.ping 2>&1)"; then return 0; fi
     printf 'login try %s of 12 failed:\n%s\n' "$login_tries" "$out"
     if (( login_tries < 12 )); then sleep 10; fi
   done
