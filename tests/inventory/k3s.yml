@@ -20,7 +20,7 @@ all:
         k3s-a1: {ansible_host: 127.0.0.1, ansible_port: 2244, k8s_node_ip: 10.217.30.21}
     k8s_ci:
       vars:
-        k8s_version: v1.36.5+k3s1
+        k8s_version: v1.36.6+k3s1
         k8s_api_vip: 10.217.30.100
         k8s_lb_pool: 10.217.30.101-10.217.30.102
         k8s_api_sources: [10.217.30.1]

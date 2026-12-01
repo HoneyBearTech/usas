@@ -241,7 +241,7 @@ test.describe("keyboard", () => {
     await tabTo(page, clusters.getByLabel("Name (required)", { exact: true }));
     await page.keyboard.type("lab");
     await tabTo(page, clusters.getByRole("combobox", { name: "k3s version (required)" }));
-    await page.keyboard.type("v1.36"); // type-ahead picks the release
+    await page.keyboard.type("v1.36.5"); // type-ahead picks the release
     await expect(clusters.getByRole("combobox", { name: "k3s version (required)" })).toHaveValue("v1.36.5+k3s1");
     await tabTo(page, clusters.getByLabel("API address (VIP)", { exact: true }));
     await page.keyboard.type("10.10.10.99");

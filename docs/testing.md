@@ -11,7 +11,7 @@ change needs a test are in the [test policy](../CONTRIBUTING.md#test-policy).
 | Integration tests | every playbook end to end against containers and a mock Proxmox API, with checks of the results, idempotence and task coverage | `make test` | every pull request and push to `main` (required) |
 | Updates tests | the updates playbook against two servers with updates waiting in a signed test repository (apt, or dnf with a security advisory), on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, and CentOS Stream, Rocky Linux and AlmaLinux 9 and 10: check, apply, reboots, health checks, refusals, idempotence and the updates role's task coverage | `make test-updates` (`OS=rocky-9` picks the release) | every pull request and push to `main` (in the required "Integration tests" check) |
 | Baseline tests | the baseline on each other release it supports (Ubuntu 22.04 and 24.04, Debian 12 and 13, CentOS Stream, Rocky Linux and AlmaLinux 9 and 10; `tests/run.sh` covers Ubuntu 26.04), against a stand-in for a freshly installed server: check mode, two runs (the second must change nothing), `tests/verify-baseline.yml`, the distribution's unattended-upgrades origins, the reboot check (Debian: a newer kernel in `/boot`; the RHEL family: `dnf needs-restarting` after a core package is installed again), a release the OS catalog doesn't list refused (and run with `baseline_allow_unsupported`), a move to port 2222, notifications and the mail relay, and the baseline roles' task coverage (each run counting its own family's task files) | `make test-baseline` (`OS=debian-12` picks the release) | every pull request and push to `main` (in the required "Integration tests" check) |
-| Kubernetes tests | `playbooks/kubernetes.yml` building a k3s cluster of three servers and an agent (four containers on their own Docker network, prepared by the baseline) on Ubuntu 26.04, Debian 13 and Rocky Linux 9: the refusals before anything changes (an unprepared member, a token missing, an unknown release, a server left out, a binary that doesn't match the catalog), a server the others can't reach on etcd's peer port stopped with the hosts named, a `k8s_api_vip_interface` one server lacks refused, then the cluster through kube-vip's VIP with one server's card named `ens18` and the others' `eth0` (`tests/verify-k3s.yml`), the VIP and a LoadBalancer address answering the control node, the VIP moved onto that server's `ens18`, the Argo CD handoff (bad settings refused, then Argo CD and a root Application that reaches Synced against a test repository on a Git server container, `tests/verify-argocd.yml`), the tokens and Argo CD's initial password in no log, a second run that changes nothing, a cluster with the single kube-vip DaemonSet of before moved to one per server with the VIP answering; then the upgrade to v1.37.1+k3s1 (`--tags upgrade`): refused without the tag,
+| Kubernetes tests | `playbooks/kubernetes.yml` building a k3s cluster of three servers and an agent (four containers on their own Docker network, prepared by the baseline) on Ubuntu 26.04, Debian 13 and Rocky Linux 9: the refusals before anything changes (an unprepared member, a token missing, an unknown release, a server left out, a binary that doesn't match the catalog), a server the others can't reach on etcd's peer port stopped with the hosts named, a `k8s_api_vip_interface` one server lacks refused, then the cluster through kube-vip's VIP with one server's card named `ens18` and the others' `eth0` (`tests/verify-k3s.yml`), the VIP and a LoadBalancer address answering the control node, the VIP moved onto that server's `ens18`, the Argo CD handoff (bad settings refused, then Argo CD and a root Application that reaches Synced against a test repository on a Git server container, `tests/verify-argocd.yml`), the tokens and Argo CD's initial password in no log, a second run that changes nothing, a cluster with the single kube-vip DaemonSet of before moved to one per server with the VIP answering; then the upgrade to v1.37.2+k3s1 (`--tags upgrade`): refused without the tag,
 with other tags, skipping a minor and while another run holds the lock; every node cordoned, drained, upgraded and
 uncordoned once, servers first, the API answering on the VIP throughout; a second upgrade and a run without tags
 on the new release change nothing, going back is refused; at least 80% task coverage of `k3s` | `make test-kubernetes` (`OS=debian-13` or `OS=rocky-9` picks the release) | every pull request and push to `main` (in the required "Integration tests" check) |
@@ -337,15 +337,15 @@ container again). Its log must show the node drained, kube-vip stopped there and
 from another server, all before the reboot, then the node uncordoned; afterwards another server holds the VIP,
 and the VIP may not go unanswered for more than 30 s.
 
-Then the upgrade from v1.36.5+k3s1 to v1.37.1+k3s1, both in the catalog. Refused before anything changes: a run
+Then the upgrade from v1.36.6+k3s1 to v1.37.2+k3s1, both in the catalog. Refused before anything changes: a run
 without `--tags upgrade` on the new release, `--tags upgrade` with another tag, a release two minors ahead (from
 a test catalog), and a run while a lock made by hand (another run's) is in the cluster, which stays there. Then
 the upgrade itself, while the control node asks the VIP's `/ping` every half second: the run's log must show
 each node cordoned, drained, given the new binary and uncordoned exactly once, the three servers before the
 agent, and kube-vip handed over by at least one server; the VIP may not go unanswered for more than 30 s (kube-vip's lease is 15 s); the
-lock is gone; `tests/verify-k3s.yml` with `verify_version=v1.37.1+k3s1` checks every node on the new release,
+lock is gone; `tests/verify-k3s.yml` with `verify_version=v1.37.2+k3s1` checks every node on the new release,
 none cordoned, and the binary's hash. A second upgrade, and a run without tags on the new release, change
-nothing; going back to v1.36.5+k3s1 is refused. The containers share the runner's kernel, so CI loads `br_netfilter` and `overlay` on the runner first and raises its inotify limits (four kubelets on one
+nothing; going back to v1.36.6+k3s1 is refused. The containers share the runner's kernel, so CI loads `br_netfilter` and `overlay` on the runner first and raises its inotify limits (four kubelets on one
 kernel need more than the default 128 instances).
 The rows of the release checklist cover what containers can't: real VMs, a VIP that moves when its server goes
 down, SELinux enforcing.
@@ -360,13 +360,18 @@ release the catalog no longer has is refused). Review the diff and open a pull r
 workflow checks every pin again, and its weekly run reports the k3s catalog in the same issue as the OS catalog.
 Neither k3s nor kube-vip signs what it publishes, so a pin is only as good as the HTTPS connection and the
 review: a checksum or digest that changes for a release already pinned fails the check, and is a reason to find
-out why rather than to re-pin. Helm and Argo's chart repository do sign: `make k3s-catalog` pins the newest Helm
-and chart with the SHA-256 from Helm's signed checksum file and the chart's signed provenance file, and only after
-`gpgv` finds a good signature by a key in `tools/k3s-catalog-keys/` with a fingerprint the script pins (Helm's
-`KEYS` file; Argo's `pgp_keys.asc`). Keep the chart at the version your GitOps repository's Argo CD Application
-pins (homelab-kube's `apps/argocd.yaml`), or its first sync moves Argo CD to that version. `make catalog-test` runs
-the script's unit tests offline against made-up answers from GitHub and GHCR, and checks `gpgv` against
-throwaway keys.
+out why rather than to re-pin. Helm and Argo's chart repository do sign: `make k3s-catalog` pins the newest Helm,
+and the chart asked for (below), with the SHA-256 from Helm's signed checksum file and the chart's signed provenance
+file, and only after `gpgv` finds a good signature by a key in `tools/k3s-catalog-keys/` with a fingerprint the
+script pins (Helm's `KEYS` file; Argo's `pgp_keys.asc`).
+
+Argo CD's chart only moves when asked: `make k3s-catalog` keeps the one pinned. `make k3s-catalog CHART=<version>`
+(for example `CHART=10.17.1`) pins that release and `make k3s-catalog CHART=newest` the newest one, each only with a
+good signature on its provenance file and if the chart can be downloaded; anything but a plain release number or
+`newest` is refused before anything is downloaded. Keep the chart at the version your GitOps repository's Argo CD
+Application pins (homelab-kube's `apps/argocd.yaml`), or its first sync moves Argo CD to that version. While that
+is behind the newest chart, the check keeps listing the newer one. `make catalog-test` runs the script's unit tests
+offline against made-up answers from GitHub and GHCR, and checks `gpgv` against throwaway keys.
 
 ## Secure Boot and disk encryption in a VM
 

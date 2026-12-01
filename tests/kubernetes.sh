@@ -283,8 +283,8 @@ cool_down
 step "a missing token, an unknown release and a member outside the run are refused before anything changes"
 refused "needs two different join tokens in the Vault, vault_k8s_token_ci" playbooks/kubernetes.yml \
   -e vault_k8s_agent_token_ci=short
-refused "k8s_version must be one of the catalog's releases (v1.36.5+k3s1, v1.37.1+k3s1)" playbooks/kubernetes.yml \
-  -e k8s_version=v1.30.0+k3s1
+refused "k8s_version must be one of the catalog's releases (v1.36.5+k3s1, v1.36.6+k3s1, v1.37.1+k3s1, v1.37.2+k3s1)" \
+  playbooks/kubernetes.yml -e k8s_version=v1.30.0+k3s1
 refused "Run it for every server of the cluster: k3s-s3 isn't in this run." playbooks/kubernetes.yml --limit '!k3s-s3'
 refused "k3s-s3 has no interface eth0 for kube-vip to put 10.217.30.100 on" playbooks/kubernetes.yml \
   -e k8s_api_vip_interface=eth0
@@ -557,9 +557,9 @@ vip_gaps 30 "the reboot of the server that held the VIP"
 cool_down
 
 step "another release is refused without --tags upgrade, and --tags upgrade only on its own"
-refused "runs k3s v1.36.5+k3s1, not v1.37.1+k3s1. Moving a cluster to another release is an upgrade" \
-  playbooks/kubernetes.yml -e k8s_version=v1.37.1+k3s1
-refused "--tags upgrade runs on its own" playbooks/kubernetes.yml --tags upgrade,install -e k8s_version=v1.37.1+k3s1
+refused "runs k3s v1.36.6+k3s1, not v1.37.2+k3s1. Moving a cluster to another release is an upgrade" \
+  playbooks/kubernetes.yml -e k8s_version=v1.37.2+k3s1
+refused "--tags upgrade runs on its own" playbooks/kubernetes.yml --tags upgrade,install -e k8s_version=v1.37.2+k3s1
 cool_down
 
 step "an upgrade skipping a minor release is refused, and so is one while another run holds the cluster's lock"
@@ -572,9 +572,9 @@ EOF2
 refused "and v1.38.0+k3s1 is more than one minor release ahead" playbooks/kubernetes.yml --tags upgrade \
   -e "@$TEST_TMP/later-catalog.json" -e k8s_version=v1.38.0+k3s1
 docker exec k3s-s1 k3s kubectl --namespace=kube-system create configmap usas-upgrade-lock \
-  --from-literal=run=another --from-literal=release=v1.37.1+k3s1 --from-literal=started=2026-11-01T02:00:00Z >/dev/null
-refused "Another upgrade of cluster ci holds its lock (kube-system/usas-upgrade-lock: to v1.37.1+k3s1, started 2026-11-01T02:00:00Z)" \
-  playbooks/kubernetes.yml --tags upgrade -e k8s_version=v1.37.1+k3s1
+  --from-literal=run=another --from-literal=release=v1.37.2+k3s1 --from-literal=started=2026-11-01T02:00:00Z >/dev/null
+refused "Another upgrade of cluster ci holds its lock (kube-system/usas-upgrade-lock: to v1.37.2+k3s1, started 2026-11-01T02:00:00Z)" \
+  playbooks/kubernetes.yml --tags upgrade -e k8s_version=v1.37.2+k3s1
 # The other run's lock is still there, and no node was touched.
 docker exec k3s-s1 k3s kubectl --namespace=kube-system get configmap usas-upgrade-lock -o 'jsonpath={.data.run}' \
   | grep -qx another || { echo "ERROR: the refused run removed another run's lock" >&2; exit 1; }
@@ -583,9 +583,9 @@ docker exec k3s-s1 k3s kubectl get nodes -o 'jsonpath={.items[*].spec.unschedula
   && { echo "ERROR: the refused run cordoned a node" >&2; exit 1; }
 cool_down
 
-step "the upgrade to v1.37.1+k3s1: servers then the agent, one at a time, each cordoned and uncordoned once"
+step "the upgrade to v1.37.2+k3s1: servers then the agent, one at a time, each cordoned and uncordoned once"
 start_probe
-play playbooks/kubernetes.yml --tags upgrade -e k8s_version=v1.37.1+k3s1
+play playbooks/kubernetes.yml --tags upgrade -e k8s_version=v1.37.2+k3s1
 stop_probe
 python3 - "$LAST_LOG" <<'EOF2'
 import collections, re, sys
@@ -609,15 +609,15 @@ vip_gaps 30 "the upgrade"
 docker exec k3s-s1 k3s kubectl --namespace=kube-system get configmap usas-upgrade-lock >/dev/null 2>&1 \
   && { echo "ERROR: the upgrade left its lock behind" >&2; exit 1; }
 cool_down
-play tests/verify-k3s.yml -e "tokens_file=$TEST_TMP/tokens.yml" -e verify_version=v1.37.1+k3s1
+play tests/verify-k3s.yml -e "tokens_file=$TEST_TMP/tokens.yml" -e verify_version=v1.37.2+k3s1
 cool_down
 
 step "a second upgrade, and a run without tags on the new release, change nothing; going back is refused"
-play --idempotent playbooks/kubernetes.yml --tags upgrade -e k8s_version=v1.37.1+k3s1
+play --idempotent playbooks/kubernetes.yml --tags upgrade -e k8s_version=v1.37.2+k3s1
 cool_down
-play --idempotent playbooks/kubernetes.yml -e k8s_version=v1.37.1+k3s1
+play --idempotent playbooks/kubernetes.yml -e k8s_version=v1.37.2+k3s1
 cool_down
-refused "runs k3s v1.37.1+k3s1, newer than v1.36.5+k3s1: k3s can't move to an older release" \
+refused "runs k3s v1.37.2+k3s1, newer than v1.36.6+k3s1: k3s can't move to an older release" \
   playbooks/kubernetes.yml --tags upgrade
 
 step "Task coverage of the k3s role on $OS"

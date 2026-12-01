@@ -4,7 +4,7 @@
 # LoadBalancer address from the pool, the files' modes, the binary's hash, the tokens where they belong, and the
 # read-only kubeconfig's rights.
 # tokens_file is the test's tokens (-e tokens_file=...); verify_version the release every node must run
-# (v1.36.5+k3s1 unless -e verify_version=... says otherwise, after an upgrade), and no node is left cordoned. k3s by
+# (v1.36.6+k3s1 unless -e verify_version=... says otherwise, after an upgrade), and no node is left cordoned. k3s by
 # its full path: sudo's secure_path on the RHEL family leaves /usr/local/bin out.
 - name: Check every member's files
   hosts: k8s_ci_servers:k8s_ci_agents
@@ -13,7 +13,7 @@
   vars:
     tokens: "{{ lookup('ansible.builtin.file', tokens_file) | from_yaml }}"
     release: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../roles/k3s/vars/catalog.yml') | from_yaml).k3s_catalog
-                 | selectattr('version', 'eq', verify_version | default('v1.36.5+k3s1')) | first }}"
+                 | selectattr('version', 'eq', verify_version | default('v1.36.6+k3s1')) | first }}"
   tasks:
     - name: Read the CPU architecture
       ansible.builtin.setup:
@@ -201,7 +201,7 @@
           - objects | selectattr('kind', 'eq', 'DaemonSet') | map(attribute='metadata.name') | select('match', '^svclb')
             | list | length == 0
           - traefik.status.loadBalancer.ingress[0].ip in ['10.217.30.101', '10.217.30.102']
-          - nodes | map(attribute='status.nodeInfo.kubeletVersion') | unique == [verify_version | default('v1.36.5+k3s1')]
+          - nodes | map(attribute='status.nodeInfo.kubeletVersion') | unique == [verify_version | default('v1.36.6+k3s1')]
           - nodes | selectattr('spec.unschedulable', 'defined') | selectattr('spec.unschedulable') | list | length == 0
           - verify_admin.stat.mode == '0600'
         quiet: true
