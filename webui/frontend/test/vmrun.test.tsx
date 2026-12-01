@@ -60,6 +60,20 @@ describe("running the baseline from the VMs page", () => {
     expect(screen.getByRole("heading", { name: "Run the baseline on 2 selected VMs" })).toBeTruthy();
   });
 
+  it("offers a way down to the run panel once a VM is selected", async () => {
+    setup();
+    await loaded();
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: /go to the run/ })).toBeNull();
+    await user.click(screen.getByLabelText("Select web-01"));
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await user.click(screen.getByRole("button", { name: "1 VM selected: go to the run" }));
+    const heading = screen.getByRole("heading", { name: "Run the baseline on 1 selected VM" });
+    expect(scroll).toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading);
+  });
+
   it("pins a VM's host key only after the fingerprints were compared", async () => {
     const api = setup();
     api.on("POST /api/vms/hostkey", (c) => {

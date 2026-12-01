@@ -354,6 +354,11 @@ export function Vms() {
   });
   const select = (vmid: number) => (on: boolean) =>
     setSelected((now) => (on ? (now.includes(vmid) ? now : [...now, vmid]) : now.filter((id) => id !== vmid)));
+  const goToRun = () => {
+    const heading = document.getElementById("vm-run-heading");
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus({ preventScroll: true });
+  };
   const onSelectAll = (event: ChangeEvent<HTMLInputElement>) => {
     const ids = shownSelectable.map((vm) => vm.vmid);
     setSelected((now) => (event.target.checked ? [...now, ...ids.filter((id) => !now.includes(id))]
@@ -482,6 +487,15 @@ export function Vms() {
           {shown.length === 0 ? <p className="card-body">No VM matches the filters.</p> : null}
         </div>
       )}
+      {chosen.length ? (
+        // On a phone the run panel comes after every VM card: this bar stays at the bottom of the screen until
+        // the panel is in view, and takes the user to it. Wider screens hide it (the table is short there).
+        <div className="run-jump">
+          <button type="button" className="button small" onClick={goToRun}>
+            {plural(chosen.length, "VM", "VMs")} selected: go to the run
+          </button>
+        </div>
+      ) : null}
       {picked.length ? (
         <VmRun vms={chosen} dropped={dropped} info={data.run} fetched={data.fetched} refresh={refresh} />
       ) : null}

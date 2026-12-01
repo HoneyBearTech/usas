@@ -57,6 +57,10 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   message says it wasn't done and that the container's log (`docker logs usas`) has the cause.
 - **Web UI:** on a phone, a table's title (such as "The last runs, newest first") spans the card instead of
   wrapping one word per line.
+- **Web UI:** the passkey name field on the Account page looks like the other fields; it had the browser's own
+  small grey box, which read as disabled.
+- **Web UI:** on a phone, once VMs are selected on the VMs page, a bar at the bottom of the screen goes to the run
+  panel, which comes after every VM in the list.
 
 ### Changed
 
