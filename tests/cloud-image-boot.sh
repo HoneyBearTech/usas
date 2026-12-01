@@ -98,8 +98,11 @@ wait_for_login() {
   printf '%s\n' "$out" >&2
   echo "ERROR: Ansible couldn't log in to the VM in 12 tries" >&2; return 1
 }
+# One shared connection per port (kept 60 s), so a port's checks need one login, not one each. The master ssh
+# leaves behind moves its stdin, stdout and stderr to /dev/null, so $(on_vm ...) doesn't wait for it.
 on_vm() { ssh -i "$W/id_ed25519" -p "${port:-2201}" -o UserKnownHostsFile="$W/known_hosts" \
-  -o StrictHostKeyChecking=yes -o BatchMode=yes sysadmin@127.0.0.1 "$@"; }
+  -o StrictHostKeyChecking=yes -o BatchMode=yes -o ControlMaster=auto -o ControlPath="$W/cm-%p" \
+  -o ControlPersist=60 sysadmin@127.0.0.1 "$@"; }
 
 step "Finding the image the OS catalog pins"
 read -r URL CHECKSUM FILE < <(python3 - "$OS" <<'EOF'
