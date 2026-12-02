@@ -560,7 +560,8 @@ play_fails 'must all differ' playbooks/provision-vms.yml --limit srv-dhcp \
 
 step "provision-vms: IPv6 settings and DNS servers the role can't use are refused before anything is created"
 # A mode it doesn't know; an address without static, or static without one; a malformed address, prefix, gateway
-# or DNS server; and IPv6 on an extra card, which stays IPv4.
+# or DNS server; the unspecified address, the loopback or a multicast address (however written) as the address,
+# gateway or a DNS server; and IPv6 on an extra card, which stays IPv4. (srv-cloud's link-local gateway is accepted.)
 for bad in '{"net6_mode": "dhcp6"}' '{"net6_mode": "Static", "net6_address": "2001:db8::5"}' \
     '{"net6_mode": "auto", "net6_address": "2001:db8::5"}' '{"net6_address": "2001:db8::5"}' \
     '{"net6_mode": "static"}' '{"net6_mode": "static", "net6_address": "2001:db8::5/64"}' \
@@ -570,7 +571,11 @@ for bad in '{"net6_mode": "dhcp6"}' '{"net6_mode": "Static", "net6_address": "20
     '{"net6_mode": "static", "net6_address": "2001:db8::5", "net6_prefix": 129}' \
     '{"net6_mode": "static", "net6_address": "2001:db8::5", "net6_prefix": "64,x"}' \
     '{"net6_mode": "auto", "net6_gateway": "10.10.10.1"}' '{"net6_mode": "auto", "net6_gateway": "2001:db8::1 x"}' \
-    '{"net_dns": ["10.10.10.1", "2001:db8::53/64"]}' '{"net_dns": ["dns.example.com"]}' '{"net_dns": "10.10.10.1"}'; do
+    '{"net_dns": ["10.10.10.1", "2001:db8::53/64"]}' '{"net_dns": ["dns.example.com"]}' '{"net_dns": "10.10.10.1"}' \
+    '{"net6_mode": "static", "net6_address": "::"}' '{"net6_mode": "static", "net6_address": "0:0:0:0:0:0:0:1"}' \
+    '{"net6_mode": "static", "net6_address": "ff02::1"}' '{"net6_mode": "auto", "net6_gateway": "::1"}' \
+    '{"net6_mode": "auto", "net6_gateway": "0::0"}' '{"net6_mode": "auto", "net6_gateway": "FF05::2"}' \
+    '{"net_dns": ["::1"]}' '{"net_dns": ["10.10.10.1", "::"]}' '{"net_dns": ["ff02::fb"]}'; do
   play_fails 'net6_mode must be one of none, auto, static' playbooks/provision-vms.yml --limit srv-dhcp -e "$bad"
 done
 play_fails 'vm_extra_nics item 1 (net1) may have only the keys' playbooks/provision-vms.yml --limit srv-dhcp \

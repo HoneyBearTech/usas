@@ -130,7 +130,7 @@ Every server's settings are checked before anything is created or downloaded: `v
 | `net_dns`, `net_search` | `[]`, `[]` | DNS servers (IPv4 or IPv6 addresses) and search domains (with DHCP, in addition to the ones DHCP gives). |
 | `net6_mode` | `none` | IPv6 on `net0`: `none` (only the link-local address; the router's announcements are ignored), `auto` (an address and a default route from the router's announcements) or `static` (`net6_address`). See [IPv6](#ipv6). |
 | `net6_address` | `""` | `net0`'s IPv6 address with `net6_mode: static`, without the prefix length (like `2001:db8::10`). Empty otherwise. |
-| `net6_prefix`, `net6_gateway` | `64`, `""` | Prefix length (1-128) and IPv6 gateway of a static IPv6 address. Without a gateway, no IPv6 default route. |
+| `net6_prefix`, `net6_gateway` | `64`, `""` | Prefix length (1-128) and IPv6 gateway of a static IPv6 address (a link-local gateway like `fe80::1` works). Without a gateway, no IPv6 default route. |
 | `net_mac` | `""` | MAC address of `net0`, for example for a DHCP reservation. Empty uses one derived from the host name and VM ID. |
 | `vm_nic_model` | `virtio` | Model of every card that doesn't set its own: `virtio`, `e1000`, `e1000e`, `vmxnet3` or `rtl8139`. |
 | `vm_extra_nics` | `[]` | More network cards, `net1` and up ([networks](#networks)). |
@@ -347,7 +347,9 @@ stay IPv4 (`ansible_host`). `net6_mode` chooses:
   router's announcements are ignored.
 
 Provisioning refuses an unknown mode, an address without `static` or `static` without one, a malformed address,
-gateway or DNS server, and a prefix outside 1-128. The extra cards always ignore the router's announcements and
+gateway or DNS server, and a prefix outside 1-128. The address, the gateway and the DNS servers may not be the
+unspecified address (`::`), the loopback (`::1`) or a multicast address (`ff00::/8`), however they are written; a
+link-local gateway (`fe80::1`, without a `%interface` zone) is fine. The web UI refuses the same values. The extra cards always ignore the router's announcements and
 take no IPv6 keys. The check for exactly one default route counts IPv4's only; IPv6's is `net6_gateway`'s or the
 router's.
 

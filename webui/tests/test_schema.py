@@ -53,6 +53,27 @@ def test_the_ipv6_prefix_range_is_the_role_pattern_s(sch):
     assert sch.by_name["net6_prefix"].pattern == pattern
 
 
+@pytest.mark.parametrize(("address", "usable"), [
+    ("2001:db8::10", True), ("fe80::1", True), ("::2", True), ("1::", True), ("ff::1", True), ("::1:0", True),
+    ("::", False), ("0::0", False), ("0:0:0:0:0:0:0:0", False), ("::1", False), ("0000::0001", False),
+    ("::0:1", False), ("ff02::1", False), ("FF05::2", False), ("ff00::", False),
+])
+def test_ipv6_addresses_are_refused_as_the_role_refuses_them(sch, address, usable):
+    """The IPv6 address, the IPv6 gateway and the DNS servers take the role's patterns, which refuse ::, ::1 and
+    multicast addresses however written; a link-local gateway is fine."""
+    def accepts(field):
+        try:
+            parse_value(field, address)
+        except Invalid:
+            return False
+        return True
+
+    assert bool(re.match(sch.roles.var("provision_ipv6_pattern"), address)) == usable
+    assert bool(re.match(sch.roles.var("provision_ip_pattern"), address)) == usable
+    address_column = next(c for c in sch.server_columns if c.name == "net6_address")
+    assert accepts(address_column) == accepts(sch.by_name["net6_gateway"]) == accepts(sch.by_name["net_dns"]) == usable
+
+
 def test_inline_ranges_match_the_role_asserts():
     tasks = (REPO / "roles/ssh_hardening/tasks/main.yml").read_text()
     assert f"{s.PORT_RANGE[0]} <= (ssh_port | int) <= {s.PORT_RANGE[1]}" in tasks
@@ -170,6 +191,12 @@ def test_valid_values(sch, name, raw, expected):
     ("net6_prefix", "064", "format"),
     ("net6_gateway", "2001:db8::1/64", "format"),
     ("net6_gateway", "10.0.0.1", "format"),
+    ("net6_gateway", "::", "format"),
+    ("net6_gateway", "::1", "format"),
+    ("net6_gateway", "ff02::2", "format"),
+    ("net_dns", "::1", "format"),
+    ("net_dns", "10.0.0.1, 0:0:0:0:0:0:0:0", "format"),
+    ("net_dns", "FF02::FB", "format"),
 ])
 def test_invalid_values(sch, name, raw, message):
     with pytest.raises(Invalid, match=message):

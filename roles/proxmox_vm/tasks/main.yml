@@ -52,8 +52,8 @@
     fail_msg: >-
       {{ inventory_hostname }}: net6_mode must be one of {{ provision_net6_modes | join(', ') }}. Only static takes an
       address: net6_address must be an IPv6 address (like 2001:db8::10) with static and empty otherwise.
-      net6_prefix must be 1-128, net6_gateway empty or an IPv6 address, and net_dns a list of IPv4 or IPv6
-      addresses.
+      net6_prefix must be 1-128, net6_gateway empty or an IPv6 address (fe80::1 too), and net_dns a list of IPv4 or
+      IPv6 addresses. None of them may be :: (unspecified), ::1 (loopback) or multicast (ff00::/8).
     quiet: true
 
 # The network cards' settings go into the VM's configuration (as key=value options, so a comma could add

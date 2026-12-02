@@ -185,10 +185,16 @@ def mac(fdp):
 
 def ipv6(fdp):
     """Mostly valid IPv6 addresses in their usual spellings (compressed, full, upper case), sometimes malformed (two
-    ::, a zone, a prefix, an IPv4 tail, a line break)."""
+    ::, a zone, a prefix, an IPv4 tail, a line break), and often the unspecified address, the loopback, a multicast
+    or a link-local one in some spelling."""
     if fdp.ConsumeIntInRange(0, 9) == 0:
         return from_alphabet(fdp, "0123456789abcdefABCDEF::/%.\n g", 24)
+    special = fdp.ConsumeIntInRange(0, 5)
     groups = [f"{fdp.ConsumeIntInRange(0, 0xFFFF):x}" for _ in range(8)]
+    if special == 0:  # :: or ::1, the zeros written out or not
+        groups = ["0" * fdp.ConsumeIntInRange(1, 4) for _ in range(7)] + [fdp.PickValueInList(["0", "1", "01", "0001"])]
+    elif special == 1:  # multicast (ff00::/8) or link-local (fe80::/10)
+        groups[0] = fdp.PickValueInList(["ff02", "ff05", "ff0e", "ff00", "fe80"])
     choice = fdp.ConsumeIntInRange(0, 3)
     if choice == 0:
         text = ":".join(groups)

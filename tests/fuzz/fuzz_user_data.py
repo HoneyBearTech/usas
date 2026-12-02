@@ -8,7 +8,8 @@ roles/proxmox_vm/tasks/main.yml), the rendered user-data is valid YAML whose fie
 words, each network card's Proxmox setting holds exactly the given options (a value can't add another), the
 installed system matches every card by its MAC address, exactly one card has the IPv4 default route, and net0
 alone has IPv6 settings: accept-ra only with net6_mode auto, its address and IPv6 default route only with static
-(the IPv6 default routes are counted on their own: one with a static gateway, else none). With disk encryption,
+(the IPv6 default routes are counted on their own: one with a static gateway, else none), and no IPv6 address,
+gateway or DNS server is the unspecified address, the loopback or multicast. With disk encryption,
 the passphrase is exactly the storage layout's password and the content of the installer's key file, the
 enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII
 characters without braces. A cloud image's seed (cloud-user-data.j2 and network-config.j2) is
@@ -204,11 +205,14 @@ def network(fdp, values):
             and roles.accepted(NIC_SETTINGS, context)):
         return False
     # What the IPv6 check accepts: a mode the role knows, an address with static only, and every DNS server an IPv4
-    # or IPv6 address.
+    # or IPv6 address; never ::, ::1 or a multicast address.
     assert values["net6_mode"] in ("none", "auto", "static"), values["net6_mode"]
     assert (values["net6_mode"] == "static") == bool(str(values["net6_address"])), values
     for address in [values["net6_address"], values["net6_gateway"], *values["net_dns"]]:
         assert str(address) == "" or ipaddress.ip_address(address), address
+        if ":" in str(address):  # none a server can't use: ::, ::1, multicast (a link-local gateway is fine)
+            ip = ipaddress.IPv6Address(address)
+            assert not (ip.is_unspecified or ip.is_loopback or ip.is_multicast), address
     assert 1 <= int(values["net6_prefix"]) <= 128, values["net6_prefix"]
     context["provision_extra_nics"] = EXTRA_NICS.render({**context, **roles.render(EXTRA_NICS_VARS, context)})
     for index, item in enumerate(context["provision_extra_nics"]):

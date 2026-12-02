@@ -922,6 +922,9 @@ def test_servers_ipv6(ui):
         "servers-0-net6_address"]
     assert "isn't in the accepted format" in errors(net6_mode="static", net6_address="2001:db8::10/64")[
         "servers-0-net6_address"]
+    for unusable in ("::", "::1", "0:0:0:0:0:0:0:1", "ff02::1"):  # unspecified, loopback, multicast: as the role
+        assert "isn't in the accepted format" in errors(net6_mode="static", net6_address=unusable)[
+            "servers-0-net6_address"], unusable
     assert "Enter the server's IPv6 address" in errors(net6_mode="static")["servers-0-net6_address"]
     # The Defaults page's IPv6 is none: an address needs static on the row.
     assert "needs IPv6 static" in errors(net6_address="2001:db8::10")["servers-0-net6_address"]
@@ -954,7 +957,8 @@ def test_servers_ipv6(ui):
     assert r.status_code == 422 and r.json()["errors"] == {
         "net6_mode": "app-03: Enter the server's IPv6 address, or choose none or auto as its IPv6."}
     for field, value in (("net6_prefix", "129"), ("net6_prefix", "0"), ("net6_gateway", "2001:db8::/64"),
-                         ("net_dns", "10.0.0.1, 2001:db8::53::1")):
+                         ("net_dns", "10.0.0.1, 2001:db8::53::1"), ("net6_gateway", "::1"), ("net6_gateway", "::"),
+                         ("net6_gateway", "ff02::2"), ("net_dns", "10.0.0.1, ::1"), ("net_dns", "ff02::fb")):
         r = post(ui, "/defaults", {**DEFAULTS, field: value})
         assert r.status_code == 422 and field in r.json()["errors"], (field, value)
 
