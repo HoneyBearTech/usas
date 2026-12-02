@@ -205,6 +205,21 @@ done
 [ "$(fw_rules)" = "$before" ] || { echo "ERROR: the firewall's rules changed before the refusal" >&2; exit 1; }
 
 if [ "$family" = debian ]; then
+  step "UFW on a kernel with IPv6 off: an IPv6 source is refused with a plain message before any rule changes"
+  # A container shares the host's kernel, which has IPv6: the kernel booted with ipv6.disable=1 is stood in for by
+  # the result of the role's look at /proc/sys/net/ipv6 (an extra variable overrides the registered one).
+  for bad in '{"firewall_ssh_sources": ["192.0.2.0/24", "2001:db8::/64"]}' \
+    '{"firewall_allow": [{"port": "8443", "from": "2001:db8::10"}]}'; do
+    if ansible-playbook "${INV[@]}" playbooks/baseline.yml --limit srv-01 --tags firewall -e ssh_port=2222 \
+      -e ansible_port=2222 -e '{"firewall_kernel_ipv6": {"stat": {"exists": false}}}' -e "$bad" \
+      >"$TEST_TMP/source.log" 2>&1; then
+      cat "$TEST_TMP/source.log"; echo "ERROR: the IPv6 source in $bad wasn't refused with IPv6 off" >&2; exit 1
+    fi
+    grep -q "kernel has IPv6 switched off (no /proc/sys/net/ipv6), so UFW can't add a rule from an IPv6 source" \
+      "$TEST_TMP/source.log" || { cat "$TEST_TMP/source.log"; echo "ERROR: the refusal of $bad doesn't say why" >&2; exit 1; }
+  done
+  [ "$(fw_rules)" = "$before" ] || { echo "ERROR: the firewall's rules changed before the refusal" >&2; exit 1; }
+
   step "UFW set up with IPV6=no (IPv6 dropped, no IPv6 rules): IPV6=yes, the IPv6 SSH rule, then a rerun that changes nothing"
   # As on a server whose UFW was set up with IPv6 off: its rules have no IPv6 copies, and UFW drops all IPv6.
   docker exec "$SRV" sh -c 'sed -i "s/^IPV6=.*/IPV6=no/" /etc/default/ufw && ufw --force reset >/dev/null \

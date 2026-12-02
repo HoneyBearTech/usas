@@ -1,5 +1,26 @@
 ---
 # Ubuntu and Debian: UFW.
+# A kernel with IPv6 switched off (ipv6.disable=1) has no /proc/sys/net/ipv6: UFW can't load IPv6 rules there, so
+# IPV6 in /etc/default/ufw is left alone below, and a source that is IPv6 is refused before anything changes (UFW
+# would stop halfway with an error of its own).
+- name: Check whether the kernel has IPv6
+  ansible.builtin.stat:
+    path: /proc/sys/net/ipv6
+  register: firewall_kernel_ipv6
+
+- name: Check that no source is IPv6 when the kernel has IPv6 off
+  ansible.builtin.assert:
+    that: firewall_kernel_ipv6.stat.exists or firewall_ipv6_sources | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}'s kernel has IPv6 switched off (no /proc/sys/net/ipv6), so UFW can't add a rule from
+      an IPv6 source: {{ firewall_ipv6_sources | join(', ') }}. Take them out of firewall_ssh_sources and
+      firewall_allow's from, or turn IPv6 on in the kernel.
+    quiet: true
+  vars:
+    firewall_ipv6_sources: >-
+      {{ (firewall_ssh_sources + firewall_allow | map(attribute='from', default='any') | list) | map('string')
+         | select('search', ':') | unique | list }}
+
 - name: Install UFW
   ansible.builtin.apt:
     name: ufw
@@ -13,13 +34,7 @@
     # UFW filters IPv6 only with IPV6=yes in /etc/default/ufw (the package's default); with IPV6=no it drops all IPv6
     # and keeps none of the rules' IPv6 copies. Set before the rules below, so each gets its IPv6 copy. A UFW that is
     # running reloads at once: until it does, it can't add rules (their IPv6 copies would have no chain to go in).
-    # A kernel with IPv6 switched off (ipv6.disable=1) has no /proc/sys/net/ipv6: UFW can't load IPv6 rules there,
-    # so the setting is left alone.
-    - name: Check whether the kernel has IPv6
-      ansible.builtin.stat:
-        path: /proc/sys/net/ipv6
-      register: firewall_kernel_ipv6
-
+    # Left alone where the kernel has IPv6 off.
     - name: Let UFW filter IPv6
       ansible.builtin.lineinfile:
         path: /etc/default/ufw

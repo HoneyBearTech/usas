@@ -182,7 +182,9 @@ Each source is checked before the firewall changes: `any`, or an IPv4 or IPv6 ad
 (`firewall_source_pattern`). On firewalld an IPv6 source becomes a rich rule with `family="ipv6"`. On UFW the
 baseline turns on UFW's IPv6 rules (`IPV6=yes` in `/etc/default/ufw`, then `ufw reload`) before it adds the SSH
 rule, so IPv6 is filtered like IPv4; with `IPV6=no` UFW drops every IPv6 packet, so turning it on opens SSH
-(with `any`) and each rule without `from` over IPv6 too. A kernel with IPv6 turned off is left as it is.
+(with `any`) and each rule without `from` over IPv6 too. A kernel with IPv6 turned off (no `/proc/sys/net/ipv6`)
+is left as it is, and there an IPv6 source in `firewall_ssh_sources` or a rule's `from` is refused with a plain
+message before UFW is touched.
 
 The `firewall_*` names are new in 0.7.0. Their names before, `ufw_default_incoming`, `ufw_logging`,
 `ufw_ssh_limit`, `ufw_ssh_sources` and `ufw_allow`, are still read until 1.0: a `firewall_*` setting takes the
