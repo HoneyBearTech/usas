@@ -8,6 +8,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
 ### Added
 
 - **Web UI:** the SSH keys a run puts on the servers are shown before it runs. A Save on the Defaults page
@@ -64,6 +66,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Changed
 
+- **Repository:** the repository is now `HoneyBearTech/usas` (#218). The old address still forwards to it, and
+  the links in the docs point at the new name.
 - **Ansible collections are pinned to exact versions** in `requirements.yml` (`community.proxmox` 2.1.0,
   `community.general` 12.6.8, `ansible.posix` 2.2.2, the ones CI tests with) instead of ranges, so every install gets
   the same tested versions. `make deps` replaces a collection whose version differs, Renovate proposes each new
@@ -105,16 +109,12 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   there, as `make kubernetes-upgrade` does, instead of leaving the API unanswered for a few seconds during the
   reboot. A handover that fails uncordons the node and fails the server without a reboot
   ([docs/updates.md](docs/updates.md#kubernetes-members)).
-- **OS catalog:** newer cloud images pinned for Debian 13 (20261123-2671) and CentOS Stream 9 and 10
-  (20261124.0). Debian and CentOS Stream publish no signatures for these images (the catalog marks them
-  `signed: false`), so their checksums are unsigned and come over HTTPS only.
-- **OS catalog:** newer cloud images pinned for Debian 12 (20261026-2643) and 13 (20261103-2651), CentOS Stream 9
-  and 10 (20261103.0) and AlmaLinux 9 (9.8-20261102), each checked against the vendor's signed checksums.
-- **OS catalog:** the newest cloud images pinned again for Ubuntu 22.04 (20261109) and 26.04 (20261108), Debian 12
-  (20261117-2665) and 13 (20261116-2664), CentOS Stream 9 and 10 (20261118.0), Rocky Linux 9 (9.9-20261112.0) and
-  10 (10.3-20261112.0) and AlmaLinux 9 (9.9-20261116) and 10 (10.3-20261116.0), each checked against the vendor's
-  checksums (and their signatures for Ubuntu, Rocky Linux and AlmaLinux; Debian and CentOS Stream publish none, so
-  theirs come over HTTPS). Rocky Linux and AlmaLinux move to point releases 9.9 and 10.3.
+- **OS catalog:** the cloud images pinned are now Ubuntu 22.04 (20261109), 24.04 (20261017) and 26.04
+  (20261108), Debian 12 (20261117-2665) and 13 (20261123-2671), CentOS Stream 9 and 10 (20261124.0), Rocky Linux
+  9 (9.9-20261112.0) and 10 (10.3-20261112.0) and AlmaLinux 9 (9.9-20261116) and 10 (10.3-20261116.0). Ubuntu,
+  Rocky Linux and AlmaLinux sign their checksums, and the signatures are checked. Debian and CentOS Stream
+  publish no signatures for these images (the catalog marks them `signed: false`), so their checksums are
+  unsigned and come over HTTPS only. Rocky Linux and AlmaLinux move to point releases 9.9 and 10.3.
 - **k3s catalog:** adds k3s v1.36.6+k3s1 and v1.37.2+k3s1, moves kube-vip to v1.3.2, Helm to v4.3.2 and Argo
   CD's chart to 10.17.1 (Argo CD v3.6.1); `make k3s-catalog` now keeps the pinned chart unless `CHART=<version>`
   or `CHART=newest` asks for another.
@@ -1248,7 +1248,8 @@ Ansible playbooks.
 - `setup.sh`, `setupLibrary.sh`, the bash test-library submodule (`.gitmodules`), and the CircleCI and old
   GitHub Actions configurations that tested them.
 
-[Unreleased]: https://github.com/HoneyBearTech/usas/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/HoneyBearTech/usas/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/HoneyBearTech/usas/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/HoneyBearTech/usas/releases/tag/v0.8.1
 [0.8.0]: https://github.com/HoneyBearTech/usas/releases/tag/v0.8.0
 [0.7.0]: https://github.com/HoneyBearTech/usas/releases/tag/v0.7.0

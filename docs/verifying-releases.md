@@ -22,7 +22,7 @@ what you downloaded came from that workflow, unchanged:
 
 This applies to every release from the first one,
 [v0.1.0](https://github.com/HoneyBearTech/usas/releases/tag/v0.1.0). The examples use
-[v0.8.1](https://github.com/HoneyBearTech/usas/releases/tag/v0.8.1); use the version you
+[v0.9.0](https://github.com/HoneyBearTech/usas/releases/tag/v0.9.0); use the version you
 downloaded. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3.0 or later (with
 cosign 2.6, add `--new-bundle-format`), and the [GitHub CLI](https://cli.github.com/) for the provenance.
 
@@ -44,22 +44,22 @@ the archive and the SBOM match it.
 ## Build provenance
 
 ```sh
-gh attestation verify ubuntu-server-auto-setup-0.8.1.tar.gz --repo HoneyBearTech/ubuntu-server-auto-setup \
-  --signer-workflow HoneyBearTech/ubuntu-server-auto-setup/.github/workflows/release.yml
+gh attestation verify ubuntu-server-auto-setup-0.9.0.tar.gz --repo HoneyBearTech/usas \
+  --signer-workflow HoneyBearTech/usas/.github/workflows/release.yml
 ```
 
-It prints the verified attestation, including the commit and the workflow run. Releases up to 0.8.1 were
-signed before the repository was renamed, so they name `HoneyBearTech/ubuntu-server-auto-setup`; for later
-releases use `HoneyBearTech/usas` in both options. To verify offline, add
-`--bundle ubuntu-server-auto-setup-0.8.1.provenance.sigstore.json`. The same works for the SBOM.
+It prints the verified attestation, including the commit and the workflow run. Releases 0.8.1 and earlier were
+signed before the repository was renamed, so for them use `HoneyBearTech/ubuntu-server-auto-setup` in both
+options. To verify offline, add `--bundle ubuntu-server-auto-setup-0.9.0.provenance.sigstore.json`. The same
+works for the SBOM.
 
 ## The container image
 
 Check the image's signature before you run it (`start.ps1 -Verify` does the same on Windows). The examples use
-0.8.1; use the version you pull, or `latest`.
+0.9.0; use the version you pull, or `latest`.
 
 ```sh
-cosign verify docker.io/honeybeartech/ubuntu-server-auto-setup:0.8.1 \
+cosign verify docker.io/honeybeartech/ubuntu-server-auto-setup:0.9.0 \
   --certificate-identity-regexp '^https://github\.com/HoneyBearTech/(usas|ubuntu-server-auto-setup)/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -68,10 +68,13 @@ It proves the image was pushed by the release workflow on a version tag. Its bui
 GitHub attestation:
 
 ```sh
-gh attestation verify oci://docker.io/honeybeartech/ubuntu-server-auto-setup:0.8.1 \
-  --repo HoneyBearTech/ubuntu-server-auto-setup \
-  --signer-workflow HoneyBearTech/ubuntu-server-auto-setup/.github/workflows/release.yml
+gh attestation verify oci://docker.io/honeybeartech/ubuntu-server-auto-setup:0.9.0 \
+  --repo HoneyBearTech/usas \
+  --signer-workflow HoneyBearTech/usas/.github/workflows/release.yml
 ```
+
+Images of 0.8.1 and earlier were signed before the repository was renamed, so for them use
+`HoneyBearTech/ubuntu-server-auto-setup` in both `--repo` and `--signer-workflow`.
 
 To pin exactly the image a release published, use the digest in that release's `images.txt` (after
 checking `SHA256SUMS` as above): `docker pull honeybeartech/ubuntu-server-auto-setup@sha256:...`. The same
@@ -87,7 +90,7 @@ whose public half is in [`.github/allowed_signers`](../.github/allowed_signers):
 
 ```sh
 git clone https://github.com/HoneyBearTech/usas.git && cd usas
-git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v0.8.1
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v0.9.0
 ```
 
 It should print `Good "git" signature for 31805425+HoneyBearTech@users.noreply.github.com`. Check

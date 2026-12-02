@@ -15,7 +15,7 @@ run (now removed by default, `admin_sudo_nopasswd: false`). The steps below chec
 
 Use a disposable VM ID and address, never a server you need: provisioning wipes the VM's disk. In the
 commands, `192.0.2.10` stands for the test VM's address, `test-01` for its inventory name, `9001` for its
-VM ID, `sysadmin` for the admin user, `<iso-storage>` for the ISO storage and `0.8.1` for the version to
+VM ID, `sysadmin` for the admin user, `<iso-storage>` for the ISO storage and `0.9.0` for the version to
 be tagged; replace them with yours.
 
 ## Pre-flight
@@ -24,7 +24,7 @@ be tagged; replace them with yours.
   it, with the version it will be tagged as, so the web UI shows that version:
 
   ```bash
-  docker build --build-arg USAS_VERSION=0.8.1 -t ubuntu-server-auto-setup:rc .
+  docker build --build-arg USAS_VERSION=0.9.0 -t ubuntu-server-auto-setup:rc .
   docker run -d --name usas-rc -p 127.0.0.1:8080:8080 -v usas-rc-data:/data ubuntu-server-auto-setup:rc
   ```
 
@@ -149,7 +149,11 @@ be tagged; replace them with yours.
   second run changes nothing. Then fleet updates with
   `updates_reboot: if_required` and `updates_k8s_wait_longhorn: true` on a cluster whose members need a reboot:
   never two servers, nor a server and an agent, in one wave; each node drained before its reboot and uncordoned
-  after; the Longhorn volume `healthy` before the next wave starts:
+  after; the Longhorn volume `healthy` before the next wave starts; and the server holding the VIP hands it to
+  another server before it reboots (the run shows the "Hand the API's address to another server before the
+  reboot" task, and the lease `kube-system/plndr-cp-lock` names another server before the reboot starts), and the
+  loop below keeps printing 200s, with no more than a few seconds without one, while it reboots
+  ([updates.md](updates.md#kubernetes-members)):
 
   ```bash
   while sleep 1; do curl -sk -o /dev/null -w "%{http_code} " https://192.0.2.20:6443/ping; done   # 200s throughout
@@ -551,6 +555,16 @@ console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before you add it t
 
 - [ ] A run's output streams to the page as it happens, and the finished run is in **History** with its
   log.
+- [ ] **The SSH keys on Defaults**, by hand: change the GitHub user and **Preview the keys**, and Save: both
+  show each key's type and `SHA256:` fingerprint, in tables titled by where the keys come from. Then save a
+  Keys URL that contains the placeholder, such as `https://github.com/{{ github_user }}.keys`: **Preview the
+  keys** and Save show the same keys as the GitHub user's, with no error about the placeholder.
+- [ ] **The SSH keys on Run**, by hand, with `keys`, `baseline` or `site` chosen:
+  on the first real run on a fresh data volume (`usas-rc-data`) the page shows the keys, warns that the servers
+  never had keys from the web UI and needs a tick in **These are my keys**: without it the run is refused, with it
+  the run passes. After a key is added to or removed from the GitHub account, the next real run's warning lists
+  the added and removed fingerprints and the servers, and needs the tick again. An unchanged second real run
+  needs no tick, and a check run needs none whatever the warnings.
 - [ ] **Kubernetes** ([kubernetes.md](kubernetes.md#8-in-the-web-ui)), if the release touches the web UI's
   clusters or `k3s`, with the throwaway cluster's VMs: on **Defaults → Kubernetes clusters**, add cluster `test`
   (the catalog's older release, the VIP, the pool); **Make a token and show it once** for each token: each is
@@ -648,6 +662,24 @@ console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before you add it t
   curl -s http://localhost:8080/api/session | grep -o '"version":"[^"]*"'
   ```
 
+## Tagging
+
+Only when every step above passed, and on the commit they ran against (the one "What is under test" names),
+not on whatever `main` is by then:
+
+- [ ] The tag is signed with the maintainer's SSH key, the one in
+  [`.github/allowed_signers`](../.github/allowed_signers), and pushed, and the release workflow starts. Git must
+  be set to sign with that key (`gpg.format ssh` and `user.signingkey`), and the `tag -v` line must print the
+  Good signature before you push. Replace `<commit>` with the commit "What is under test" names:
+
+  ```bash
+  git tag -s v0.9.0 <commit> -m "v0.9.0"
+  git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v0.9.0   # Good "git" signature
+  git push origin v0.9.0
+  ```
+
+- [ ] Wait for the **Release** run to finish (**Actions** on GitHub), then do the steps below.
+
 ## The published image
 
 After the tag is pushed and the release workflow has finished, check what it published, in both
@@ -656,7 +688,7 @@ registries ([verifying-releases.md](verifying-releases.md#the-container-image)):
 - [ ] The signature and the build provenance verify on Docker Hub and on GHCR:
 
   ```bash
-  for image in docker.io/honeybeartech/ubuntu-server-auto-setup:0.8.1 ghcr.io/honeybeartech/ubuntu-server-auto-setup:0.8.1; do
+  for image in docker.io/honeybeartech/ubuntu-server-auto-setup:0.9.0 ghcr.io/honeybeartech/ubuntu-server-auto-setup:0.9.0; do
     cosign verify "$image" \
       --certificate-identity-regexp '^https://github\.com/HoneyBearTech/(usas|ubuntu-server-auto-setup)/\.github/workflows/release\.yml@refs/tags/v' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com

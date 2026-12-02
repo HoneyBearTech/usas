@@ -4,6 +4,32 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-02: prepare v0.9.0
+
+Job `release-0-9-0`, [#238](https://github.com/HoneyBearTech/usas/pull/238).
+
+**Decision:** the next release is 0.9.0, a minor version: the changes since 0.8.1 add features (the SSH keys shown
+before they're installed, with a confirmation tick on real runs) and need no upgrade step. The CHANGELOG section is
+dated 2026-12-02, the day it was prepared; if the tag is pushed on another day, the date is corrected first.
+
+**Why the extra fixes:** releases from 0.9.0 on are signed under the repository's new name, so the attestation
+commands in `docs/verifying-releases.md` must name `HoneyBearTech/usas` (the cosign checks already accept both
+names). The CHANGELOG entry that said Debian's and CentOS Stream's checksums were signed was wrong (the catalog marks
+them `signed: false`), and the rename itself had no entry.
+
+**Tagging:** the checklist's new step tags the commit the real-Proxmox run tested by name, not whatever is checked
+out, and checks the tag's signature against `.github/allowed_signers` before it is pushed. The release workflow
+does not check the tag's signature itself, so this step is where it gets checked.
+
+**Not done:** the tag, the publish and the real-Proxmox run (the maintainer's); Renovate's waiting updates (nothing
+in the release policy needs them first); anything under `.github/`.
+
+**Review findings declined:**
+- List the web UI's small wording and styling changes from #233 (for example "1 VM" instead of "1 VM(s)"): too
+  minor for the release notes; the neighbouring web UI entries cover them.
+- Re-wrap a long line in the 0.9.0 CHANGELOG entries: it came from the Unreleased text, lint doesn't flag it, and
+  older sections have the same.
+
 ## 2026-12-01: pin the Ansible collections to the versions CI tests
 
 Job `tested-collection-versions`, [#237](https://github.com/HoneyBearTech/usas/pull/237).
