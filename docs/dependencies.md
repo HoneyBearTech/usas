@@ -34,7 +34,7 @@ copied into the repository ("vendored").
 | Python packages in the container image (the control-node and web UI packages, resolved) | `requirements-webui.txt`, compiled from `requirements-webui.in` | exact versions with SHA-256 hashes, wheels only | `pip install --require-hashes` in the `Dockerfile` |
 | The web UI app's packages: React and the Atkinson Hyperlegible fonts in the app; Vite, TypeScript, Vitest, Testing Library, jsdom, axe-core, Playwright and `@axe-core/playwright` to build and test it | `webui/frontend/package.json` | exact versions, and every package (also indirect ones) with its version and SHA-512 integrity hash in `webui/frontend/package-lock.json` | `npm ci --ignore-scripts` (`make app`, CI, the image's build stage) |
 | Container image bases (`node:24-slim` for the app's build stage, `python:3.14-slim`) and the Debian packages (`openssh-client`, `tzdata`) | `Dockerfile` | image digests; Debian packages at the security archive's current version | `docker build`, release workflow |
-| Ansible collections (`community.proxmox`, `community.general`, `ansible.posix`) | `requirements.yml` | version ranges | `ansible-galaxy collection install -r requirements.yml` (`make deps`) |
+| Ansible collections (`community.proxmox`, `community.general`, `ansible.posix`) | `requirements.yml` | exact versions, the ones CI tests | `ansible-galaxy collection install -r requirements.yml --upgrade` (`make deps`) |
 | CI actions | `.github/workflows/*.yml` | full commit SHAs | GitHub Actions |
 | Python packages in CI (all of the above, resolved) | `requirements-ci.txt`, compiled from `requirements-ci.in` | exact versions with SHA-256 hashes (`pip install --require-hashes`) | CI and `make test` |
 | CI container images (gitleaks, actionlint, hadolint, Trivy) | `.github/workflows/checks.yml`, `release.yml` | image digests (`@sha256:…`) | Docker |
@@ -62,14 +62,21 @@ run time, with the key that ships in `roles/installer_iso/files/`. These are run
 infrastructure rather than dependencies of the project's code: the vendors' mirrors and signing keys are
 trusted as [security.md](security.md) describes.
 
-Version ranges, not exact pins, are used for a control node you set up yourself on purpose: there the
-project is a set of playbooks you run, and you should get Ansible's and the collections' bug and security
-fixes without waiting for a release. The ranges stop at the next major version, which may break the
-playbooks. CI and the container image, which the project builds itself, install exact, hash-pinned sets
-(`requirements-ci.txt`, `requirements-webui.txt`). The collections in the image are the newest in range at
-build time; the image lists them in `/app/collections/VERSIONS.txt`. Each release's notes list the exact
-ansible-core and collection versions the release's checks ran with (`scripts/tested-versions.sh`, run by
-the release workflow).
+Version ranges, not exact pins, are used for the Python packages of a control node you set up yourself on
+purpose: there the project is a set of playbooks you run, and you should get Ansible's bug and security fixes
+without waiting for a release. The ranges stop at the next major version, which may break the playbooks. CI and
+the container image, which the project builds itself, install exact, hash-pinned sets (`requirements-ci.txt`,
+`requirements-webui.txt`).
+
+The Ansible collections are exact everywhere: `requirements.yml` pins each one to the version CI tests with,
+because `community.general` alone puts out a release almost every day and two installs a day apart would
+otherwise run different, untested code. CI, the release, the container image and `make deps` all install from
+that file, so they all get the same versions. A new version arrives as a Renovate pull request that runs the
+full tests; merging it moves the pin. `tests/tools/test_requirements_pins.py` fails on a range, a missing
+version or a duplicate. The image lists its collections in `/app/collections/VERSIONS.txt`. Each release's
+notes list the exact ansible-core and collection versions the release's checks ran with
+(`scripts/tested-versions.sh`, run by the release workflow), and the script fails if an installed collection
+differs from its pin, so a release can't list versions it didn't test with.
 
 The web UI's app is built from npm packages. `npm ci` installs exactly what `package-lock.json` lists and
 refuses a package whose contents don't match its recorded hash; no package runs an install script
@@ -96,7 +103,7 @@ stay in the image's build stage.
   | `.github/workflows/*.yml` | GitHub Actions | Minor and patch updates of the actions grouped; the three `github/codeql-action` actions always move together; `python-version` and `node-version` of the jobs follow the same limits as the images |
   | The digest-pinned images in `docker run` commands in `checks.yml` and `release.yml` (actionlint, hadolint, osv-scanner, Trivy, gitleaks) | regex custom manager | Tag and digest move together |
   | `Dockerfile`, `tests/images/pve-node/Dockerfile`, `tests/images/ubuntu-target/Dockerfile` | Dockerfile | Python stays below 3.15 (ansible-core 2.20 supports 3.12 to 3.14), Node.js on long-term-support releases (even numbers); the test target image's stages keep their release and only their digests move |
-  | `requirements.yml` | Ansible Galaxy | Proposes widening a range when a collection has a new major version |
+  | `requirements.yml` | Ansible Galaxy | Proposes each new collection version as its own pull request that moves the exact pin; the pull request runs the full tests and waits for the maintainer to merge it |
 
   The rest of `tests/` is not scanned, and the project's own image in `docker-compose.yml` is not updated.
 
@@ -121,9 +128,11 @@ stay in the image's build stage.
   digests and tags, including the web UI image's Python and Node.js base images and the tool images in the
   workflows); the `python-version` and `node-version` of the CI jobs; and anything Renovate can't classify as
   a patch or minor update, and a new `atheris` pin. The maintainer also tries runtime-package majors against a disposable VM.
-- **Ansible collections**: Renovate's pull request for a new major version is only a prompt. The maintainer
-  checks the collections' changelogs and security advisories at least monthly and before every release, and
-  widens the ranges in `requirements.yml` when a new major version has been tested.
+- **Ansible collections**: Renovate proposes every new version, including new major versions, as its own pull
+  request, and nothing merges by itself. The maintainer reads the collection's changelog before merging, and
+  checks the collections' security advisories at least monthly and before every release: neither the scanners in
+  CI nor Renovate's alerts know Galaxy collections, so a collection security fix is only visible as one of
+  these pull requests.
 - **Every pull request** runs **dependency review**, which fails when the change adds or updates a
   dependency with a known vulnerability of moderate or higher severity, or with a license outside the
   allowlist.
@@ -154,8 +163,8 @@ stay in the image's build stage.
 ## Policy for vulnerabilities in dependencies
 
 Severities are the advisory's CVSS rating. "Fixed" means the vulnerable version is excluded from the
-ranges on `main` (or the playbooks no longer use the affected feature) and, if a release is affected, a
-patched release is published.
+ranges (or, for the collections, the pins) on `main` (or the playbooks no longer use the affected feature) and,
+if a release is affected, a patched release is published.
 
 | Severity | Remediation threshold |
 | --- | --- |
@@ -217,8 +226,10 @@ A release is only published when, at the time of the release:
 
 - `main` has no open dependency finding past its remediation threshold;
 - the required CI checks passed on the release commit (the release workflow runs them again on the tag);
-- the latest collections allowed by `requirements.yml` and the latest ansible-core in range have been
-  used for a run against a disposable VM;
+- the collections pinned in `requirements.yml` and the latest ansible-core in range have been used for a run
+  against a disposable VM;
+- the release notes' "Tested with" section was written (the script fails if an installed collection differs
+  from its pin in `requirements.yml`);
 - the release image passes the Trivy scan and the smoke test (the release workflow stops otherwise);
 - `make catalog-check` and `make k3s-catalog-check` pass: every pinned image, binary, chart and signature still
   matches upstream.

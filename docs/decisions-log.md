@@ -4,6 +4,37 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-01: pin the Ansible collections to the versions CI tests
+
+Job `tested-collection-versions`, [#237](https://github.com/HoneyBearTech/usas/pull/237).
+
+**Decision:** `requirements.yml` gives each collection an exact version (the ones CI ran on main: `community.proxmox`
+2.1.0, `community.general` 12.6.8, `ansible.posix` 2.2.2), and a new version only comes in through a Renovate pull
+request that runs the full tests. **Why:** the ranges let every install take the newest release in range, and
+`community.general` releases almost daily, so CI runs, the image and control nodes could each get a different,
+untested version. Everything else the project installs was already exact.
+
+- **Control nodes give up automatic collection fixes.** The reasoning for ranges (fixes without waiting
+  for a release) still holds for the Python packages in `requirements.txt`, which keep their ranges; for the
+  collections, a tested set was judged worth more. A collection security fix arrives as a Renovate pull request,
+  since no vulnerability scanner covers Galaxy collections.
+- **No checksums or signatures:** Galaxy publishes no signatures for these collections, and `ansible-galaxy` can't
+  check a recorded checksum; a checking script wouldn't cover CI, which installs from files the job may not change.
+  Left as a roadmap item.
+- **No automatic merging** of collection updates: they wait for the maintainer, like the Docker image updates.
+- **`make deps` uses `--upgrade`**, which replaces an installed collection whose version differs from the pin, older
+  or newer, and skips matching ones without downloading them; tested against both.
+- **Renovate:** `rangeStrategy` moves from `widen` to `pin`. A local lookup before and after showed it had skipped
+  `community.proxmox` (the inline comment on its line hid the version); now all three are found and the only update
+  offered is `community.general` 14.1.0, a major version.
+- **Not changed:** the CI cache step (`.github/actions/ansible-collections/action.yml`) still includes the week in
+  its key and its comment still talks about ranges; harmless, and outside what the job may change.
+- **Review findings acted on:** the plan review asked for `make deps` to replace installed collections, for a test of
+  the release-notes script on every pull request, for that script to read the file as YAML and check before
+  printing, for the Python packages' range reasoning to stay, and for `docs/upgrading.md`. QA asked for one
+  paragraph to be re-wrapped. **Rejected:** that the plan's "What Sean asked for" heading might not match other
+  plans (it's the heading every plan in this repo uses).
+
 ## 2026-12-01: stop the real-image boot test failing at random on its first login
 
 Job `cloud-boot-ssh-burst`, [#230](https://github.com/HoneyBearTech/usas/pull/230).

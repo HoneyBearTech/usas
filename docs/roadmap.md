@@ -98,7 +98,10 @@ clusters built, upgraded and kept updated from the inventory
 **Supply chain**
 - Done: CI and the image install hash-pinned sets of Python packages (`requirements-ci.txt`,
   `requirements-webui.txt`).
-- A tested list of collection versions.
+- Done: a tested list of collection versions. `requirements.yml` pins each Ansible collection to the exact version
+  CI tests, a test keeps it that way, and Renovate proposes each new version as its own pull request
+  ([dependencies.md](dependencies.md)).
+- Checking the collections' downloads against recorded checksums, which `ansible-galaxy` can't do itself.
 
 **Security and project health**
 - Keep the [OpenSSF Best Practices](https://www.bestpractices.dev/projects/15740) Passing and Silver

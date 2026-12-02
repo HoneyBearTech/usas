@@ -54,7 +54,7 @@
     "managerFilePatterns": [
       "/^requirements\\.ya?ml$/"
     ],
-    "rangeStrategy": "widen"
+    "rangeStrategy": "pin"
   },
   "pip-compile": {
     "managerFilePatterns": [

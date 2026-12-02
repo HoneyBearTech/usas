@@ -20,7 +20,7 @@ on the new release change nothing, going back is refused; at least 80% task cove
 | Image smoke test | the container image built from the checkout, driven like a browser against the mock Proxmox API, including real `ansible-playbook` runs: provisioning, and the baseline on a systemd container; then `start.ps1` | `make smoke` (needs Docker) | every pull request and push to `main`, and on the release image before it is pushed |
 | VMs page integration | the image, the mock Proxmox API and two Ubuntu 26.04 systemd containers standing in for VMs the project didn't create: host-key pinning, a check run, the real run after a confirmation, a second check run that changes nothing, a guest claiming another VM's address refused, an updates check, install and second check on the second container, the audit log, and no secret on the VMs | `make webui-vms` (needs Docker) | every pull request (not a required check) |
 | Fuzzing | the code that turns inventory values into files and commands, and the OS catalog tool's parsers, with arbitrary inputs | `make fuzz` (Linux x86-64) | every pull request and push to `main`, ten minutes per target weekly |
-| OS catalog tool | `tools/update_os_catalog.py` and `tools/update_k3s_catalog.py` offline, against made-up vendor indexes signed with a throwaway key: the newest build is chosen, signatures by other keys, changed checksum files and missing signatures are refused, unsafe values are refused, the catalog file reads back the same; at least 80% statement coverage | `make catalog-test` (needs `gpg`) | every pull request and push to `main`, in "Lint + syntax check" (required) |
+| OS catalog tool and pins | `tools/update_os_catalog.py` and `tools/update_k3s_catalog.py` offline, against made-up vendor indexes signed with a throwaway key: the newest build is chosen, signatures by other keys, changed checksum files and missing signatures are refused, unsafe values are refused, the catalog file reads back the same; at least 80% statement coverage. The same run checks that `requirements.yml` pins every collection to one exact `1.2.3` version (no range, missing version or duplicate) and that `scripts/tested-versions.sh` fails when an installed collection differs from its pin | `make catalog-test` (needs `gpg`) | every pull request and push to `main`, in "Lint + syntax check" (required) |
 | OS catalog check | every image the catalog pins, against the real vendors: the signature on the checksum file (pinned keys), the checksum, and that the image can still be downloaded; newer builds are listed | `make catalog-check` | pull requests that change the catalog, the script or its keys; weekly, opening or updating an issue when a pin fails or a newer build is out (and closing it when the catalog checks out again) |
 | k3s catalog check | every pin in the k3s catalog, against GitHub, GHCR and `get.helm.sh`: each binary's SHA-256 against k3s' own `sha256sum-<arch>.txt`, that it can still be downloaded, each image's digest against what GHCR serves for its tag, Helm's archives and Argo CD's chart against their signed checksum and provenance files (`gpgv`); newer k3s patch releases, kube-vip images, Helm and chart releases are listed | `make k3s-catalog-check` | with the OS catalog check, in the same workflow and issue |
 | Real installer ISO | the real Ubuntu 26.04 live-server ISO the OS catalog pins, checked against the catalog's checksum and again against Ubuntu's real signature on `SHA256SUMS` with the shipped key (as for an unpinned point release), and its remastering; then an install from it in QEMU with Secure Boot and a TPM 2.0, with an encrypted disk, and boots of the result | `tests/real-iso.sh` (set `USAS_ISO_CACHE` to a folder holding the ISO to skip the download, and `USAS_LOG_DIR` to keep each play's log; a failed play shows its failed tasks), then `tests/secure-boot-install.sh` (Linux with KVM) | weekly, and on pull requests that change the installer roles, the OS catalog or the installer's configuration; CI caches the ISO by its SHA-256 and keeps the logs of a failed run for 7 days |
@@ -35,8 +35,8 @@ suites; the required "Integration tests" check passes with them skipped. The `ch
 `main` always run everything. A new push to a pull request cancels the CI, CodeQL and fuzzing runs still going
 for its last push. The CI jobs restore the Ansible collections from a cache
 (`.github/actions/ansible-collections`), keyed on `requirements.yml` and the ISO week, so each week's first run
-installs the newest releases within `requirements.yml`'s ranges from Galaxy and the rest of the week's runs reuse
-them.
+installs the exact versions `requirements.yml` pins from Galaxy and the rest of the week's runs reuse them. A
+pull request that changes `requirements.yml` (a Renovate collection update, for example) runs the whole suite.
 
 ## The integration tests
 
@@ -628,7 +628,7 @@ You need Docker (privileged containers, for systemd), Python with the CI package
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements-ci.txt
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml --upgrade
 make test
 ```
 
