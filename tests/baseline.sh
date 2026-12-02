@@ -175,6 +175,50 @@ play tests/verify-baseline.yml -e expect_port=2222 -e ansible_port=2222
 cool_down
 play --idempotent playbooks/baseline.yml --limit srv-01 -e ssh_port=2222 -e ansible_port=2222
 
+step "the firewall: SSH from anywhere, an IPv4 network and an IPv6 network, each in its own family's rules"
+# Documentation networks: the test's own connection keeps coming in through "any".
+SOURCES='{"firewall_ssh_sources": ["any", "192.0.2.0/24", "2001:db8::/64"]}'
+cool_down
+play playbooks/baseline.yml --limit srv-01 --tags firewall -e ssh_port=2222 -e ansible_port=2222 -e "$SOURCES"
+cool_down
+play --idempotent playbooks/baseline.yml --limit srv-01 --tags firewall -e ssh_port=2222 -e ansible_port=2222 -e "$SOURCES"
+cool_down
+play tests/verify-baseline.yml -e expect_port=2222 -e ansible_port=2222 -e "$SOURCES" \
+  -e '{"expect_ssh_sources": ["any", "192.0.2.0/24", "2001:db8::/64"]}'
+
+step "the firewall: a source that isn't an address or network is refused before any rule changes"
+fw_rules() {
+  if [ "$family" = rhel ]; then docker exec "$SRV" firewall-cmd --permanent --list-all
+  else docker exec "$SRV" sh -c 'cat /etc/ufw/user.rules /etc/ufw/user6.rules'; fi
+}
+before="$(fw_rules)"
+for bad in '{"firewall_ssh_sources": ["10.0.0.0/8 port 22"]}' '{"firewall_ssh_sources": "2001:db8::/64"}' \
+  '{"firewall_allow": [{"port": "8443", "from": "2001:db8::/64\" accept rule family=\"ipv4"}]}' \
+  '{"firewall_allow": [{"port": "8443", "from": "2001:db8::1::2"}]}'; do
+  if ansible-playbook "${INV[@]}" playbooks/baseline.yml --limit srv-01 --tags firewall -e ssh_port=2222 \
+    -e ansible_port=2222 -e "$bad" >"$TEST_TMP/source.log" 2>&1; then
+    cat "$TEST_TMP/source.log"; echo "ERROR: the firewall source in $bad wasn't refused" >&2; exit 1
+  fi
+  grep -q "Each source, and each rule's from, is any or an IPv4 or IPv6 address or network" "$TEST_TMP/source.log" \
+    || { cat "$TEST_TMP/source.log"; echo "ERROR: the refusal of $bad doesn't say why" >&2; exit 1; }
+done
+[ "$(fw_rules)" = "$before" ] || { echo "ERROR: the firewall's rules changed before the refusal" >&2; exit 1; }
+
+if [ "$family" = debian ]; then
+  step "UFW set up with IPV6=no (IPv6 dropped, no IPv6 rules): IPV6=yes, the IPv6 SSH rule, then a rerun that changes nothing"
+  # As on a server whose UFW was set up with IPv6 off: its rules have no IPv6 copies, and UFW drops all IPv6.
+  docker exec "$SRV" sh -c 'sed -i "s/^IPV6=.*/IPV6=no/" /etc/default/ufw && ufw --force reset >/dev/null \
+    && ufw limit 2222/tcp comment ssh >/dev/null && ufw --force enable >/dev/null'
+  docker exec "$SRV" sh -c '! ip6tables -S ufw6-user-input 2>/dev/null | grep -q -- "--dport 2222 "' \
+    || { echo "ERROR: UFW has an IPv6 SSH rule with IPV6=no" >&2; exit 1; }
+  cool_down
+  play playbooks/baseline.yml --limit srv-01 --tags firewall -e ssh_port=2222 -e ansible_port=2222
+  cool_down
+  play --idempotent playbooks/baseline.yml --limit srv-01 --tags firewall -e ssh_port=2222 -e ansible_port=2222
+  cool_down
+  play tests/verify-baseline.yml -e expect_port=2222 -e ansible_port=2222
+fi
+
 step "notifications, a mail relay, time sources and passwordless sudo on, a rerun that changes nothing, then off again"
 # tests/hardening-vars.yml without the kernel, audit and AppArmor parts (tests/run.sh covers those on Ubuntu).
 python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1]))

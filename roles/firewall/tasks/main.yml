@@ -1,4 +1,20 @@
 ---
+# Each source goes into a UFW command or a firewalld rich rule, so it is checked before any rule is written.
+- name: Check the firewall's sources
+  ansible.builtin.assert:
+    that:
+      - firewall_ssh_sources is sequence and firewall_ssh_sources is not string and firewall_ssh_sources is not mapping
+      - firewall_ssh_sources | map('string') | reject('match', firewall_source_pattern) | list | length == 0
+      - firewall_allow is sequence and firewall_allow is not string and firewall_allow is not mapping
+      - firewall_allow | reject('mapping') | list | length == 0
+      - firewall_allow | map(attribute='from', default='any') | map('string') | reject('match', firewall_source_pattern)
+        | list | length == 0
+    fail_msg: >-
+      firewall_ssh_sources must be a list, and firewall_allow a list of rules ({ port, proto, from, comment }). Each
+      source, and each rule's from, is any or an IPv4 or IPv6 address or network, like 10.0.0.0/24, 192.0.2.10,
+      2001:db8::/64 or 2001:db8::10.
+    quiet: true
+
 - name: Check the Docker-published ports settings
   ansible.builtin.import_tasks: docker_checks.yml
 

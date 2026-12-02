@@ -1,12 +1,14 @@
 ---
-# Checks the server state the baseline promises. Variables: expect_port (default 22) and
-# expect_nopasswd (default false: the baseline removes passwordless sudo).
+# Checks the server state the baseline promises. Variables: expect_port (default 22),
+# expect_nopasswd (default false: the baseline removes passwordless sudo) and expect_ssh_sources (default [any]:
+# the sources SSH is open to, besides any, each checked in the firewall's rules for its own IP family only).
 - name: Verify the server baseline
   hosts: srv-01
   become: true
   gather_facts: false
   vars:
     want_port: "{{ expect_port | default(22) | int }}"
+    want_sources: "{{ expect_ssh_sources | default(['any']) | reject('equalto', 'any') | list }}"
   pre_tasks:
     - name: Use a sudo that Ansible can give the password to
       ansible.builtin.import_tasks: ../playbooks/tasks/classic_sudo.yml
@@ -45,6 +47,37 @@
           - verify_ufw.stdout is search('(?m)^' ~ want_port ~ '/tcp\s+LIMIT IN\s+Anywhere')
           - verify_ufw.stdout is search('(?m)^443/tcp\s+ALLOW IN\s+Anywhere')
           - want_port | int == 22 or verify_ufw.stdout is not search('(?m)^22/tcp')
+          # IPv6 is filtered too, and SSH from anywhere is open on it as on IPv4.
+          - verify_ufw.stdout is search('(?m)^' ~ want_port ~ '/tcp \(v6\)\s+LIMIT IN\s+Anywhere \(v6\)')
+          - verify_ufw.stdout is search('(?m)^443/tcp \(v6\)\s+ALLOW IN\s+Anywhere \(v6\)')
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Read UFW's IPv6 setting and the rules it has loaded, for IPv4 and for IPv6
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - [grep, -E, '^IPV6=', /etc/default/ufw]
+        - [iptables, -S, ufw-user-input]
+        - [ip6tables, -S, ufw6-user-input]
+      register: verify_ufw_families
+      changed_when: false
+      when: ansible_facts.os_family == 'Debian'
+
+    # Each source's rule is loaded for its own family only: an IPv4 network never opens SSH over IPv6.
+    - name: Check UFW filters IPv6 and each SSH source is in its own family's rules
+      ansible.builtin.assert:
+        that:
+          - verify_ufw_families.results[0].stdout | trim == 'IPV6=yes'
+          - (verify_ufw_families.results[1].stdout is search(verify_rule)) == (verify_family in ['ipv4', 'both'])
+          - (verify_ufw_families.results[2].stdout is search(verify_rule)) == (verify_family in ['ipv6', 'both'])
+        fail_msg: "{{ item }}: {{ verify_ufw_families.results | map(attribute='stdout') | list }}"
+        quiet: true
+      loop: "{{ want_sources + ['any'] }}"
+      vars:
+        verify_family: "{{ 'both' if item == 'any' else 'ipv6' if ':' in item else 'ipv4' }}"
+        verify_rule: >-
+          {{ '(?m)^-A ufw6?-user-input ' ~ ('' if item == 'any' else '-s ' ~ (item | regex_escape) ~ ' ')
+             ~ '-p tcp -m tcp --dport ' ~ want_port ~ ' ' }}
       when: ansible_facts.os_family == 'Debian'
 
     - name: Read firewalld's settings
@@ -71,9 +104,15 @@
           - verify_firewalld.results[1].stdout.split() == ['443/tcp']
           - "'ssh' not in verify_firewalld.results[2].stdout.split()"
           - verify_firewalld_target.stdout | trim == 'DROP'
+          # Each source's rich rule is of its own family (an IPv6 source isn't written as an IPv4 rule).
+          - verify_source_rules | difference(rules.splitlines()) | length == 0
         fail_msg: "{{ verify_firewalld.results | map(attribute='stdout') | list }} {{ verify_firewalld_target.stdout }}"
       vars:
         rules: "{{ verify_firewalld.results[0].stdout }}"
+        verify_source_rules: >-
+          {{ want_sources | map('regex_replace', '^(.*)$', 'rule family="ipv4" source address="\\1" port port="' ~ want_port
+             ~ '" protocol="tcp" accept limit value="30/m"') | map('regex_replace', 'ipv4(" source address="[^"]*:)', 'ipv6\\1')
+             | list }}
       when: ansible_facts.os_family == 'RedHat'
 
     - name: Read the sshd jail
@@ -149,6 +188,7 @@
   gather_facts: false
   vars:
     want_port: "{{ expect_port | default(22) | int }}"
+    want_sources: "{{ expect_ssh_sources | default(['any']) | reject('equalto', 'any') | list }}"
     tmp: "{{ lookup('ansible.builtin.env', 'TEST_TMP') }}"
     login_port: "{{ 2201 if want_port | int == 22 else want_port }}"
   tasks:

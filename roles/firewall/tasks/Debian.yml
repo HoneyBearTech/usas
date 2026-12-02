@@ -10,6 +10,30 @@
 - name: Configure UFW
   when: not (ansible_check_mode and firewall_ufw_install is changed)
   block:
+    # UFW filters IPv6 only with IPV6=yes in /etc/default/ufw (the package's default); with IPV6=no it drops all IPv6
+    # and keeps none of the rules' IPv6 copies. Set before the rules below, so each gets its IPv6 copy. A UFW that is
+    # running reloads at once: until it does, it can't add rules (their IPv6 copies would have no chain to go in).
+    # A kernel with IPv6 switched off (ipv6.disable=1) has no /proc/sys/net/ipv6: UFW can't load IPv6 rules there,
+    # so the setting is left alone.
+    - name: Check whether the kernel has IPv6
+      ansible.builtin.stat:
+        path: /proc/sys/net/ipv6
+      register: firewall_kernel_ipv6
+
+    - name: Let UFW filter IPv6
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: '^\s*IPV6\s*='
+        line: IPV6=yes
+      register: firewall_ufw_ipv6
+      when: firewall_kernel_ipv6.stat.exists
+
+    - name: Reload UFW with IPv6 on
+      ansible.builtin.command:
+        argv: [ufw, reload]
+      changed_when: true
+      when: firewall_ufw_ipv6 is changed  # noqa: no-handler (it must happen before the SSH rule, not at the end)
+
     # SSH rules go in before the firewall is enabled, so the current session survives.
     - name: Allow SSH
       community.general.ufw:
