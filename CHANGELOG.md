@@ -31,7 +31,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 - **UFW filters IPv6:** the baseline sets `IPV6=yes` in `/etc/default/ufw` (and reloads UFW) before it adds the
   SSH rule, unless the kernel has IPv6 turned off. A server that had `IPV6=no` dropped all IPv6 traffic; with
   `IPV6=yes` its SSH port (with `firewall_ssh_sources: [any]`) and its rules without `from` are open over IPv6
-  too, if it has an IPv6 address. Narrow `firewall_ssh_sources` first if that isn't wanted.
+  too, if it has an IPv6 address. Narrow `firewall_ssh_sources` first if that isn't wanted. With
+  `firewall_docker_enabled`, the IPv6 rules in UFW's `after6.rules` start to apply as well: new IPv6 connections
+  to a port Docker publishes are dropped unless `firewall_docker_sources` or `firewall_docker_allow` lets them in.
 - **New VMs ignore the router's IPv6 announcements by default:** every card's network configuration now says
   `accept-ra: false` unless `net6_mode` is `auto`. Before, the network service's default applied, so a VM on a
   network with an IPv6 router took an address and a default route from it. Set `net6_mode: auto` to keep that.
