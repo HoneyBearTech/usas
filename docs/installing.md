@@ -35,9 +35,9 @@ repository and check out a release tag:
 
 ```sh
 git clone https://github.com/HoneyBearTech/usas.git
-cd ubuntu-server-auto-setup
-git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v0.8.1   # the tag is signed
-git checkout v0.8.1
+cd usas
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v0.9.0   # the tag is signed
+git checkout v0.9.0
 ```
 
 The latest release is listed on the [releases page](https://github.com/HoneyBearTech/usas/releases);
