@@ -232,8 +232,9 @@ next_boot() {
   for _ in $(seq 1 60); do on_vm test ! -e /run/nologin 2>/dev/null && break; sleep 2; done
 }
 # ipv6_state [<regex>]: the VM's IPv6 addresses but the link-local ones and ::1, a line ---, and its IPv6 default
-# routes. Read once none is tentative (duplicate address detection) and the address <regex> matches is there, or
-# without a <regex> once the router's announcement has had 20 s to arrive; at most a minute.
+# routes (newer kernels print a nexthop id: default nhid <n> via ...). Read once none is tentative (duplicate address
+# detection) and the address <regex> matches is there, or without a <regex> once the router's announcement has had
+# 20 s to arrive; at most a minute.
 ipv6_state() {
   local out waited=0
   while :; do
@@ -325,7 +326,8 @@ first_boot ipv6-auto-first
 next_boot ipv6-auto
 net6="$(ipv6_state ' inet6 fec0::[0-9a-f:]+/64 .*dynamic')"
 printf '%s\n' "$net6"
-if ! grep -Eq ' inet6 fec0::[0-9a-f:]+/64 .*dynamic' <<<"$net6" || ! grep -q '^default via fe80::2 ' <<<"$net6"; then
+if ! grep -Eq ' inet6 fec0::[0-9a-f:]+/64 .*dynamic' <<<"$net6" \
+  || ! grep -Eq '^default (nhid [0-9]+ )?via fe80::2 ' <<<"$net6"; then
   echo "ERROR: with net6_mode auto the VM has no address or default route from the announcements" >&2; exit 1
 fi
 
@@ -338,7 +340,7 @@ next_boot ipv6-static
 net6="$(ipv6_state ' inet6 fec0::20/64 ')"
 printf '%s\n' "$net6"
 if [ "$(grep -c ' inet6 ' <<<"$net6")" != 1 ] || ! grep -q ' inet6 fec0::20/64 ' <<<"$net6" \
-  || [ "$(grep -c '^default' <<<"$net6")" != 1 ] || ! grep -q '^default via fec0::2 ' <<<"$net6"; then
+  || [ "$(grep -c '^default' <<<"$net6")" != 1 ] || ! grep -Eq '^default (nhid [0-9]+ )?via fec0::2 ' <<<"$net6"; then
   echo "ERROR: with net6_mode static the VM doesn't have just fec0::20/64 and a default route through fec0::2" >&2
   exit 1
 fi
