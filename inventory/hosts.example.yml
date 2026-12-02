@@ -47,7 +47,10 @@ all:
         pve_bridge: vmbr0
         net_prefix: 24
         net_gateway: 10.10.10.1
-        net_dns: [10.10.10.1, 1.1.1.1]
+        net_dns: [10.10.10.1, 1.1.1.1]   # IPv6 addresses work too, like 2001:db8:10::1
+        # IPv6 on the first card: none (the default), auto (from the router's announcements) or static.
+        # net6_mode: auto
+        # net6_gateway: "2001:db8:10::1"   # for servers with net6_mode static
         net_search: [example.lan]
         fail2ban_ignoreip: [10.10.10.0/24]
       hosts:
@@ -72,8 +75,12 @@ all:
           # encryption"); the Vault passphrase stays the recovery key.
           # vm_disk_encryption: true
           # vm_disk_passphrase: "{{ vault_disk_passphrase }}"
+          # A static IPv6 address too (the prefix length is net6_prefix, 64 by default).
+          # net6_mode: static
+          # net6_address: "2001:db8:10::62"
           firewall_allow:
             - { port: "5432", proto: tcp, from: 10.10.10.0/24, comment: postgres }
+            # - { port: "5432", proto: tcp, from: "2001:db8:10::/64", comment: postgres }
         # Address from DHCP: read from the VM's guest agent after the install (the token needs
         # VM.GuestAgent.Audit on Proxmox VE 9). A fixed MAC address lets you reserve the address on the
         # DHCP server; then you can also set ansible_host to it, and the agent isn't asked.

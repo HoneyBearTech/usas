@@ -206,7 +206,14 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   Ubuntu and Debian, with SSH rate-limited (more than 6 connections in 30 seconds from one address are
   refused); firewalld on the RHEL family, with firewalld's own open `ssh` service removed and SSH allowed by a
   rich rule whose rate limit (`firewall_ssh_limit_rate`, 30 a minute) counts all sources together, since
-  firewalld can't count per source (Fail2Ban does).
+  firewalld can't count per source (Fail2Ban does). Both filter IPv6 as well as IPv4: the baseline turns on
+  UFW's IPv6 rules (`IPV6=yes`), and an IPv6 source in `firewall_ssh_sources` or `firewall_allow` gets an IPv6
+  rule. A server whose `/etc/default/ufw` had `IPV6=no` dropped all IPv6; once the baseline has run, its SSH
+  port (with `any`) and its rules without `from` are open over IPv6 as well, if the server has an IPv6 address
+  (`net6_mode`, or one its network gives it).
+- A VM takes IPv6 only as `net6_mode` says: with the default `none` its cards ignore the router's announcements,
+  so an IPv6 router on the network can't give it an address or a route that the firewall rules then expose.
+  The extra cards ignore them always.
 - On the RHEL family SELinux stays enforcing: for a custom SSH port the baseline labels that port `ssh_port_t`
   (`semanage port`) before sshd moves, rather than relaxing SELinux. crypto-policies are left as they are.
 - Ports Docker publishes bypass UFW: Docker forwards them to the container before UFW sees them. With

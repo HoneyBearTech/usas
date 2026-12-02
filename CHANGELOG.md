@@ -8,6 +8,31 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ## [Unreleased]
 
+### Added
+
+- **IPv6 on a VM's first card** (`net6_mode`): `none` (the default: only the link-local address, the router's
+  announcements ignored), `auto` (an address and default route from the router's announcements) or `static`
+  (`net6_address`, with `net6_prefix`, 64 by default, and an optional `net6_gateway`), for the installer and
+  for cloud images, rendered for each family's network service and checked on the real images by
+  `tests/cloud-image-boot.sh`. `net_dns` takes IPv6 addresses too. The extra cards stay IPv4 and ignore the
+  router's announcements; Ansible keeps connecting over IPv4, and k3s stays IPv4. Bad values are refused before
+  anything is created. The web UI has the server's IPv6 mode and address on the Servers page, and the IPv6
+  prefix length, gateway and default mode on the Defaults page.
+- **IPv6 firewall sources:** `firewall_ssh_sources` and each `firewall_allow` rule's `from` take IPv6 addresses
+  and networks, on UFW and on firewalld (as `family="ipv6"` rich rules), and so do the web UI's firewall fields.
+  Every source is checked before the firewall changes.
+
+### Changed
+
+- **UFW filters IPv6:** the baseline sets `IPV6=yes` in `/etc/default/ufw` (and reloads UFW) before it adds the
+  SSH rule, unless the kernel has IPv6 turned off. A server that had `IPV6=no` dropped all IPv6 traffic; with
+  `IPV6=yes` its SSH port (with `firewall_ssh_sources: [any]`) and its rules without `from` are open over IPv6
+  too, if it has an IPv6 address. Narrow `firewall_ssh_sources` first if that isn't wanted.
+- **New VMs ignore the router's IPv6 announcements by default:** every card's network configuration now says
+  `accept-ra: false` unless `net6_mode` is `auto`. Before, the network service's default applied, so a VM on a
+  network with an IPv6 router took an address and a default route from it. Set `net6_mode: auto` to keep that.
+  VMs that exist aren't changed (provisioning skips them).
+
 ## [0.9.0] - 2026-12-02
 
 ### Added

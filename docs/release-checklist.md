@@ -245,6 +245,19 @@ default `vm_cpu_type: host`). `192.0.2.20` stands for whichever of them a step i
   ssh sysadmin@192.0.2.20 hostnamectl --static     # test-10
   ```
 
+- [ ] **IPv6**, if the release touches networking or the firewall, on a network whose router announces an IPv6
+  prefix: `test-10` with `net6_mode: auto`, `test-11` with `net6_mode: static`, `net6_address: 2001:db8::21`,
+  `net6_gateway: 2001:db8::1` (use the network's real prefix and router), and `test-12` with the default `none`.
+  `ip -6 address` shows: on `test-10` a global address from the prefix (`dynamic`); on `test-11` exactly
+  `2001:db8::21/64`; on `test-12` only `fe80::` addresses. `ip -6 route show default` shows a route through the
+  router on `test-10`, through `2001:db8::1` on `test-11`, and nothing on `test-12`. After the baseline, SSH
+  answers over IPv6 on `test-10` and `test-11` (`ssh -6 sysadmin@2001:db8::21 true`), and on UFW
+  (`test-10`) `sudo ufw status` lists the SSH rule with `(v6)` too:
+
+  ```bash
+  ssh sysadmin@192.0.2.20 'ip -6 -o address show scope global; ip -6 route show default'
+  ```
+
 - [ ] After `make baseline LIMIT=test-10,test-11,test-12`, no copy of the password hash is left under
   cloud-init's folders, and the baseline passes on each:
 

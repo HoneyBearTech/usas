@@ -127,7 +127,10 @@ Every server's settings are checked before anything is created or downloaded: `v
 | `net_mode` | `static` | How `net0` gets its IPv4 address: `static` or `dhcp` ([networks](#networks)). |
 | `ansible_host` | (required for `static`) | The static IPv4 address the installer configures. With `dhcp`, leave it out to have the address read from the guest agent, or set it to the address reserved for the server on the DHCP server. |
 | `net_prefix`, `net_gateway` | `24`, `""` | Prefix length and gateway of a static `net0`. Exactly one card has the default route: `net_gateway`, a DHCP `net0`, or one card in `vm_extra_nics`. |
-| `net_dns`, `net_search` | `[]`, `[]` | DNS servers and search domains (with DHCP, in addition to the ones DHCP gives). |
+| `net_dns`, `net_search` | `[]`, `[]` | DNS servers (IPv4 or IPv6 addresses) and search domains (with DHCP, in addition to the ones DHCP gives). |
+| `net6_mode` | `none` | IPv6 on `net0`: `none` (only the link-local address; the router's announcements are ignored), `auto` (an address and a default route from the router's announcements) or `static` (`net6_address`). See [IPv6](#ipv6). |
+| `net6_address` | `""` | `net0`'s IPv6 address with `net6_mode: static`, without the prefix length (like `2001:db8::10`). Empty otherwise. |
+| `net6_prefix`, `net6_gateway` | `64`, `""` | Prefix length (1-128) and IPv6 gateway of a static IPv6 address. Without a gateway, no IPv6 default route. |
 | `net_mac` | `""` | MAC address of `net0`, for example for a DHCP reservation. Empty uses one derived from the host name and VM ID. |
 | `vm_nic_model` | `virtio` | Model of every card that doesn't set its own: `virtio`, `e1000`, `e1000e`, `vmxnet3` or `rtl8139`. |
 | `vm_extra_nics` | `[]` | More network cards, `net1` and up ([networks](#networks)). |
@@ -169,11 +172,17 @@ Every server's settings are checked before anything is created or downloaded: `v
 | `firewall_logging` | `low` | How much the firewall logs (UFW's log level). |
 | `firewall_ssh_limit` | `true` | Rate-limit new SSH connections instead of a plain allow: UFW's `limit` (6 in 30 seconds per source), or on firewalld a rich-rule limit of `firewall_ssh_limit_rate` for all sources together (Fail2Ban still limits each source). |
 | `firewall_ssh_limit_rate` | `30/m` | firewalld only: that limit, as rich rules write it. |
-| `firewall_ssh_sources` | `[any]` | Where SSH is allowed from. |
-| `firewall_allow` | `[]` | Extra rules: `{port, proto (default tcp), from (default any), comment}`. |
+| `firewall_ssh_sources` | `[any]` | Where SSH is allowed from: `any`, or IPv4 or IPv6 addresses and networks (`10.0.0.0/24`, `2001:db8::/64`). |
+| `firewall_allow` | `[]` | Extra rules: `{port, proto (default tcp), from (default any, or an IPv4 or IPv6 address or network), comment}`. |
 | `firewall_docker_enabled` | `false` | Make Docker-published ports obey the firewall (Ubuntu and Debian; below). |
 | `firewall_docker_sources` | `[]` | IPv4 or IPv6 addresses or networks (CIDR) that may reach every published port. |
 | `firewall_docker_allow` | `[]` | Published ports open to everyone or one network: `{port, proto (tcp, udp or any; default tcp), from (default any)}`. `port` is the port on the server (8080 in `-p 8080:80`), or a range like `9000:9010`. |
+
+Each source is checked before the firewall changes: `any`, or an IPv4 or IPv6 address or network
+(`firewall_source_pattern`). On firewalld an IPv6 source becomes a rich rule with `family="ipv6"`. On UFW the
+baseline turns on UFW's IPv6 rules (`IPV6=yes` in `/etc/default/ufw`, then `ufw reload`) before it adds the SSH
+rule, so IPv6 is filtered like IPv4; with `IPV6=no` UFW drops every IPv6 packet, so turning it on opens SSH
+(with `any`) and each rule without `from` over IPv6 too. A kernel with IPv6 turned off is left as it is.
 
 The `firewall_*` names are new in 0.7.0. Their names before, `ufw_default_incoming`, `ufw_logging`,
 `ufw_ssh_limit`, `ufw_ssh_sources` and `ufw_allow`, are still read until 1.0: a `firewall_*` setting takes the
@@ -321,8 +330,37 @@ Each item of `vm_extra_nics` is a mapping with these keys:
 | `gateway` | none | A default route through this card (`static` only). Then set `net_gateway: ""` for the host. |
 
 A `dhcp` card in `vm_extra_nics` takes neither the default route nor DNS servers from DHCP, and extra cards
-are `optional`, so booting doesn't wait for them. There must be exactly one default route: a check stops
-provisioning otherwise. IPv6 isn't configured yet (`dhcp6` is off on every card).
+are `optional`, so booting doesn't wait for them. There must be exactly one IPv4 default route: a check stops
+provisioning otherwise. The extra cards have no IPv6 address but the link-local one ([IPv6](#ipv6)).
+
+#### IPv6
+
+`net0` can have an IPv6 address as well as its IPv4 one. Ansible, the guest agent's address and the host keys
+stay IPv4 (`ansible_host`). `net6_mode` chooses:
+
+- `none` (the default): only the link-local address. The card ignores the router's announcements, so a network
+  that announces a prefix gives the server neither an address nor a route.
+- `auto`: an address from the router's announcements (SLAAC) and the default route they announce. The server
+  doesn't start DHCPv6 by itself; if the announcements set the managed or other-configuration flag, the network
+  service may (systemd-networkd on Ubuntu and Debian, NetworkManager on the RHEL family).
+- `static`: `net6_address` with `net6_prefix`, and with `net6_gateway` a default route (`::/0`) through it. The
+  router's announcements are ignored.
+
+Provisioning refuses an unknown mode, an address without `static` or `static` without one, a malformed address,
+gateway or DNS server, and a prefix outside 1-128. The extra cards always ignore the router's announcements and
+take no IPv6 keys. The check for exactly one default route counts IPv4's only; IPv6's is `net6_gateway`'s or the
+router's.
+
+How the installed system is told, per family (checked on the real images by `tests/cloud-image-boot.sh`):
+
+- Ubuntu's installer and cloud-init on Ubuntu's and Debian's cloud images write netplan, which keeps
+  `accept-ra` as given: `true` for `auto`, `false` otherwise; DHCPv6 (`dhcp6`) is off on every card.
+- On the RHEL family cloud-init writes NetworkManager's settings (ifcfg files on release 9, keyfiles on 10),
+  which have no `accept-ra`. There `auto` is written as `dhcp6: true`, which cloud-init turns into
+  NetworkManager's `auto` method (the announcements, and DHCPv6 only if they ask for it), and `static` as the
+  address. A card with no IPv6 address in the configuration would still take the announcements, so the first
+  boot's user-data sets every card without IPv6 (`none`, and every extra card) to NetworkManager's
+  `link-local` method with `nmcli`, finding each by its MAC address.
 
 The firewall's rules aren't bound to an interface: SSH and every `firewall_allow` rule are open on every card,
 VLANs included. To allow SSH from one network only, set `firewall_ssh_sources`, and use `from` in `firewall_allow`.
@@ -388,7 +426,9 @@ What the role does on each member:
   `usas-k8s <cluster>`; on firewalld they are rich rules in the default zone. A rule from an earlier run that the
   cluster no longer needs (a member that left or moved, the other flannel backend) is removed. firewalld's rich
   rules carry no comment, so there the role removes any rich rule on a k3s port (8472/udp, 51820/udp, 10250/tcp,
-  6443/tcp, 2379-2380/tcp) that it doesn't need, except those `firewall_allow` adds. On firewalld, k3s' pod and
+  6443/tcp, 2379-2380/tcp) that it doesn't need, except those `firewall_allow` adds; that includes IPv6 rich
+  rules. k3s stays IPv4: the cluster's own rules are from its members' IPv4 addresses whatever their
+  `net6_mode`, and an IPv6 source on a k3s port comes only from `firewall_allow`. On firewalld, k3s' pod and
   service networks (`10.42.0.0/16`, `10.43.0.0/16`) are also sources of the `trusted` zone, as k3s documents:
   firewalld rejects forwarded traffic between interfaces in no zone, which is how pod traffic crosses between
   nodes, whatever the rich rules say. Pod traffic between nodes,
