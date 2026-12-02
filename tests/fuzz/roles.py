@@ -181,3 +181,19 @@ def mac(fdp):
     if choice == 1:
         return from_alphabet(fdp, "0123456789abcdefABCDEF:,= \n", 20)
     return ":".join(f"{fdp.ConsumeIntInRange(0, 255):02{'x' if fdp.ConsumeBool() else 'X'}}" for _ in range(6))
+
+
+def ipv6(fdp):
+    """Mostly valid IPv6 addresses in their usual spellings (compressed, full, upper case), sometimes malformed (two
+    ::, a zone, a prefix, an IPv4 tail, a line break)."""
+    if fdp.ConsumeIntInRange(0, 9) == 0:
+        return from_alphabet(fdp, "0123456789abcdefABCDEF::/%.\n g", 24)
+    groups = [f"{fdp.ConsumeIntInRange(0, 0xFFFF):x}" for _ in range(8)]
+    choice = fdp.ConsumeIntInRange(0, 3)
+    if choice == 0:
+        text = ":".join(groups)
+    else:  # the longest run of groups left out as ::
+        start = fdp.ConsumeIntInRange(0, 7)
+        end = fdp.ConsumeIntInRange(start + 1, 8)
+        text = ":".join(groups[:start]) + "::" + ":".join(groups[end:])
+    return text.upper() if fdp.ConsumeIntInRange(0, 5) == 0 else text

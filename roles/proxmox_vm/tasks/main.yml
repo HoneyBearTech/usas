@@ -37,6 +37,25 @@
       host name (letters, digits, hyphens), ansible_host and net_gateway IPv4 addresses, and net_prefix 1-32.
     quiet: true
 
+# IPv6 on net0 and the DNS servers go into the installer's network configuration too. net6_prefix and net6_gateway
+# are shared defaults like net_prefix and net_gateway: only a server with net6_mode static uses them.
+- name: Check the IPv6 settings and the DNS servers
+  ansible.builtin.assert:
+    that:
+      - net6_mode is string and net6_mode in provision_net6_modes
+      - net6_mode == 'static' or net6_address | string | length == 0
+      - net6_mode != 'static' or net6_address | string is match(provision_ipv6_pattern)
+      - net6_prefix | string is match(provision_ipv6_prefix_pattern)
+      - net6_gateway | string | length == 0 or net6_gateway | string is match(provision_ipv6_pattern)
+      - net_dns is sequence and net_dns is not string and net_dns is not mapping
+      - net_dns | map('string') | reject('match', provision_ip_pattern) | list | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: net6_mode must be one of {{ provision_net6_modes | join(', ') }}. Only static takes an
+      address: net6_address must be an IPv6 address (like 2001:db8::10) with static and empty otherwise.
+      net6_prefix must be 1-128, net6_gateway empty or an IPv6 address, and net_dns a list of IPv4 or IPv6
+      addresses.
+    quiet: true
+
 # The network cards' settings go into the VM's configuration (as key=value options, so a comma could add
 # another) and into the installer's network configuration.
 - name: Check the network card settings
@@ -130,12 +149,18 @@
       address: "{{ ansible_host if net_mode == 'static' else '' }}"
       prefix: "{{ net_prefix if net_mode == 'static' else '' }}"
       gateway: "{{ net_gateway if net_mode == 'static' else '' }}"
+      ipv6_mode: "{{ net6_mode }}"
+      ipv6_address: "{{ net6_address if net6_mode == 'static' else '' }}"
+      ipv6_prefix: "{{ net6_prefix if net6_mode == 'static' else '' }}"
+      ipv6_gateway: "{{ net6_gateway if net6_mode == 'static' else '' }}"
+    # The extra cards have no IPv6 address (and ignore router announcements).
+    provision_nic_ipv6_none: {ipv6_mode: none, ipv6_address: "", ipv6_prefix: "", ipv6_gateway: ""}
     provision_nic_hash: "{{ (inventory_hostname ~ '/' ~ pve_vmid ~ '/net' ~ provision_nic_index) | hash('sha256') }}"
     provision_nic_mac: >-
       {{ (item.mac | string if item.mac | string | length > 0
           else 'BC:24:11:' ~ provision_nic_hash[0:2] ~ ':' ~ provision_nic_hash[2:4] ~ ':' ~ provision_nic_hash[4:6]) | upper }}
     provision_nic: >-
-      {{ item | combine({'key': 'net' ~ provision_nic_index, 'mac': provision_nic_mac,
+      {{ provision_nic_ipv6_none | combine(item, {'key': 'net' ~ provision_nic_index, 'mac': provision_nic_mac,
          'proxmox': item.model ~ '=' ~ provision_nic_mac ~ ',bridge=' ~ item.bridge
                     ~ ((',tag=' ~ item.vlan) if item.vlan | string | length > 0 else '')
                     ~ ((',mtu=' ~ item.mtu) if item.mtu | string | length > 0 else '')}) }}

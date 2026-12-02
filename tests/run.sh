@@ -558,6 +558,24 @@ play_fails 'needs exactly one default gateway' playbooks/provision-vms.yml --lim
 play_fails 'must all differ' playbooks/provision-vms.yml --limit srv-dhcp \
   -e '{"vm_extra_nics": [{"mode": "none", "mac": "02:00:00:00:40:63"}]}'
 
+step "provision-vms: IPv6 settings and DNS servers the role can't use are refused before anything is created"
+# A mode it doesn't know; an address without static, or static without one; a malformed address, prefix, gateway
+# or DNS server; and IPv6 on an extra card, which stays IPv4.
+for bad in '{"net6_mode": "dhcp6"}' '{"net6_mode": "Static", "net6_address": "2001:db8::5"}' \
+    '{"net6_mode": "auto", "net6_address": "2001:db8::5"}' '{"net6_address": "2001:db8::5"}' \
+    '{"net6_mode": "static"}' '{"net6_mode": "static", "net6_address": "2001:db8::5/64"}' \
+    '{"net6_mode": "static", "net6_address": "2001:db8:::5"}' '{"net6_mode": "static", "net6_address": "10.0.0.5"}' \
+    '{"net6_mode": "static", "net6_address": "2001:db8::5\n"}' '{"net6_mode": "static", "net6_address": "fe80::5%eth0"}' \
+    '{"net6_mode": "static", "net6_address": "2001:db8::5", "net6_prefix": 0}' \
+    '{"net6_mode": "static", "net6_address": "2001:db8::5", "net6_prefix": 129}' \
+    '{"net6_mode": "static", "net6_address": "2001:db8::5", "net6_prefix": "64,x"}' \
+    '{"net6_mode": "auto", "net6_gateway": "10.10.10.1"}' '{"net6_mode": "auto", "net6_gateway": "2001:db8::1 x"}' \
+    '{"net_dns": ["10.10.10.1", "2001:db8::53/64"]}' '{"net_dns": ["dns.example.com"]}' '{"net_dns": "10.10.10.1"}'; do
+  play_fails 'net6_mode must be one of none, auto, static' playbooks/provision-vms.yml --limit srv-dhcp -e "$bad"
+done
+play_fails 'vm_extra_nics item 1 (net1) may have only the keys' playbooks/provision-vms.yml --limit srv-dhcp \
+  -e '{"vm_extra_nics": [{"mode": "none", "net6_mode": "auto"}]}'
+
 step "A node user other than root: prepare-node.yml sets it up, then the builds and a VM need no root"
 # The fake pvesm, like the real one, refuses anyone but root; the ISO folders are root's (with the ISOs the
 # root builds above left there), and so is the work directory.

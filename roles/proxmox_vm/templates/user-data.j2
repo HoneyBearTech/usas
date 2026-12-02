@@ -10,10 +10,14 @@
 {# One entry per network card, matched by its MAC address (provision_nics, built in tasks/main.yml): net0 is
    "primary", the others are named like their Proxmox cards. DHCP identifies the card by its MAC address, so an
    address reserved for it is the one the installer and the installed system both get. Only net0 may take the
-   default route and DNS servers from DHCP. #}
+   default route and DNS servers from DHCP. IPv6 (net0 only, net6_mode): never DHCPv6; the router's announcements
+   are accepted only with auto, so none really means no IPv6 address; static adds its address and, with a gateway,
+   an IPv6 default route. #}
 {% set net = namespace(ethernets={}) %}
 {% for nic in provision_nics %}
-{%   set eth = {'match': {'macaddress': nic.mac | lower}, 'dhcp4': nic.mode == 'dhcp', 'dhcp6': false} %}
+{%   set ipv6 = nic.ipv6_mode | default('none') %}
+{%   set eth = {'match': {'macaddress': nic.mac | lower}, 'dhcp4': nic.mode == 'dhcp', 'dhcp6': false,
+                'accept-ra': ipv6 == 'auto'} %}
 {%   if nic.mode == 'dhcp' %}
 {%     set eth = eth | combine({'dhcp-identifier': 'mac'}) %}
 {%     if not loop.first %}
@@ -23,6 +27,13 @@
 {%     set eth = eth | combine({'addresses': [nic.address ~ '/' ~ nic.prefix]}) %}
 {%     if nic.gateway | string | length > 0 %}
 {%       set eth = eth | combine({'routes': [{'to': 'default', 'via': nic.gateway | string}]}) %}
+{%     endif %}
+{%   endif %}
+{%   if ipv6 == 'static' %}
+{%     set eth = eth | combine({'addresses': eth.get('addresses', []) + [nic.ipv6_address ~ '/' ~ nic.ipv6_prefix]}) %}
+{%     if nic.ipv6_gateway | string | length > 0 %}
+{#       ::/0 rather than default, which netplan reads as IPv4's or IPv6's from the gateway's address. #}
+{%       set eth = eth | combine({'routes': eth.get('routes', []) + [{'to': '::/0', 'via': nic.ipv6_gateway | string}]}) %}
 {%     endif %}
 {%   endif %}
 {%   if loop.first and (nic.mode == 'static' or net_dns or net_search) %}

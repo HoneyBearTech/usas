@@ -79,8 +79,22 @@ admin_extra_ssh_keys: []       # extra public keys besides the GitHub ones
 net_mode: static
 net_prefix: 24
 net_gateway: ""
+# DNS servers (IPv4 or IPv6 addresses).
 net_dns: []
 net_search: []
+# IPv6 on the first network card (net0), next to its IPv4 address (which Ansible keeps using): none (no IPv6 address;
+# the VM also ignores the router's IPv6 announcements and keeps only its link-local address), auto (an address from
+# the router's announcements, SLAAC; no DHCPv6 is set up) or static (net6_address with net6_prefix and, if
+# net6_gateway is set, an IPv6 default route through it). The extra cards (vm_extra_nics) stay IPv4 only and ignore
+# IPv6 announcements too. Settled when the VM is created: an existing VM isn't changed.
+net6_mode: none
+# With net6_mode static: the server's IPv6 address, like 2001:db8::10 (its prefix length is net6_prefix).
+net6_address: ""
+# With net6_mode static: the IPv6 prefix length (1-128).
+net6_prefix: 64
+# With net6_mode static: the gateway of the IPv6 default route. Without one, the VM reaches only the IPv6 addresses
+# on its own network. A server whose net6_mode isn't static doesn't use it, as with net_gateway.
+net6_gateway: ""
 # MAC address of net0, for example to reserve its DHCP address on the router. Empty uses one derived from the
 # host name and VM ID, so a VM created again gets the same one.
 net_mac: ""

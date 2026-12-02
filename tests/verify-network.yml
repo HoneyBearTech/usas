@@ -53,6 +53,7 @@
             match: {macaddress: "02:00:00:00:40:63"}
             dhcp4: true
             dhcp6: false
+            accept-ra: true
             dhcp-identifier: mac
             nameservers: {addresses: [10.10.10.1], search: []}
       ansible.builtin.assert:
@@ -62,7 +63,7 @@
           - "'qemu-guest-agent' in autoinstall.packages"
         fail_msg: "{{ autoinstall.network | to_json }}"
 
-    - name: Check the network section of the server with VLANs (each card matched by its MAC address)
+    - name: Check the network section of the server with VLANs (each card matched by its MAC address, IPv6 on net0 only)
       vars:
         ethernets: "{{ (verify_seeds.results[1].content | b64decode | from_yaml).autoinstall.network.ethernets }}"
         macs: "{{ ['net0', 'net1', 'net2'] | map('extract', vms['4064'].config) | map('regex_search', '([0-9A-F]{2}:){5}[0-9A-F]{2}')
@@ -72,13 +73,15 @@
             match: {macaddress: "{{ macs[0] }}"}
             dhcp4: false
             dhcp6: false
-            addresses: [127.0.0.1/24]
-            routes: [{to: default, via: 10.10.10.1}]
-            nameservers: {addresses: [10.10.10.1], search: []}
+            accept-ra: false
+            addresses: [127.0.0.1/24, "2001:db8:10::64/64"]
+            routes: [{to: default, via: 10.10.10.1}, {to: "::/0", via: "2001:db8:10::1"}]
+            nameservers: {addresses: [10.10.10.1, "2001:db8:10::53"], search: []}
           net1:
             match: {macaddress: "{{ macs[1] }}"}
             dhcp4: false
             dhcp6: false
+            accept-ra: false
             addresses: [10.20.0.64/24]
             mtu: 9000
             optional: true
@@ -86,6 +89,7 @@
             match: {macaddress: "{{ macs[2] }}"}
             dhcp4: true
             dhcp6: false
+            accept-ra: false
             dhcp-identifier: mac
             dhcp4-overrides: {use-routes: false, use-dns: false}
             optional: true

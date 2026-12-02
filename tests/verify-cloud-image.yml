@@ -86,8 +86,11 @@
           - network.ethernets | list == ['primary']
           # Matched by MAC address: the RHEL family's images name the card eth0, the others ens18.
           - primary.match.macaddress is match('bc:24:11:')
-          - primary.addresses == ['127.0.0.1/24']
-          - "primary.routes == [{'to': '0.0.0.0/0', 'via': '10.10.10.1'}]"
+          - primary.addresses == ['127.0.0.1/24', '2001:db8:70::70/48']
+          # Both default routes spelled out: ::/0 is IPv6's, through net6_gateway.
+          - "primary.routes == [{'to': '0.0.0.0/0', 'via': '10.10.10.1'}, {'to': '::/0', 'via': '2001:db8:70::1'}]"
+          # Debian's cloud-init hands this to netplan: no router announcements, no DHCPv6 (net6_mode static).
+          - primary['accept-ra'] == false and primary.dhcp6 == false
           - primary.nameservers.addresses == ['10.10.10.1']
 
     - name: Look for the seed ISO and its files
