@@ -449,7 +449,8 @@ with the MAC address `network-config` matches, and the seed on a SCSI CD-ROM (`s
 - then two more short boots of the image, each on a disk and seed of its own (the seed's boot and the next one,
   no baseline): with `net6_mode: auto` the VM has an address from the announcements and a default route through
   `fe80::2`; with `static` (`fec0::20/64`, gateway `fec0::2`) it has that address only and one default route,
-  through `fec0::2`. Each check waits until no address is tentative (duplicate address detection).
+  through `fec0::2`. Each check waits until no address is tentative (duplicate address detection) or dadfailed,
+  and fails if one still is after a minute.
 
 `.github/workflows/cloud-images.yml` runs it for every release with a cloud image, one job each, weekly
 (vendors move and replace images, and each distribution's updates change what the baseline meets), by hand, and

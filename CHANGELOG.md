@@ -15,12 +15,16 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   (`net6_address`, with `net6_prefix`, 64 by default, and an optional `net6_gateway`), for the installer and
   for cloud images, rendered for each family's network service and checked on the real images by
   `tests/cloud-image-boot.sh`. `net_dns` takes IPv6 addresses too. The extra cards stay IPv4 and ignore the
-  router's announcements; Ansible keeps connecting over IPv4, and k3s stays IPv4. Bad values are refused before
-  anything is created. The web UI has the server's IPv6 mode and address on the Servers page, and the IPv6
+  router's announcements; Ansible keeps connecting over IPv4, and k3s stays IPv4. With `auto`, every supported
+  system still starts DHCPv6 when the router's announcements set the managed or other-configuration flag
+  (systemd-networkd on Ubuntu and Debian, NetworkManager on the RHEL family; neither can be told not to through
+  the settings the project writes). Bad values are refused before anything is created, among them `::`, `::1`
+  and multicast addresses as the address, gateway or a DNS server. The web UI has the server's IPv6 mode and address on the Servers page, and the IPv6
   prefix length, gateway and default mode on the Defaults page.
 - **IPv6 firewall sources:** `firewall_ssh_sources` and each `firewall_allow` rule's `from` take IPv6 addresses
   and networks, on UFW and on firewalld (as `family="ipv6"` rich rules), and so do the web UI's firewall fields.
-  Every source is checked before the firewall changes.
+  Every source is checked before the firewall changes. On UFW, an IPv6 source on a server whose kernel has IPv6
+  turned off is refused with a plain message.
 
 ### Changed
 
@@ -32,6 +36,13 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   `accept-ra: false` unless `net6_mode` is `auto`. Before, the network service's default applied, so a VM on a
   network with an IPv6 router took an address and a default route from it. Set `net6_mode: auto` to keep that.
   VMs that exist aren't changed (provisioning skips them).
+- **k3s' firewall rules are IPv4 only:** `any` in `k8s_api_sources` now means any IPv4 address (`0.0.0.0/0`)
+  on UFW and firewalld. Before, it was a UFW rule from any and a firewalld rule without a family, so a member
+  with an IPv6 address had the API (6443/tcp) open over IPv6. The next run adds the IPv4 rule, then removes the
+  old rule's IPv6 part (the IPv4 side never closes).
+- **kubernetes_node removes IPv6 rich rules on k3s' ports (RHEL family):** an ipv6 rich rule on a k3s port
+  (8472/udp, 51820/udp, 10250/tcp, 6443/tcp, 2379-2380/tcp) that `firewall_allow` doesn't add is removed as stale,
+  like an IPv4 one; one that `firewall_allow` adds stays.
 
 ## [0.9.0] - 2026-12-02
 

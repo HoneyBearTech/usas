@@ -342,9 +342,18 @@ stay IPv4 (`ansible_host`). `net6_mode` chooses:
 
 - `none` (the default): only the link-local address. The card ignores the router's announcements, so a network
   that announces a prefix gives the server neither an address nor a route.
-- `auto`: an address from the router's announcements (SLAAC) and the default route they announce. The server
-  doesn't start DHCPv6 by itself; if the announcements set the managed or other-configuration flag, the network
-  service may (systemd-networkd on Ubuntu and Debian, NetworkManager on the RHEL family).
+- `auto`: an address from the router's announcements (SLAAC) and the default route they announce. DHCPv6 isn't
+  set up, and with announcements that set neither flag (plain SLAAC) the server never starts it. But on every
+  supported system the network service starts DHCPv6 when the announcements set the managed flag (it then asks
+  for an address too) or the other-configuration flag (DNS and similar settings only), and nothing the project
+  writes can stop it:
+  - Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13 (netplan, then systemd-networkd): networkd's
+    `DHCPv6Client=` defaults to on, and netplan (0.106 to 1.2) has no setting for it; `dhcp6: false` doesn't
+    cover what the announcements trigger.
+  - The RHEL family, releases 9 and 10 (NetworkManager 1.54 and 1.58): its `auto` method follows the flags, and
+    it has no setting that leaves DHCPv6 out.
+
+  On a network whose router sets either flag and where the VMs mustn't use DHCPv6, use `static`.
 - `static`: `net6_address` with `net6_prefix`, and with `net6_gateway` a default route (`::/0`) through it. The
   router's announcements are ignored.
 

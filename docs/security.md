@@ -210,10 +210,16 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   UFW's IPv6 rules (`IPV6=yes`), and an IPv6 source in `firewall_ssh_sources` or `firewall_allow` gets an IPv6
   rule. A server whose `/etc/default/ufw` had `IPV6=no` dropped all IPv6; once the baseline has run, its SSH
   port (with `any`) and its rules without `from` are open over IPv6 as well, if the server has an IPv6 address
-  (`net6_mode`, or one its network gives it).
+  (`net6_mode`, or one its network gives it). The other way round: on a server you reach over IPv6 whose
+  `firewall_ssh_sources` lists only IPv4 networks, new SSH connections over IPv6 are refused once the run is done
+  (sessions already open survive, as both firewalls keep established connections). Add your IPv6 network to the
+  list first, or connect over IPv4. k3s' ports never open over IPv6: `any` in `k8s_api_sources` is any IPv4
+  address.
 - A VM takes IPv6 only as `net6_mode` says: with the default `none` its cards ignore the router's announcements,
   so an IPv6 router on the network can't give it an address or a route that the firewall rules then expose.
-  The extra cards ignore them always.
+  The extra cards ignore them always. With `auto`, a router whose announcements set the managed or
+  other-configuration flag also gets the VM to ask a DHCPv6 server, on every supported system
+  ([IPv6](interfaces.md#ipv6)).
 - On the RHEL family SELinux stays enforcing: for a custom SSH port the baseline labels that port `ssh_port_t`
   (`semanage port`) before sshd moves, rather than relaxing SELinux. crypto-policies are left as they are.
 - Ports Docker publishes bypass UFW: Docker forwards them to the container before UFW sees them. With
