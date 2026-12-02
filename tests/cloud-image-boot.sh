@@ -232,16 +232,21 @@ next_boot() {
   for _ in $(seq 1 60); do on_vm test ! -e /run/nologin 2>/dev/null && break; sleep 2; done
 }
 # ipv6_state [<regex>]: the VM's IPv6 addresses but the link-local ones and ::1, a line ---, and its IPv6 default
-# routes (newer kernels print a nexthop id: default nhid <n> via ...). Read once none is tentative (duplicate address
-# detection) and the address <regex> matches is there, or without a <regex> once the router's announcement has had
-# 20 s to arrive; at most a minute.
+# routes (newer kernels print a nexthop id: default nhid <n> via ...). Read once no address is tentative (duplicate
+# address detection still running) or dadfailed (another host has it), and the address <regex> matches is there, or
+# without a <regex> once the router's announcement has had 20 s to arrive. Fails if that takes over a minute: an
+# address that is still tentative or failed DAD can't be used.
 ipv6_state() {
   local out waited=0
   while :; do
     out="$(on_vm 'ip -6 -o address show; echo ---; ip -6 route show default')"
-    if ! grep -q tentative <<<"$out" && { [ -n "${1:-}" ] && grep -Eq -- "$1" <<<"$out" || { [ -z "${1:-}" ] \
-       && (( waited >= 20 )); }; }; then break; fi
-    (( waited >= 60 )) && break
+    if ! grep -Eq 'tentative|dadfailed' <<<"$out" && { [ -n "${1:-}" ] && grep -Eq -- "$1" <<<"$out" \
+       || { [ -z "${1:-}" ] && (( waited >= 20 )); }; }; then break; fi
+    if (( waited >= 60 )); then
+      printf '%s\n' "$out" >&2
+      echo "ERROR: after a minute an IPv6 address is still tentative or failed DAD${1:+, or none matches $1}" >&2
+      return 1
+    fi
     sleep 2; waited=$(( waited + 2 ))
   done
   grep -v -e ' scope link ' -e '^1: lo ' <<<"$out" || true
@@ -263,7 +268,7 @@ if ! grep -q " inet $VM_ADDRESS/24 " <<<"$net" || ! grep -q '^default via 10.0.2
   printf '%s\n' "$net" >&2; echo "ERROR: the VM doesn't have network-config's static address" >&2; exit 1
 fi
 # net6_mode none: QEMU's router announces fec0::/64, and the VM takes neither an address nor a route from it.
-net6="$(ipv6_state)"
+net6="$(ipv6_state)" || exit 1
 if [ "$net6" != "---" ]; then
   printf '%s\n' "$net6" >&2; echo "ERROR: the VM has an IPv6 address or default route with net6_mode none" >&2; exit 1
 fi
@@ -324,11 +329,11 @@ vm_dir="$W/ipv6-auto"
 make_seed "$vm_dir" auto
 first_boot ipv6-auto-first
 next_boot ipv6-auto
-net6="$(ipv6_state ' inet6 fec0::[0-9a-f:]+/64 .*dynamic')"
+net6="$(ipv6_state ' inet6 fec0::[0-9a-f:]+/64 .*dynamic')" || exit 1
 printf '%s\n' "$net6"
-if ! grep -Eq ' inet6 fec0::[0-9a-f:]+/64 .*dynamic' <<<"$net6" \
+if ! grep -Eq ' inet6 fec0::[0-9a-f:]+/64 .*dynamic' <<<"$net6" || grep -Eq 'tentative|dadfailed' <<<"$net6" \
   || ! grep -Eq '^default (nhid [0-9]+ )?via fe80::2 ' <<<"$net6"; then
-  echo "ERROR: with net6_mode auto the VM has no address or default route from the announcements" >&2; exit 1
+  echo "ERROR: with net6_mode auto the VM has no usable address or no default route from the announcements" >&2; exit 1
 fi
 
 step "IPv6 static: fec0::20/64 through fec0::2, nothing from the announcements"
@@ -337,11 +342,12 @@ vm_dir="$W/ipv6-static"
 make_seed "$vm_dir" static
 first_boot ipv6-static-first
 next_boot ipv6-static
-net6="$(ipv6_state ' inet6 fec0::20/64 ')"
+net6="$(ipv6_state ' inet6 fec0::20/64 ')" || exit 1
 printf '%s\n' "$net6"
 if [ "$(grep -c ' inet6 ' <<<"$net6")" != 1 ] || ! grep -q ' inet6 fec0::20/64 ' <<<"$net6" \
+  || grep -Eq 'tentative|dadfailed' <<<"$net6" \
   || [ "$(grep -c '^default' <<<"$net6")" != 1 ] || ! grep -Eq '^default (nhid [0-9]+ )?via fec0::2 ' <<<"$net6"; then
-  echo "ERROR: with net6_mode static the VM doesn't have just fec0::20/64 and a default route through fec0::2" >&2
+  echo "ERROR: with net6_mode static the VM doesn't have just fec0::20/64, usable, and a default route via fec0::2" >&2
   exit 1
 fi
 stop_vm
