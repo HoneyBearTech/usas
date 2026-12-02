@@ -150,7 +150,7 @@ be tagged; replace them with yours.
   `updates_reboot: if_required` and `updates_k8s_wait_longhorn: true` on a cluster whose members need a reboot:
   never two servers, nor a server and an agent, in one wave; each node drained before its reboot and uncordoned
   after; the Longhorn volume `healthy` before the next wave starts; and the server holding the VIP hands it to
-  another server before it reboots (the run shows the "Hand the API's address to another server" task, and
+  another server before it reboots (the run shows the "Hand the API's address to another server before the reboot" task, and
   the lease `kube-system/plndr-cp-lock` names another server before the reboot starts), and the loop below keeps
   printing 200s, with no more than a few seconds without one, while it reboots
   ([updates.md](updates.md#kubernetes-members)):
@@ -668,10 +668,12 @@ Only when every step above passed, and on the commit they ran against (the one "
 not on whatever `main` is by then:
 
 - [ ] The tag is signed with the maintainer's SSH key, the one in
-  [`.github/allowed_signers`](../.github/allowed_signers), and pushed, and the release workflow starts:
+  [`.github/allowed_signers`](../.github/allowed_signers), and pushed, and the release workflow starts. Git must
+  be set to sign with that key (`gpg.format ssh` and `user.signingkey`), and the `tag -v` line must print the
+  Good signature before you push. Replace `<commit>` with the commit "What is under test" names:
 
   ```bash
-  git tag -s v0.9.0 -m "v0.9.0"
+  git tag -s v0.9.0 <commit> -m "v0.9.0"
   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v0.9.0   # Good "git" signature
   git push origin v0.9.0
   ```

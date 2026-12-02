@@ -73,6 +73,9 @@ gh attestation verify oci://docker.io/honeybeartech/ubuntu-server-auto-setup:0.9
   --signer-workflow HoneyBearTech/usas/.github/workflows/release.yml
 ```
 
+Images of 0.8.1 and earlier were signed before the repository was renamed, so for them use
+`HoneyBearTech/ubuntu-server-auto-setup` in both `--repo` and `--signer-workflow`.
+
 To pin exactly the image a release published, use the digest in that release's `images.txt` (after
 checking `SHA256SUMS` as above): `docker pull honeybeartech/ubuntu-server-auto-setup@sha256:...`. The same
 commands work for the mirror: replace `docker.io/honeybeartech/ubuntu-server-auto-setup` with `ghcr.io/honeybeartech/ubuntu-server-auto-setup`.
