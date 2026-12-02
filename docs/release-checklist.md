@@ -150,9 +150,9 @@ be tagged; replace them with yours.
   `updates_reboot: if_required` and `updates_k8s_wait_longhorn: true` on a cluster whose members need a reboot:
   never two servers, nor a server and an agent, in one wave; each node drained before its reboot and uncordoned
   after; the Longhorn volume `healthy` before the next wave starts; and the server holding the VIP hands it to
-  another server before it reboots (the run shows the "Hand the API's address to another server before the reboot" task, and
-  the lease `kube-system/plndr-cp-lock` names another server before the reboot starts), and the loop below keeps
-  printing 200s, with no more than a few seconds without one, while it reboots
+  another server before it reboots (the run shows the "Hand the API's address to another server before the
+  reboot" task, and the lease `kube-system/plndr-cp-lock` names another server before the reboot starts), and the
+  loop below keeps printing 200s, with no more than a few seconds without one, while it reboots
   ([updates.md](updates.md#kubernetes-members)):
 
   ```bash
