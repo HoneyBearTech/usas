@@ -2,15 +2,19 @@
 # One release's real cloud image, end to end, the way the playbooks install it on Proxmox VE and then harden it:
 #   - downloads the image the OS catalog pins (or takes it from the cache) and checks the catalog's checksum,
 #   - renders the proxmox_vm role's own seed (cloud-user-data.j2, network-config.j2, meta-data.j2) for a static
-#     address, packs it as the CIDATA ISO the role attaches (a SCSI CD-ROM, scsi30),
+#     address and no IPv6 (net6_mode none), packs it as the CIDATA ISO the role attaches (a SCSI CD-ROM, scsi30),
 #   - boots the image on a copy of its disk in a VM set up as Proxmox sets up the role's VMs (q35, OVMF with
 #     Secure Boot and Microsoft's keys, VirtIO SCSI and network, the seed on a SCSI CD-ROM) and waits for the
 #     seed's poweroff, then boots it again without the seed, as provisioning does,
 #   - checks what the first boot left: Secure Boot on, cloud-init disabled, the host name, the admin user's sudoers
-#     file,
+#     file, the static IPv4 address, and no IPv6 address but the link-local one though QEMU's network announces an
+#     IPv6 prefix (fec0::/64, its router fe80::2 and fec0::2),
 #   - runs playbooks/baseline.yml twice (the second run must change nothing) and tests/verify-baseline.yml,
 #     moves SSH to port 2222 and checks again; on the RHEL family it also checks SELinux is enforcing and allows
-#     the new port.
+#     the new port,
+#   - boots the image twice more, briefly (the seed's boot and the next one, no baseline), each on a disk and seed
+#     of its own: with net6_mode auto (an address from QEMU's announcements and a default route through its
+#     router) and with static (fec0::20/64 through fec0::2, and nothing from the announcements).
 # That is what the containers of tests/run.sh and tests/baseline.sh can't show: a real cloud-init first boot, a
 # real kernel and firewall, Secure Boot with the vendor's shim, and SELinux enforcing.
 # Needs Linux with KVM, qemu-system-x86, qemu-utils, ovmf, xorriso, curl, openssh-client, python3 with
@@ -105,18 +109,19 @@ on_vm() { ssh -i "$W/id_ed25519" -p "${port:-2201}" -o UserKnownHostsFile="$W/kn
   -o ControlPersist=60 sysadmin@127.0.0.1 "$@"; }
 
 step "Finding the image the OS catalog pins"
-read -r URL CHECKSUM FILE < <(python3 - "$OS" <<'EOF'
+read -r URL CHECKSUM FILE OS_FAMILY < <(python3 - "$OS" <<'EOF'
 import sys, yaml
 catalog = yaml.safe_load(open("roles/os_catalog/vars/catalog.yml"))["os_catalog"]
 entry = next((e for e in catalog if e["id"] == sys.argv[1]), None)
 if entry is None or "cloud_image" not in entry["methods"]:
     sys.exit(f"the OS catalog has no cloud image for {sys.argv[1]}")
 image = entry["methods"]["cloud_image"]
-print(image["url"], image["checksum"], image["file"])
+print(image["url"], image["checksum"], image["file"], entry["family"])
 EOF
 )
 [[ "$URL" =~ ^https://[A-Za-z0-9./_+~-]+$ && "$CHECKSUM" =~ ^sha(256|512):[0-9a-f]+$ \
-   && "$FILE" =~ ^[A-Za-z0-9._+-]+\.qcow2$ ]] || { echo "ERROR: unexpected catalog entry for $OS" >&2; exit 1; }
+   && "$FILE" =~ ^[A-Za-z0-9._+-]+\.qcow2$ && "$OS_FAMILY" =~ ^(ubuntu|debian|rhel)$ ]] \
+  || { echo "ERROR: unexpected catalog entry for $OS" >&2; exit 1; }
 ALGO="${CHECKSUM%%:*}"
 DIGEST="${CHECKSUM#*:}"
 echo "$FILE ($ALGO) from $URL"
@@ -135,7 +140,6 @@ fi
 step "Rendering the role's seed"
 ssh-keygen -q -t ed25519 -N "" -C test@ubuntu-server-auto-setup -f "$W/id_ed25519"
 cp "$W/id_ed25519.pub" "$W/test.keys"
-mkdir -p "$W/seed"
 cat >"$W/render.yml" <<EOF
 - name: Render the seed the way the proxmox_vm role does for a cloud image
   hosts: localhost
@@ -145,29 +149,40 @@ cat >"$W/render.yml" <<EOF
     - name: Render user-data, network-config and meta-data
       ansible.builtin.template:
         src: $ROOT/roles/proxmox_vm/templates/{{ item.src }}
-        dest: $W/seed/{{ item.dest }}
+        dest: "{{ seed_dir }}/{{ item.dest }}"
         mode: "0600"
       loop:
         - {src: cloud-user-data.j2, dest: user-data}
         - {src: network-config.j2, dest: network-config}
         - {src: meta-data.j2, dest: meta-data}
 EOF
-cat >"$W/vars.json" <<EOF
+# make_seed <dir> <net6_mode>: in <dir>, the seed ISO for the static IPv4 address and that IPv6 mode (static:
+# fec0::20/64 through QEMU's router, fec0::2), a disk on the image (grown as provisioning grows it, vm_disk_gb) and
+# the firmware's variables.
+make_seed() {
+  local dir="$1" mode="$2" address="" prefix="" gateway=""
+  if [ "$mode" = static ]; then address=fec0::20; prefix=64; gateway=fec0::2; fi
+  mkdir -p "$dir/seed"
+  cat >"$dir/vars.json" <<EOF
 {"inventory_hostname": "srv-01", "inventory_hostname_short": "srv-01", "pve_vmid": 4061,
  "admin_user": "sysadmin", "net_mode": "static", "net_dns": ["10.0.2.3"], "net_search": [],
+ "os_catalog_selected": {"family": "$OS_FAMILY"}, "seed_dir": "$dir/seed",
  "provision_password_hash": "$(openssl passwd -6 test-password)",
  "provision_ssh_keys": ["$(cat "$W/id_ed25519.pub")"],
  "provision_nics": [{"key": "net0", "mode": "static", "mac": "$VM_MAC", "mtu": "", "address": "$VM_ADDRESS",
-                     "prefix": 24, "gateway": "10.0.2.2"}]}
+                     "prefix": 24, "gateway": "10.0.2.2", "ipv6_mode": "$mode", "ipv6_address": "$address",
+                     "ipv6_prefix": "$prefix", "ipv6_gateway": "$gateway"}]}
 EOF
-ansible-playbook -i localhost, -c local "$W/render.yml" -e "@$W/vars.json" | sed -n '/PLAY RECAP/,$p'
-xorriso -as mkisofs -quiet -output "$W/seed.iso" -volid CIDATA -joliet -rock \
-  "$W/seed/user-data" "$W/seed/meta-data" "$W/seed/network-config"
-rm -rf "$W/seed" "$W/vars.json"
-
-# The VM's disk: the image as its backing file, grown as provisioning grows it (vm_disk_gb).
-qemu-img create -q -f qcow2 -b "$CACHE/$FILE" -F qcow2 "$W/disk.qcow2" 32G
-cp "$OVMF_VARS" "$W/efivars.fd"
+  ansible-playbook -i localhost, -c local "$W/render.yml" -e "@$dir/vars.json" | sed -n '/PLAY RECAP/,$p'
+  xorriso -as mkisofs -quiet -output "$dir/seed.iso" -volid CIDATA -joliet -rock \
+    "$dir/seed/user-data" "$dir/seed/meta-data" "$dir/seed/network-config"
+  rm -rf "$dir/seed" "$dir/vars.json"
+  qemu-img create -q -f qcow2 -b "$CACHE/$FILE" -F qcow2 "$dir/disk.qcow2" 32G
+  cp "$OVMF_VARS" "$dir/efivars.fd"
+}
+make_seed "$W" none
+# Where start_vm finds the VM's disk and firmware variables.
+vm_dir="$W"
 
 # Starts the VM, with the guest agent's channel that Proxmox adds for agent=1 (the baseline starts the agent).
 # Extra arguments are added to QEMU's.
@@ -176,9 +191,9 @@ start_vm() {
   qemu-system-x86_64 -machine q35,smm=on "${ACCEL[@]}" -smp 2 -m 2048 -name "$name" \
     -global driver=cfi.pflash01,property=secure,value=on \
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE" \
-    -drive "if=pflash,format=raw,unit=1,file=$W/efivars.fd" \
+    -drive "if=pflash,format=raw,unit=1,file=$vm_dir/efivars.fd" \
     -device virtio-scsi-pci,id=scsihw0 \
-    -drive "if=none,id=drive-scsi0,file=$W/disk.qcow2,format=qcow2,discard=unmap" \
+    -drive "if=none,id=drive-scsi0,file=$vm_dir/disk.qcow2,format=qcow2,discard=unmap" \
     -device scsi-hd,drive=drive-scsi0,bus=scsihw0.0,bootindex=1 \
     -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:2201-$VM_ADDRESS:22,hostfwd=tcp:127.0.0.1:2222-$VM_ADDRESS:2222" \
     -device "virtio-net-pci,netdev=net0,mac=$VM_MAC" \
@@ -188,30 +203,54 @@ start_vm() {
   qemu_pid=$!
 }
 
+# The seed's boot (cloud-init sets the server up and powers it off), and the next one, without the seed, until SSH
+# answers and the boot has finished.
+first_boot() {
+  start_vm "$1" -drive "if=none,id=drive-scsi30,file=$vm_dir/seed.iso,format=raw,media=cdrom,readonly=on" \
+    -device scsi-cd,drive=drive-scsi30,bus=scsihw0.0,scsi-id=30
+  local started=$SECONDS
+  while kill -0 "$qemu_pid" 2>/dev/null; do
+    if (( SECONDS - started > FIRST_BOOT_TIMEOUT )); then
+      tail -n 40 "$W/serial-$1.log" >&2 || true
+      echo "ERROR: the VM didn't power off within $FIRST_BOOT_TIMEOUT s" >&2; exit 1
+    fi
+    sleep 5
+  done
+  wait "$qemu_pid" || true
+  qemu_pid=""
+  echo "powered off after $(( SECONDS - started )) s"
+}
+next_boot() {
+  start_vm "$1"
+  rm -f "$W/known_hosts"
+  for _ in $(seq 1 120); do
+    ssh-keyscan -T 2 -p 2201 127.0.0.1 >"$W/known_hosts" 2>/dev/null && [ -s "$W/known_hosts" ] && break
+    sleep 2
+  done
+  [ -s "$W/known_hosts" ] || { tail -n 40 "$W/serial-$1.log" >&2; echo "ERROR: no SSH on the VM" >&2; exit 1; }
+  # sshd answers before systemd has finished booting; until then pam_nologin refuses every user but root.
+  for _ in $(seq 1 60); do on_vm test ! -e /run/nologin 2>/dev/null && break; sleep 2; done
+}
+# ipv6_state [<regex>]: the VM's IPv6 addresses but the link-local ones and ::1, a line ---, and its IPv6 default
+# routes. Read once none is tentative (duplicate address detection) and the address <regex> matches is there, or
+# without a <regex> once the router's announcement has had 20 s to arrive; at most a minute.
+ipv6_state() {
+  local out waited=0
+  while :; do
+    out="$(on_vm 'ip -6 -o address show; echo ---; ip -6 route show default')"
+    if ! grep -q tentative <<<"$out" && { [ -n "${1:-}" ] && grep -Eq -- "$1" <<<"$out" || { [ -z "${1:-}" ] \
+       && (( waited >= 20 )); }; }; then break; fi
+    (( waited >= 60 )) && break
+    sleep 2; waited=$(( waited + 2 ))
+  done
+  grep -v -e ' scope link ' -e '^1: lo ' <<<"$out" || true
+}
+
 step "First boot with the seed: cloud-init sets the server up and powers it off"
-start_vm first -drive "if=none,id=drive-scsi30,file=$W/seed.iso,format=raw,media=cdrom,readonly=on" \
-  -device scsi-cd,drive=drive-scsi30,bus=scsihw0.0,scsi-id=30
-started=$SECONDS
-while kill -0 "$qemu_pid" 2>/dev/null; do
-  if (( SECONDS - started > FIRST_BOOT_TIMEOUT )); then
-    tail -n 40 "$W/serial-first.log" >&2 || true
-    echo "ERROR: the VM didn't power off within $FIRST_BOOT_TIMEOUT s" >&2; exit 1
-  fi
-  sleep 5
-done
-wait "$qemu_pid" || true
-qemu_pid=""
-echo "powered off after $(( SECONDS - started )) s"
+first_boot first
 
 step "Booting it again without the seed"
-start_vm second
-for _ in $(seq 1 120); do
-  ssh-keyscan -T 2 -p 2201 127.0.0.1 >"$W/known_hosts" 2>/dev/null && [ -s "$W/known_hosts" ] && break
-  sleep 2
-done
-[ -s "$W/known_hosts" ] || { tail -n 40 "$W/serial-second.log" >&2; echo "ERROR: no SSH on the VM" >&2; exit 1; }
-# sshd answers before systemd has finished booting; until then pam_nologin refuses every user but root.
-for _ in $(seq 1 60); do on_vm test ! -e /run/nologin 2>/dev/null && break; sleep 2; done
+next_boot second
 
 step "What the first boot left"
 on_vm 'test -e /etc/cloud/cloud-init.disabled && sudo -n test -e /etc/sudoers.d/90-ansible-sysadmin && hostname' \
@@ -221,6 +260,11 @@ net="$(on_vm 'ip -4 -o address show scope global; ip -4 route show default')"
 if ! grep -q " inet $VM_ADDRESS/24 " <<<"$net" || ! grep -q '^default via 10.0.2.2 ' <<<"$net" \
   || grep -q dynamic <<<"$net"; then
   printf '%s\n' "$net" >&2; echo "ERROR: the VM doesn't have network-config's static address" >&2; exit 1
+fi
+# net6_mode none: QEMU's router announces fec0::/64, and the VM takes neither an address nor a route from it.
+net6="$(ipv6_state)"
+if [ "$net6" != "---" ]; then
+  printf '%s\n' "$net6" >&2; echo "ERROR: the VM has an IPv6 address or default route with net6_mode none" >&2; exit 1
 fi
 # The baseline deletes cloud-init's cached copies of the seed only when this says disabled (roles/common).
 # Run as root, as the baseline runs it: on the RHEL family /run/cloud-init/cloud.cfg is root's only.
@@ -272,4 +316,31 @@ if [ "$family" = rhel ]; then
   port=2222 on_vm getenforce | grep -qx Enforcing || { echo "ERROR: SELinux isn't enforcing" >&2; exit 1; }
   port=2222 on_vm 'ss -ltn' | grep -q ':2222 ' || { echo "ERROR: sshd isn't listening on 2222" >&2; exit 1; }
 fi
-echo "=== $OS: the cloud image booted and the baseline passed"
+# The other IPv6 modes: two more VMs from the image, each with a seed of its own and no baseline.
+step "IPv6 auto: an address from the router's announcements and a default route through the router"
+stop_vm
+vm_dir="$W/ipv6-auto"
+make_seed "$vm_dir" auto
+first_boot ipv6-auto-first
+next_boot ipv6-auto
+net6="$(ipv6_state ' inet6 fec0::[0-9a-f:]+/64 .*dynamic')"
+printf '%s\n' "$net6"
+if ! grep -Eq ' inet6 fec0::[0-9a-f:]+/64 .*dynamic' <<<"$net6" || ! grep -q '^default via fe80::2 ' <<<"$net6"; then
+  echo "ERROR: with net6_mode auto the VM has no address or default route from the announcements" >&2; exit 1
+fi
+
+step "IPv6 static: fec0::20/64 through fec0::2, nothing from the announcements"
+stop_vm
+vm_dir="$W/ipv6-static"
+make_seed "$vm_dir" static
+first_boot ipv6-static-first
+next_boot ipv6-static
+net6="$(ipv6_state ' inet6 fec0::20/64 ')"
+printf '%s\n' "$net6"
+if [ "$(grep -c ' inet6 ' <<<"$net6")" != 1 ] || ! grep -q ' inet6 fec0::20/64 ' <<<"$net6" \
+  || [ "$(grep -c '^default' <<<"$net6")" != 1 ] || ! grep -q '^default via fec0::2 ' <<<"$net6"; then
+  echo "ERROR: with net6_mode static the VM doesn't have just fec0::20/64 and a default route through fec0::2" >&2
+  exit 1
+fi
+stop_vm
+echo "=== $OS: the cloud image booted, the baseline passed, and each IPv6 mode did what it says"
