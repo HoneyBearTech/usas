@@ -99,6 +99,8 @@ K8S_ROLES = ("none", "server", "agent")
 NIC_FORMATS = ("provision_bridge_pattern", "provision_vlan_pattern", "provision_ipv4_pattern",
                "provision_prefix_pattern", "provision_mtu_pattern", "provision_mac_pattern", "provision_nic_models",
                "provision_nic_modes")
+# The firewall role's format of a rule's source (parse_ufw_rule), for the firewall rule fields.
+UFW_FORMATS = ("firewall_source_pattern",)
 # The extra disks' formats (roles/data_disks/vars/main.yml), for the extra disks column.
 DISK_FORMATS = ("data_disks_keys", "data_disks_fs", "data_disks_size_pattern", "data_disks_label_pattern",
                 "data_disks_storage_pattern", "data_disks_mount_pattern", "data_disks_mount_reserved", "data_disks_max")
@@ -109,6 +111,8 @@ DISK_SIZE_MAX = 65536
 # roles/*/tasks/main.yml; tests/test_schema.py reads those tasks to check).
 PORT_RANGE = (1, 65535)
 PREFIX_RANGE = (1, 32)
+# The IPv6 prefix length the role takes (provision_ipv6_prefix_pattern, which the field checks too).
+IPV6_PREFIX_RANGE = (1, 128)
 DIGITS = r"^[0-9]+\Z"
 
 # Formats only the UI checks: plain values, no spaces, quotes or template characters.
@@ -120,8 +124,6 @@ TOKEN_SECRET = r"^[A-Za-z0-9-]{1,128}\Z"  # noqa: S105 (a format, not a secret)
 STORAGE_ID = r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z"
 TIMEZONE = r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}\Z"
 SSH_PUBLIC_KEY = r"^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( [^\r\n{}%]*)?\Z"
-_OCTET = r"(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
-UFW_FROM = rf"^(any|({_OCTET}\.){{3}}{_OCTET}(/([0-9]|[12][0-9]|3[0-2]))?)\Z"
 UFW_PORT = r"^[0-9]{1,5}(:[0-9]{1,5})?\Z"
 
 
@@ -296,9 +298,14 @@ SECTIONS: dict[str, tuple[Spec, ...]] = {
           help="Needed for servers with a static address (unless an extra network card has the default route)."),
         S("net_prefix", "Network prefix length", "int", "proxmox_vm", minimum=PREFIX_RANGE[0],
           maximum=PREFIX_RANGE[1]),
-        S("net_dns", "DNS servers", "list", "proxmox_vm", pattern_var="provision_ipv4_pattern"),
+        S("net_dns", "DNS servers", "list", "proxmox_vm", pattern_var="provision_ip_pattern"),
         S("net_search", "Search domains", "list", "proxmox_vm", pattern_var="provision_hostname_pattern",
           help="Each part of a domain (between dots) must be a valid host name."),
+        S("net6_mode", "IPv6", "choice", "proxmox_vm", choices_var="provision_net6_modes",
+          help="For servers that don't choose their own on the Servers page."),
+        S("net6_prefix", "IPv6 prefix length", "int", "proxmox_vm", pattern_var="provision_ipv6_prefix_pattern",
+          minimum=IPV6_PREFIX_RANGE[0], maximum=IPV6_PREFIX_RANGE[1]),
+        S("net6_gateway", "IPv6 gateway", "text", "proxmox_vm", pattern_var="provision_ipv6_pattern"),
         S("autoinstall_storage_layout", "Disk layout", "choice", "proxmox_vm", ui_choices=("lvm", "direct", "zfs"),
           help="For the Ubuntu installer; cloud images come with their own layout."),
         S("vm_secure_boot", "Secure Boot keys", "bool", "proxmox_vm", advanced=True),
@@ -321,12 +328,12 @@ SECTIONS: dict[str, tuple[Spec, ...]] = {
           help="Off by default: the first run removes the installer's passwordless sudo, and later runs use "
                "the admin password. On is convenient, but anyone with an authorized key has root."),
         S("firewall_ssh_limit", "Rate-limit SSH in the firewall", "bool", "firewall", default=True),
-        S("firewall_ssh_sources", "SSH allowed from", "list", "firewall", ui_pattern=UFW_FROM, default=["any"],
-          help='"any", or addresses and networks (CIDR), one per line.'),
+        S("firewall_ssh_sources", "SSH allowed from", "list", "firewall", pattern_var="firewall_source_pattern",
+          default=["any"], help='"any", or IPv4 or IPv6 addresses and networks (CIDR), one per line.'),
         S("firewall_allow", "Extra firewall rules (all servers)", "list", "firewall", ui_pattern="ufw_rule",
           default=[],
-          help='One rule per line: port or range, optional /tcp or /udp, optional "from" a network. '
-               "Example: 443/tcp or 5432/tcp from 10.0.0.0/24."),
+          help='One rule per line: port or range, optional /tcp or /udp, optional "from" an IPv4 or IPv6 network. '
+               "Example: 443/tcp, 5432/tcp from 10.0.0.0/24 or 5432/tcp from 2001:db8::/64."),
         S("firewall_docker_enabled", "Apply the firewall to Docker-published ports", "bool", "firewall",
           help="Docker opens a container's published ports to everyone, past the firewall. On, only the sources "
                "and ports below reach them. Ubuntu and Debian only; servers without Docker are skipped."),
@@ -413,6 +420,11 @@ SERVER_COLUMNS: tuple[Spec, ...] = (
     S("ansible_host", "IP address", "text", pattern_var="provision_ipv4_pattern", default=""),
     S("net_mode", "Address", "choice", "proxmox_vm", choices_var="provision_net_modes"),
     S("net_mac", "MAC address", "text", "proxmox_vm", pattern_var="provision_mac_pattern"),
+    S("net6_mode", "IPv6", "choice", choices_var="provision_net6_modes", default="",
+      help="none, auto (from the router's announcements) or static (the IPv6 address); empty uses the Defaults "
+           "page's."),
+    S("net6_address", "IPv6 address", "text", "proxmox_vm", pattern_var="provision_ipv6_pattern",
+      help="The prefix length and gateway are on the Defaults page."),
     S("pve_vmid", "VM ID", "int", "proxmox_vm", minimum=100, maximum=999999999, required=True),
     S("pve_node", "Node", "text", "proxmox_vm", pattern_var="provision_hostname_pattern",
       help="The Proxmox node of this server's VM; empty uses the node on the Proxmox page."),
@@ -537,7 +549,8 @@ class Schema:
         for p in patterns:
             if p not in ("ufw_rule", "network_cards", "data_disks"):
                 re.compile(p)
-        names = {"network_cards": NIC_FORMATS, "data_disks": DISK_FORMATS}.get(spec.ui_pattern or "", ())
+        names = {"network_cards": NIC_FORMATS, "data_disks": DISK_FORMATS, "ufw_rule": UFW_FORMATS}.get(
+            spec.ui_pattern or "", ())
         formats = {name: self.roles.var(name) for name in names}
         return Field(spec=spec, default=default, help=help_text, pattern=pattern, choices=choices, patterns=patterns,
                      formats=formats, choice_labels=labels)
@@ -555,6 +568,8 @@ class Schema:
                 used.update(NIC_FORMATS)
             if s.ui_pattern == "data_disks":
                 used.update(DISK_FORMATS)
+            if s.ui_pattern == "ufw_rule":
+                used.update(UFW_FORMATS)
         return used
 
 
@@ -575,16 +590,17 @@ class Invalid(Problem, ValueError):
 
 def _check(patterns: tuple[str, ...], value: str, what: str) -> None:
     for pattern in patterns:
-        if pattern == "ufw_rule":
-            parse_ufw_rule(value)
-        elif pattern in ("network_cards", "data_disks"):
+        if pattern in ("ufw_rule", "network_cards", "data_disks"):
             pass  # parsed with the role's formats by parse_value
         elif not re.match(pattern, value):
             raise Invalid(f"{what} isn't in the accepted format.")
 
 
-def parse_ufw_rule(text: str) -> dict[str, str]:
-    """'443', '443/tcp', '6000:6007/udp', '5432/tcp from 10.0.0.0/24' -> a firewall role firewall_allow entry."""
+def parse_ufw_rule(text: str, source_pattern: str) -> dict[str, str]:
+    """'443', '443/tcp', '6000:6007/udp', '5432/tcp from 10.0.0.0/24' (or from an IPv6 network, or any) -> a firewall
+    role firewall_allow entry. source_pattern is the role's firewall_source_pattern."""
+    if not source_pattern:
+        raise ValueError("parse_ufw_rule needs the firewall role's source pattern")
     parts = text.split()
     if len(parts) not in (1, 3) or (len(parts) == 3 and parts[1] != "from"):
         raise Invalid(f"'{text}': write a port, optionally /tcp or /udp, and optionally 'from' a network.")
@@ -597,8 +613,8 @@ def parse_ufw_rule(text: str) -> dict[str, str]:
         raise Invalid(f"'{text}': ports go from 1 to 65535, the lower one first.")
     rule = {"port": port, "proto": proto}
     if len(parts) == 3:
-        if not re.match(UFW_FROM, parts[2]):
-            raise Invalid(f"'{text}': 'from' takes an IPv4 address or network, or any.")
+        if not re.match(source_pattern, parts[2]):
+            raise Invalid(f"'{text}': 'from' takes an IPv4 or IPv6 address or network, or any.")
         rule["from"] = parts[2]
     return rule
 
@@ -739,7 +755,7 @@ def parse_value(f: Field, raw: Any) -> Any:
                 raise Invalid(f"{f.label} takes only {', '.join(f.choices)}, not {unknown[0][:40]}.")
             return [c for c in f.choices if c in items]
         if f.pattern == "ufw_rule":
-            return [parse_ufw_rule(item) for item in items]
+            return [parse_ufw_rule(item, f.formats["firewall_source_pattern"]) for item in items]
         if f.pattern == "network_cards":
             return [parse_nic(item, f.formats) for item in items]
         if f.pattern == "data_disks":
@@ -767,6 +783,7 @@ def parse_value(f: Field, raw: Any) -> Any:
     if f.kind == "int":
         if not re.match(DIGITS, text):
             raise Invalid(f"{f.label} must be a whole number.")
+        _check(f.patterns, text, f.label)
         number = int(text)
         if (f.minimum is not None and number < f.minimum) or (f.maximum is not None and number > f.maximum):
             raise Invalid(f"{f.label} must be between {f.minimum} and {f.maximum}.")

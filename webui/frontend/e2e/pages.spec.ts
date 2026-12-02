@@ -172,6 +172,26 @@ test.describe("keyboard", () => {
     await checkAxe(page, "/servers with a network card error");
   });
 
+  test("the servers table: IPv6 static by keyboard, and an address without it is explained", async ({ page }) => {
+    await page.goto("/servers");
+    await settled(page);
+    await tabTo(page, page.getByRole("textbox", { name: "IPv6 address, row 1" }));
+    await retype(page, "2001:db8::10");
+    await page.keyboard.press("Enter");
+    // The Defaults page's IPv6 is none: the address needs static on the row.
+    const summary = page.getByRole("alert").filter({ hasText: "needs IPv6 static" });
+    await expect(summary).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "IPv6 address, row 1" })).toHaveAttribute("aria-invalid", "true");
+    await checkAxe(page, "/servers with an IPv6 error");
+    const mode = page.getByRole("combobox", { name: "IPv6, row 1" });
+    await tabTo(page, mode);
+    await page.keyboard.press("s");  // type-to-select, as for DHCP above
+    await expect(mode).toHaveValue("static");
+    await tabTo(page, page.getByRole("button", { name: "Save" }));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  });
+
   test("the servers table: an extra disk the role would refuse is explained", async ({ page }) => {
     await page.goto("/servers");
     await settled(page);

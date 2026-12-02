@@ -968,6 +968,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if not preview:
             disk_encryption_problems(config, problems.errors)
             default_os_problems(config, problems.errors)
+            default_net6_problems(config, problems.errors)
         if problems:
             return reply(422, errors=problems.errors)
         if preview:
@@ -1132,9 +1133,31 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 elif not srv.get(p.field):
                     errors.setdefault(p.field, f"{srv['name']}: {p.message}")
 
+    def net6_problem(mode: str, address: str) -> str:
+        """roles/proxmox_vm/tasks/main.yml's check of a server's IPv6 mode and address: an address with static only,
+        and static with one."""
+        if address and mode != "static":
+            return "An IPv6 address needs IPv6 static, on this row or as the Defaults page's IPv6."
+        if mode == "static" and not address:
+            return "Enter the server's IPv6 address, or choose none or auto as its IPv6."
+        return ""
+
+    def default_net6_problems(config: Config, errors: dict[str, str]) -> None:
+        """net6_problem of the servers that use the Defaults page's IPv6 mode, on that field."""
+        for srv in config.servers:
+            if not srv.get("net6_mode"):
+                problem = net6_problem(str(setting(config, "net6_mode")), str(srv.get("net6_address") or ""))
+                if problem:
+                    errors.setdefault("net6_mode", f"{srv['name']}: {problem}")
+
     def network_problem(row: dict[str, Any], config: Config, errors: dict[str, str]) -> None:
         """The checks of roles/proxmox_vm/tasks/main.yml that involve more than one of a row's fields."""
         i = row["_index"]
+        if not ({f"servers-{i}-net6_mode", f"servers-{i}-net6_address"} & set(errors)):
+            problem = net6_problem(str(row.get("net6_mode") or setting(config, "net6_mode")),
+                                   str(row.get("net6_address") or ""))
+            if problem:
+                errors[f"servers-{i}-net6_address"] = problem
         if row.get("net_mac"):
             row["net_mac"] = str(row["net_mac"]).upper()  # as the role writes it, and to find it twice
         cards = row.get("vm_extra_nics") or []
@@ -1186,7 +1209,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                      notes=server_notes(config), clusters=[c.name for c in config.clusters],
                      nodes=sorted(store.cluster().get("nodes") or {}), default_node=config.default_node,
                      default_os=str(setting(config, "vm_os")),
-                     default_install_method=str(setting(config, "vm_install_method")))
+                     default_install_method=str(setting(config, "vm_install_method")),
+                     default_net6_mode=str(setting(config, "net6_mode")))
 
     @app.post("/api/servers")
     async def servers(request: Request):
@@ -1526,7 +1550,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 session.pending_vm_from[vmid] = {"address": address, "port": port}
                 return reply(vmid=vmid, scanned=[hostkey(k) for k in found], address=address, port=port)
             user = vmplan.check_user(str(form.get("user", "")),
-                                     vmplan.Formats(ipv4="", users=schema.by_name["admin_user"].patterns))
+                                     vmplan.Formats(ipv4="", users=schema.by_name["admin_user"].patterns,
+                                                    source=str(schema.by_name["firewall_ssh_sources"].pattern)))
             message = await asyncio.to_thread(keys.test_login, address, user, port, alias)
             return reply(message=message, vmid=vmid)
         except (KeyProblem, Invalid) as exc:
@@ -1656,7 +1681,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
 
     def plan_formats() -> vmplan.Formats:
         return vmplan.Formats(ipv4=str(next(c for c in schema.server_columns if c.name == "ansible_host").pattern),
-                              users=schema.by_name["admin_user"].patterns)
+                              users=schema.by_name["admin_user"].patterns,
+                              source=str(schema.by_name["firewall_ssh_sources"].pattern))
 
     @app.post("/api/vms/run")
     async def vm_run(request: Request):

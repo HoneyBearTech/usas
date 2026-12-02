@@ -24,7 +24,9 @@ function ServersForm({ data, reload, status, setStatus }: {
   const { columns, nodes } = data;
   const clusters = data.clusters ?? [];
   // The Defaults page's choices, which an empty OS or install method stands for.
-  const defaults: Record<string, string> = { vm_os: data.default_os, vm_install_method: data.default_install_method };
+  const defaults: Record<string, string> = {
+    vm_os: data.default_os, vm_install_method: data.default_install_method, net6_mode: data.default_net6_mode,
+  };
   const blank = () => Object.fromEntries(columns.map((c) => [c.name, ""]));
   const [rows, setRows] = useState<Row[]>(() =>
     (data.rows.length ? data.rows : [blank()]).map((values, key) => ({ key, values, notes: data.notes?.[key] ?? {} })));
@@ -125,7 +127,8 @@ function ServersForm({ data, reload, status, setStatus }: {
                             </select>
                           </div>
                         ) : c.name in defaults ? (
-                          // The catalog's supported releases, or the install methods; empty is the Defaults page's.
+                          // The catalog's supported releases, the install methods or IPv6's modes; empty is the
+                          // Defaults page's.
                           <div className="select">
                             <select {...common} defaultValue={value}>
                               <option value="">Default{defaults[c.name] ? ` (${label(c, defaults[c.name])})` : ""}</option>
@@ -173,7 +176,8 @@ function ServersForm({ data, reload, status, setStatus }: {
             Name: a host name (letters, digits, hyphens), also the VM's name in Proxmox. IP address: the static IPv4
             address the installer configures. Address: static, or dhcp to get the address from your DHCP server; the
             playbooks then read it from the VM's guest agent, unless you enter the address reserved for it as the IP
-            address. MAC address (optional): the first card's, for a DHCP reservation. Node: the Proxmox node the VM
+            address. MAC address (optional): the first card's, for a DHCP reservation. IPv6: {help("net6_mode")} IPv6
+            address: {help("net6_address")} Ansible keeps using the IPv4 address. Node: the Proxmox node the VM
             is created on; the default is the node on the Proxmox page{nodes.length ? ""
               : " (test the connection there to pick from the cluster's nodes)"}. Extra network
             cards: {help("vm_extra_nics")} Extra disks: {help("vm_extra_disks")} Spread

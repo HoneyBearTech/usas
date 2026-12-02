@@ -68,6 +68,7 @@ class Formats:
 
     ipv4: str  # provision_ipv4_pattern
     users: tuple[str, ...]  # common_username_pattern and provision_username_pattern
+    source: str  # firewall_source_pattern: a firewall rule's from
 
 
 @dataclass
@@ -182,11 +183,11 @@ def parse_port(text: str) -> int | None:
     return int(text)
 
 
-def parse_rules(text: str) -> list[dict[str, str]]:
+def parse_rules(text: str, formats: Formats) -> list[dict[str, str]]:
     items = [item.strip() for item in re.split(r"[,\n]", text) if item.strip()]
     if len(items) > MAX_RULES:
         raise Invalid(f"At most {MAX_RULES} firewall rules per VM.")
-    return [parse_ufw_rule(item) for item in items]
+    return [parse_ufw_rule(item, formats.source) for item in items]
 
 
 def rule_text(rule: dict[str, str]) -> str:
@@ -416,7 +417,7 @@ def build(rows: dict[int, dict[str, Any]], selected: list[int], form: dict[str, 
                 errors[prefix + "user"] = exc.message
                 user = ""
             try:
-                rules = [] if updates else parse_rules(form.get(prefix + "ufw", ""))
+                rules = [] if updates else parse_rules(form.get(prefix + "ufw", ""), formats)
             except Invalid as exc:
                 errors[prefix + "ufw"] = exc.message
                 rules = []

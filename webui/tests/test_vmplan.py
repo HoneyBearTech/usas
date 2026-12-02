@@ -6,8 +6,11 @@ from usas_web import vmplan as p
 from usas_web.schema import Invalid
 from usas_web.store import load_yaml
 
+from .conftest import REPO
+
 OCTET = r"(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
-FORMATS = p.Formats(ipv4=rf"^({OCTET}\.){{3}}{OCTET}\Z", users=(r"^[a-z_][a-z0-9_-]{0,31}\Z",))
+SOURCE = yaml.safe_load((REPO / "roles/firewall/vars/main.yml").read_text())["firewall_source_pattern"]
+FORMATS = p.Formats(ipv4=rf"^({OCTET}\.){{3}}{OCTET}\Z", users=(r"^[a-z_][a-z0-9_-]{0,31}\Z",), source=SOURCE)
 SETTINGS = p.Settings(admin_user="sysadmin", ssh_port=22, github_user="octocat", ufw_rules=["443/tcp"],
                       known_hosts="/data/ssh/known_hosts")
 SERVERS = [{"name": "web-00", "ansible_host": "10.0.0.10", "pve_vmid": 4000}]
@@ -174,7 +177,16 @@ def test_ports(bad):
 
 def test_too_many_rules():
     with pytest.raises(Invalid, match="At most"):
-        p.parse_rules(",".join(["443"] * 21))
+        p.parse_rules(",".join(["443"] * 21), FORMATS)
+
+
+def test_rules_take_ipv4_and_ipv6_sources_as_the_firewall_role_does():
+    assert p.parse_rules("443/tcp from 2001:db8::/64, 22 from 192.0.2.0/24", FORMATS) == [
+        {"port": "443", "proto": "tcp", "from": "2001:db8::/64"},
+        {"port": "22", "proto": "tcp", "from": "192.0.2.0/24"}]
+    for bad in ("443 from 2001:db8::1::2", "443 from 2001:db8::/129", "443 from fe80::1%eth0"):
+        with pytest.raises(Invalid, match="from"):
+            p.parse_rules(bad, FORMATS)
 
 
 def updates(selected, form=None, rows=None, options=None, servers=SERVERS):
