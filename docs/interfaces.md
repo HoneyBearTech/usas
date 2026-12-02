@@ -411,7 +411,7 @@ such group are left alone.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `k8s_node_ip` | `""` | The member's address on the cluster's network: an IPv4 address. Empty takes `ansible_host`, which must then be an IPv4 address too, so a server on DHCP needs this set. Every member's differs. |
-| `k8s_api_sources` | `[]` | Who else may reach the Kubernetes API (6443/tcp) on the cluster's servers, besides its members: IPv4 addresses or networks (CIDR), or `any`. Add the control node to run `kubectl` from it. |
+| `k8s_api_sources` | `[]` | Who else may reach the Kubernetes API (6443/tcp) on the cluster's servers, besides its members: IPv4 addresses or networks (CIDR), or `any`, which means any IPv4 address (the API never opens over IPv6). Add the control node to run `kubectl` from it. |
 | `k8s_flannel_backend` | `vxlan` | How pod traffic crosses between nodes: `vxlan` (8472/udp) or `wireguard-native` (51820/udp, encrypted). Set it for the whole cluster. |
 | `k8s_longhorn_prereqs` | `false` | Longhorn's node prerequisites: the iSCSI initiator (`open-iscsi`, or `iscsi-initiator-utils` on the RHEL family) with `iscsid` running, the NFS client, the `iscsi_tcp` module, and `multipathd` (where it's installed) told to leave `sd*` disks alone. Turned off again, the module and `multipathd` files go; the packages stay. |
 
@@ -428,7 +428,10 @@ What the role does on each member:
   rules carry no comment, so there the role removes any rich rule on a k3s port (8472/udp, 51820/udp, 10250/tcp,
   6443/tcp, 2379-2380/tcp) that it doesn't need, except those `firewall_allow` adds; that includes IPv6 rich
   rules. k3s stays IPv4: the cluster's own rules are from its members' IPv4 addresses whatever their
-  `net6_mode`, and an IPv6 source on a k3s port comes only from `firewall_allow`. On firewalld, k3s' pod and
+  `net6_mode`, `any` in `k8s_api_sources` is written as `0.0.0.0/0` (an IPv4-only rule: UFW adds no IPv6 copy, and
+  firewalld gets a `family="ipv4"` rule), and an IPv6 source on a k3s port comes only from `firewall_allow`. A rule
+  from `any` that an earlier run added (on UFW with an IPv6 copy, on firewalld without a family) is replaced: the
+  IPv4 rule goes in first, then the old rule's IPv6 part is removed. On firewalld, k3s' pod and
   service networks (`10.42.0.0/16`, `10.43.0.0/16`) are also sources of the `trusted` zone, as k3s documents:
   firewalld rejects forwarded traffic between interfaces in no zone, which is how pod traffic crosses between
   nodes, whatever the rich rules say. Pod traffic between nodes,

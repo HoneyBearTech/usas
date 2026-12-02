@@ -41,6 +41,14 @@ k8s_refused "has k3s-selinux only for release 9" playbooks/baseline.yml "${K8S[@
 else
 step "a Kubernetes node: k3s' ports from the other members only, kernel settings, swap off, Longhorn, SELinux"
 docker exec "$SRV" sh -c 'echo "/swap.img none swap sw 0 0" >> /etc/fstab'
+# An earlier release wrote k8s_api_sources' any as a rule for both families: the run replaces it with an IPv4 one.
+if [ "$k8s_family" = debian ]; then
+  docker exec "$SRV" ufw allow 6443/tcp comment 'usas-k8s test' >/dev/null
+else
+  for scope in "" --permanent; do
+    docker exec "$SRV" firewall-cmd $scope --add-rich-rule='rule port port="6443" protocol="tcp" accept' >/dev/null
+  done
+fi
 play playbooks/baseline.yml "${K8S[@]}"
 play --idempotent playbooks/baseline.yml "${K8S[@]}"
 play tests/verify-kubernetes-node.yml -e ansible_port=2222

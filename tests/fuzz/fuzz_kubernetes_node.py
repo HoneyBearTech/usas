@@ -6,6 +6,8 @@ Properties, for any cluster members, addresses, API sources and existing firewal
   kubelet's 10250/tcp to the other members, and on a server also 6443/tcp to the other members and the API sources
   and etcd's 2379:2380/tcp to the other servers; never anything from the member itself, an agent never 6443 or etcd;
   from the pod network, the kubelet's port on every member and the API's on a server, nothing else;
+- the cluster's rules are IPv4 only: every source is an IPv4 address or network, "any" in the API sources becomes
+  0.0.0.0/0, and every rule renders as an ipv4 rich rule;
 - every rule renders as a firewalld rich rule the role's own parser reads back, with nothing in it but the address,
   port and protocol;
 - the role's rules as UFW and firewalld list them are never stale; a rule with the role's comment (UFW) or on a k3s
@@ -13,6 +15,9 @@ Properties, for any cluster members, addresses, API sources and existing firewal
   (firewalld), or one firewall_allow adds, never is. The same holds for a rule from an IPv6 address or network (the
   cluster's own rules are IPv4, but firewall_allow may add one): firewalld's is an ipv6 rich rule the role's parser
   reads back.
+- the IPv6 copy (::/0, in UFW's user6.rules) of a rule from anywhere with the role's comment, as an earlier run's
+  "any" left it, is always stale, exactly once, and removed on its own ("from ::/0") while the cluster still wants
+  the IPv4 rule; one with another comment never is.
 """
 
 import ipaddress
@@ -35,7 +40,7 @@ def address(fdp):
 
 
 def ufw_line(rule):
-    if rule["from"] == "any":
+    if rule["from"] in ("any", "0.0.0.0/0", "::/0"):
         return f"ufw allow {rule['port']}/{rule['proto']} comment '{rule['comment']}'"
     return f"ufw allow from {rule['from']} to any port {rule['port']} proto {rule['proto']} comment '{rule['comment']}'"
 
@@ -44,7 +49,7 @@ def one_input(data):
     fdp = atheris.FuzzedDataProvider(data)
     members = [{"host": f"h{i}", "role": fdp.PickValueInList(["server", "agent"]), "address": address(fdp)}
                for i in range(fdp.ConsumeIntInRange(0, 6))]
-    sources = [address(fdp) for _ in range(fdp.ConsumeIntInRange(0, 3))]
+    sources = ["any" if fdp.ConsumeIntInRange(0, 3) == 0 else address(fdp) for _ in range(fdp.ConsumeIntInRange(0, 3))]
     me = fdp.PickValueInList([m["host"] for m in members] + ["nobody"])
     port = fdp.PickValueInList(PORTS)
     comment = "usas-k8s " + roles.from_alphabet(fdp, "abz09-", 8)
@@ -57,6 +62,10 @@ def one_input(data):
 
     pods = VARS["k8s_node_pod_cidr"]
     rules = K8S.k8s_firewall_rules(members, me, sources, port, comment, pods)
+    sources = ["0.0.0.0/0" if s == "any" else s for s in sources]
+    for r in rules:
+        assert roles.matches(VARS["k8s_node_source_pattern"], r["from"]) and r["from"] != "any", r
+        assert 'family="ipv4" source address=' in K8S.k8s_firewalld_rule(r), r
     mine = next((m for m in members if m["host"] == me), None)
     server = mine is not None and mine["role"] == "server"
     others = {m["address"]: m["role"] for m in members if m["host"] != me}
@@ -115,11 +124,25 @@ def one_input(data):
     other_port = dict(gone, port="22", proto="tcp")
     ssh = dict(other_port, comment="ssh")
     lines = [ufw_line(r) for r in rules] + [ufw_line(gone), ufw_line(theirs), ufw_line(ssh)]
-    stale = K8S.k8s_ufw_stale(lines, rules, comment)
+    stale = K8S.k8s_ufw_stale(lines, rules, comment, [])
     assert len(stale) == (0 if needed else 1), (stale, gone, rules)
     if stale:
         assert stale[0] == ["delete", "allow", "from", gone["from"], "to", "any", "port", gone["port"], "proto",
                             gone["proto"]], stale
+
+    # An earlier run's "any" on a k3s port: in `ufw show added` as "ufw allow <port>/<proto>", with an IPv6 copy in
+    # user6.rules; the IPv6 copies of rules with another comment (another cluster's, SSH's) stay.
+    old = {"port": fdp.PickValueInList(PORTS + ["10250", "6443", "2379:2380"]), "from": "any", "comment": comment}
+    old["proto"] = "udp" if old["port"] in PORTS else "tcp"
+    wants_v4 = any((r["port"], r["proto"], r["from"]) == (old["port"], old["proto"], "0.0.0.0/0") for r in rules)
+    tuple6 = f"### tuple ### allow {old['proto']} {old['port']} ::/0 any ::/0 in comment="
+    other6 = "### tuple ### allow tcp 22 ::/0 any ::/0 in comment="
+    rules6 = [other6 + "ssh".encode().hex(), tuple6 + comment.encode().hex(), other6 + (comment + "x").encode().hex()]
+    lines = [ufw_line(r) for r in rules] + [ufw_line(old)]
+    stale = K8S.k8s_ufw_stale(lines, rules, comment, rules6)
+    v6_only = ["delete", "allow", "from", "::/0", "to", "any", "port", old["port"], "proto", old["proto"]]
+    both = ["delete", "allow", f"{old['port']}/{old['proto']}"]
+    assert stale == ([v6_only] if wants_v4 else [both]), (stale, old, rules)
 
     keep = [K8S.k8s_firewalld_rule(theirs)] if fdp.ConsumeBool() else []
     current = rich + [K8S.k8s_firewalld_rule(gone), K8S.k8s_firewalld_rule(other_port)] + keep

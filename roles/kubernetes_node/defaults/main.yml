@@ -7,7 +7,8 @@
 # takes ansible_host, which must then be an IPv4 address (a server on DHCP needs k8s_node_ip set).
 k8s_node_ip: ""
 # Who else may reach the Kubernetes API (6443/tcp) on the cluster's servers, besides its members: IPv4 addresses or
-# networks (CIDR), or "any". Add the control node to run kubectl from it.
+# networks (CIDR), or "any", which means any IPv4 address (0.0.0.0/0: the API never opens over IPv6). Add the
+# control node to run kubectl from it.
 k8s_api_sources: []
 # How the pod network crosses between nodes: vxlan (8472/udp) or wireguard-native (51820/udp, encrypted). Set it
 # for the whole cluster (group_vars of the cluster's parent group).

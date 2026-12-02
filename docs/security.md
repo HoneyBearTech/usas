@@ -670,8 +670,8 @@ string, so the UI shell-quotes each word of them (`shlex.join`), and the node's 
   isn't stopped by it. etcd, the kubelet and the API use TLS (kubectl checks the API's certificate, which k3s
   signs with the cluster's own CA); flannel's default VXLAN backend carries pod traffic between nodes
   unencrypted. Keep a cluster on a network segment of its own, or use `k8s_flannel_backend: wireguard-native`
-  where the segment isn't trusted. `k8s_api_sources: [any]` opens the API to the whole network: it still needs a
-  client certificate or token, but keep the list short.
+  where the segment isn't trusted. `k8s_api_sources: [any]` opens the API to the whole network (any IPv4 address;
+  never over IPv6): it still needs a client certificate or token, but keep the list short.
 - **What k3s and kube-vip publish.** Neither signs its binaries, checksum files or images, so the catalog's pins
   are only as good as GitHub's and GHCR's HTTPS and the review of the pull request that changed them; k3s' own
   system images and Argo CD's are pulled by the tags their releases name, not by digest.

@@ -2,14 +2,15 @@
 # Added to tests/inventory/hosts.yml (a second -i) by tests/baseline.sh: srv-01 is the first server of cluster test,
 # with a second server and an agent that exist only here (documentation addresses; the runs --limit srv-01). The
 # firewall_allow rules on the kubelet's port are the owner's (one IPv4, one IPv6), so they stay when the role removes
-# rules it no longer needs. srv-01 and k8s-s2 have IPv6 settings (net6_mode): k3s and its rules stay IPv4 only.
+# rules it no longer needs. srv-01 and k8s-s2 have IPv6 settings (net6_mode): k3s and its rules stay IPv4 only, and
+# srv-01's API source any is any IPv4 address (no IPv6 rule on 6443).
 all:
   children:
     servers:
       hosts:
         srv-01:
           k8s_node_ip: 192.0.2.11
-          k8s_api_sources: [198.51.100.0/24]
+          k8s_api_sources: [198.51.100.0/24, any]
           net6_mode: static
           net6_address: "2001:db8::11"
           firewall_allow:
