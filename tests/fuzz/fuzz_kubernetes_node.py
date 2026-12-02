@@ -10,9 +10,12 @@ Properties, for any cluster members, addresses, API sources and existing firewal
   port and protocol;
 - the role's rules as UFW and firewalld list them are never stale; a rule with the role's comment (UFW) or on a k3s
   port (firewalld) that the cluster doesn't need is, exactly once; a rule with another comment (UFW), on another port
-  (firewalld), or one firewall_allow adds, never is.
+  (firewalld), or one firewall_allow adds, never is. The same holds for a rule from an IPv6 address or network (the
+  cluster's own rules are IPv4, but firewall_allow may add one): firewalld's is an ipv6 rich rule the role's parser
+  reads back.
 """
 
+import ipaddress
 import sys
 
 import atheris
@@ -94,7 +97,18 @@ def one_input(data):
     gone = {"port": fdp.PickValueInList(PORTS + ["10250", "6443", "2379:2380"]), "proto": "tcp",
             "from": address(fdp), "comment": comment}
     gone["proto"] = "udp" if gone["port"] in PORTS else "tcp"
-    if not roles.matches(VARS["k8s_node_ipv4_pattern"], gone["from"]):
+    if fdp.ConsumeIntInRange(0, 3) == 0:
+        network = fdp.ConsumeBool()
+        try:  # an address, or a network (with its host bits cleared, as a source is written)
+            gone["from"] = (str(ipaddress.IPv6Network(f"{roles.ipv6(fdp)}/{fdp.ConsumeIntInRange(16, 128)}",
+                                                      strict=False)) if network
+                            else str(ipaddress.IPv6Address(roles.ipv6(fdp))))
+        except ValueError:
+            return
+        text = K8S.k8s_firewalld_rule(gone)
+        found = K8S._RICH_RULE.match(text)
+        assert found and found["from"] == gone["from"] and 'family="ipv6"' in text, text
+    elif not roles.matches(VARS["k8s_node_ipv4_pattern"], gone["from"]):
         return
     needed = any((r["port"], r["proto"], r["from"]) == (gone["port"], gone["proto"], gone["from"]) for r in rules)
     theirs = dict(gone, comment="kubelet-scraper")

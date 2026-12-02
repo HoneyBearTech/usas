@@ -1,10 +1,10 @@
 ---
 # Checks what roles/kubernetes_node leaves on srv-01 with tests/inventory/k8s.yml (or, with -e expect_moved=true,
-# tests/inventory/k8s-moved.yml): exactly the firewall rules k3s needs from the other members, the owner's own rule
-# on the kubelet's port still there, the kernel modules and settings, swap commented out of /etc/fstab, Longhorn's
-# prerequisites (or their files gone), and k3s' SELinux policy on the RHEL family. The expected rules are written
-# out here, not worked out with the role's filters: srv-01 is a server, so the pod network may reach its API and
-# kubelet too. tests/baseline.sh runs it.
+# tests/inventory/k8s-moved.yml): exactly the firewall rules k3s needs from the other members (IPv4 only, though
+# srv-01 has IPv6 settings), the owner's own rules (one IPv4, one IPv6) on the kubelet's port still there, the kernel
+# modules and settings, swap commented out of /etc/fstab, Longhorn's prerequisites (or their files gone), and k3s'
+# SELinux policy on the RHEL family. The expected rules are written out here, not worked out with the role's filters:
+# srv-01 is a server, so the pod network may reach its API and kubelet too. tests/baseline.sh runs it.
 - name: Verify the Kubernetes node
   hosts: srv-01
   become: true
@@ -19,7 +19,9 @@
           ['8472', 'udp', '192.0.2.21'], ['10250', 'tcp', '192.0.2.21'], ['6443', 'tcp', '192.0.2.21'],
           ['6443', 'tcp', '198.51.100.0/24']])
          + [['10250', 'tcp', '10.42.0.0/16'], ['6443', 'tcp', '10.42.0.0/16']] }}
-    verify_owner_rule: ['10250', 'tcp', '203.0.113.9']
+    verify_owner_rules:
+      - rule family="ipv4" source address="203.0.113.9" port port="10250" protocol="tcp" accept
+      - rule family="ipv6" source address="2001:db8:5::/64" port port="10250" protocol="tcp" accept
   pre_tasks:
     - name: Use a sudo that Ansible can give the password to
       ansible.builtin.import_tasks: ../playbooks/tasks/classic_sudo.yml
@@ -38,6 +40,7 @@
             == verify_rules | map('join', ' ') | map('regex_replace', '^(\\S+) (\\S+) (\\S+)$',
               "ufw allow from \\3 to any port \\1 proto \\2 comment 'usas-k8s test'") | sort
           - '"ufw allow from 203.0.113.9 to any port 10250 proto tcp comment ''kubelet-scraper''" in verify_ufw.stdout_lines'
+          - '"ufw allow from 2001:db8:5::/64 to any port 10250 proto tcp comment ''kubelet-scraper''" in verify_ufw.stdout_lines'
         fail_msg: "UFW's rules on srv-01: {{ verify_ufw.stdout_lines }}"
       when: ansible_facts.os_family == 'Debian'
 
@@ -53,9 +56,9 @@
       ansible.builtin.assert:
         that:
           - verify_rich.stdout_lines | select('search', 'port="(8472|51820|10250|6443|2379-2380)"') | sort
-            == (verify_rules + [verify_owner_rule]) | map('join', ' ') | map('regex_replace', '^(\\S+) (\\S+) (\\S+)$',
+            == (verify_rules | map('join', ' ') | map('regex_replace', '^(\\S+) (\\S+) (\\S+)$',
               'rule family="ipv4" source address="\\3" port port="\\1" protocol="\\2" accept')
-              | map('replace', '2379:2380', '2379-2380') | sort
+              | map('replace', '2379:2380', '2379-2380') | list + verify_owner_rules) | sort
         fail_msg: "firewalld's rich rules on srv-01: {{ verify_rich.stdout_lines }}"
       when: ansible_facts.os_family == 'RedHat'
 

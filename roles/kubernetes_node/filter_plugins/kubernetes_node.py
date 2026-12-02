@@ -2,7 +2,9 @@
 member still has from an earlier run that the cluster no longer needs (a member that left, a changed address).
 
 A rule is {"port", "proto", "from", "comment"}: port a number or a range "a:b", proto tcp or udp, from an IPv4
-address or network, or "any". tests/fuzz/fuzz_kubernetes_node.py checks the properties described below.
+address or network, or "any". The cluster's own rules are IPv4 only (k3s uses its members' IPv4 addresses); an IPv6
+source comes only from firewall_allow, whose rules a member keeps. tests/fuzz/fuzz_kubernetes_node.py checks the
+properties described below.
 """
 
 import re
@@ -21,7 +23,7 @@ _UFW_RULE = re.compile(
 )
 # What `firewall-cmd --list-rich-rules` prints for one: the rich rule k8s_firewalld_rule renders.
 _RICH_RULE = re.compile(
-    r'^rule (?:family="ipv4" source address="(?P<from>[^"]+)" )?port port="(?P<port>[0-9]+(?:-[0-9]+)?)"'
+    r'^rule (?:family="ipv[46]" source address="(?P<from>[^"]+)" )?port port="(?P<port>[0-9]+(?:-[0-9]+)?)"'
     r' protocol="(?P<proto>tcp|udp)" accept$'
 )
 
@@ -95,10 +97,12 @@ def k8s_ufw_stale(lines, rules, comment):
 
 
 def k8s_firewalld_rule(rule):
-    """The firewalld rich rule for one rule, as firewall-cmd --list-rich-rules prints it ("any" has no source)."""
+    """The firewalld rich rule for one rule, as firewall-cmd --list-rich-rules prints it ("any" has no source, and a
+    source with a colon is IPv6, as roles/firewall writes it)."""
     port = _text(rule.get("port")).replace(":", "-")
     source = _text(rule.get("from"))
-    head = "rule " if source == "any" else f'rule family="ipv4" source address="{source}" '
+    family = "ipv6" if ":" in source else "ipv4"
+    head = "rule " if source == "any" else f'rule family="{family}" source address="{source}" '
     return f'{head}port port="{port}" protocol="{_text(rule.get("proto"))}" accept'
 
 

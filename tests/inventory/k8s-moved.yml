@@ -11,6 +11,7 @@ all:
           k8s_flannel_backend: wireguard-native
           firewall_allow:
             - { port: "10250", proto: tcp, from: 203.0.113.9, comment: kubelet-scraper }
+            - { port: "10250", proto: tcp, from: "2001:db8:5::/64", comment: kubelet-scraper }
     k8s_test_servers:
       hosts:
         srv-01:
