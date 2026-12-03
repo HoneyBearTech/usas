@@ -7,7 +7,7 @@ change needs a test are in the [test policy](../CONTRIBUTING.md#test-policy).
 
 | Suite | What it covers | Command | In CI |
 | --- | --- | --- | --- |
-| Lint and syntax | yamllint, ansible-lint (`production` profile), a syntax check of every playbook, actionlint, ruff (the web UI's Python), hadolint (the Dockerfile); TypeScript's strict type check of the web UI's app runs with its tests | `make lint`, `make syntax` | every pull request and push to `main` (required) |
+| Lint and syntax | yamllint, ansible-lint (`production` profile), a syntax check of every playbook, actionlint, ruff (the web UI's Python), hadolint (the Dockerfile); TypeScript's strict type check of the web UI's app runs with its tests; and `tests/ci-changes.sh`, which picks the integration jobs a pull request runs, against made-up changes in throwaway git repositories | `make lint`, `make syntax`, `tests/ci-changes-test.sh` | every pull request and push to `main` (required) |
 | Integration tests | every playbook end to end against containers and a mock Proxmox API, with checks of the results, idempotence and task coverage | `make test` | every pull request and push to `main` (required) |
 | Updates tests | the updates playbook against two servers with updates waiting in a signed test repository (apt, or dnf with a security advisory), on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, and CentOS Stream, Rocky Linux and AlmaLinux 9 and 10: check, apply, reboots, health checks, refusals, idempotence and the updates role's task coverage | `make test-updates` (`OS=rocky-9` picks the release) | every pull request and push to `main` (in the required "Integration tests" check) |
 | Baseline tests | the baseline on each other release it supports (Ubuntu 22.04 and 24.04, Debian 12 and 13, CentOS Stream, Rocky Linux and AlmaLinux 9 and 10; `tests/run.sh` covers Ubuntu 26.04), against a stand-in for a freshly installed server: check mode, two runs (the second must change nothing), `tests/verify-baseline.yml`, the distribution's unattended-upgrades origins, the reboot check (Debian: a newer kernel in `/boot`; the RHEL family: `dnf needs-restarting` after a core package is installed again), a release the OS catalog doesn't list refused (and run with `baseline_allow_unsupported`), a move to port 2222, notifications and the mail relay, and the baseline roles' task coverage (each run counting its own family's task files) | `make test-baseline` (`OS=debian-12` picks the release) | every pull request and push to `main` (in the required "Integration tests" check) |
@@ -30,10 +30,20 @@ on the new release change nothing, going back is refused; at least 80% task cove
 A pull request that changes only files the integration suites never read (the web UI, `docs/`, the fuzz targets,
 the web UI's test scripts, the Dockerfile and `start.ps1`, Markdown at the top of the repository, and the
 CodeQL, DCO, dependency review, fuzzing and Scorecard workflows) skips the integration, updates, baseline and Kubernetes
-suites; the required "Integration tests" check passes with them skipped. The `changes` job in
-`.github/workflows/checks.yml` holds the list and names, in its log, each file that needs the suites. Pushes to
-`main` always run everything. A new push to a pull request cancels the CI, CodeQL and fuzzing runs still going
-for its last push. The CI jobs restore the Ansible collections from a cache
+suites; the required "Integration tests" check passes with them skipped. A pull request that only swaps base
+images of the test images for newer ones (every changed line of `tests/images/ubuntu-target/Dockerfile` is the
+`FROM <image> AS <system>` line of a system, with the same systems on the removed and the added lines, every
+changed line of `tests/images/pve-node/Dockerfile` is a `FROM` line, and every other file it changes is on the
+list above) runs only the updates, baseline and Kubernetes jobs of the systems it changes, and the playbooks
+jobs (all three parts and the task coverage) when it changes the mock Proxmox node; a changed Ubuntu 26.04,
+which many tests use, runs everything. The required check passes when each suite passed or was skipped because
+the change doesn't need it. The `changes` job in `.github/workflows/checks.yml` runs `tests/ci-changes.sh`,
+which holds the list of files, the systems and each job's list of systems, and names, in its log, each file that
+needs the suites. Keep those lists in step with the supported systems: a system added to or removed from
+`tests/images/ubuntu-target` or a job's releases, or a new test that builds a test image, needs a change there
+too (`tests/ci-changes-test.sh` fails when the script's systems and the image's stages differ). Pushes to
+`main` and manual runs always run everything. A new push to a pull request cancels the CI, CodeQL and fuzzing
+runs still going for its last push. The CI jobs restore the Ansible collections from a cache
 (`.github/actions/ansible-collections`), keyed on `requirements.yml` and the ISO week, so each week's first run
 installs the exact versions `requirements.yml` pins from Galaxy and the rest of the week's runs reuse them. A
 pull request that changes `requirements.yml` (a Renovate collection update, for example) runs the whole suite.
