@@ -187,11 +187,14 @@ The overview lists the steps and whether each is done.
    installer's disk layout (the Ubuntu installer's; cloud images come with their own: `lvm`, `direct`,
    `zfs`, or `lvm-split` with separate volumes for /var, /var/log, /var/log/audit, /tmp, /home and swap), the
    **Volume sizes (lvm-split)** in whole GB, typed like `root 10, var 6, var_log 3, var_log_audit 1, tmp 2,
-   home 2, swap 2` (`root` is required; a folder left out stays on /; empty takes the role's defaults), and
-   **No programs run from /tmp (lvm-split)** (on by default; see
-   [interfaces.md](interfaces.md#disk-layouts)). The page refuses sizes the role would refuse, and sizes that
-   don't fit the disk of a server the Ubuntu installer builds (it names the server); the **Servers** page
-   refuses such a server's disk for the same reason. Then **disk encryption** (`vm_disk_encryption`, off by default) with its
+   home 2, swap 2` (`root` is required; a folder left out lives in the nearest folder above it that has a
+   volume, / at the latest; empty takes the role's defaults), and **No programs run from /tmp (lvm-split)** (on
+   by default; see [interfaces.md](interfaces.md#disk-layouts)). The page refuses sizes the role would refuse,
+   and sizes that don't fit the disk of a server the Ubuntu installer builds with `lvm-split` (it names the
+   server); the **Servers** page refuses such a server's disk for the same reason. Both go by each server's own
+   disk size, install method, layout and sizes where its row, `host_vars/<server>` or its Kubernetes cluster's
+   groups set them; values in `group_vars/` files and templates aren't checked here, only by a run. Then **disk
+   encryption** (`vm_disk_encryption`, off by default) with its
    passphrase. Encryption needs **Secure Boot keys** (under Installation, More settings) and the `lvm` or
    `lvm-split` layout, and the Ubuntu installer as every server's install method (a cloud image comes unencrypted); the
    page refuses to save it without them or without a passphrase. The passphrase goes to the

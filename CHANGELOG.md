@@ -37,9 +37,10 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   and an `autoinstall_tmp_noexec` other than `true`, `false`, `yes`, `no`, `on`, `off`, `1` or `0` (a typo would
   otherwise turn `noexec` off) are refused before anything is created, and the layout's name is now checked for
   every layout. The web UI's Defaults page has the layout, the sizes (`root 10, var 6, ...`) and the /tmp switch,
-  and the Defaults and Servers pages refuse sizes that don't fit a server's disk. `tests/secure-boot-install.sh`
-  installs the layout, encrypted and not, after the `lvm` install and checks the volumes on the running system. The
-  data disks' `mount` can't be /var/log/audit any more.
+  and the Defaults and Servers pages refuse sizes the role would refuse or that don't fit a server's disk, with the
+  server's own settings where the web UI can see them (its row, host_vars/<server>, its Kubernetes groups).
+  `tests/secure-boot-install.sh` installs the layout, encrypted and not, after the `lvm` install and checks the
+  volumes on the running system. The data disks' `mount` can't be /var/log/audit any more.
 
 ### Fixed
 

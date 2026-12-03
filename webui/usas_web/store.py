@@ -400,20 +400,25 @@ class Store:
     def host_vars_set(self, name: str) -> set[str]:
         """The variables host_vars/<name> next to the inventory sets (a file, .yml or .yaml, or a folder of them),
         which apply over the inventory's. An encrypted or unreadable file counts as setting nothing."""
+        return {str(k) for k in self.host_vars_values(name)}
+
+    def host_vars_values(self, name: str) -> dict[Any, Any]:
+        """The variables host_vars/<name> sets and their values as written (templates not worked out), the files
+        read in host_vars_set's order, a later one's value over an earlier one's."""
         folder = self.settings.inventory_file.parent / "host_vars"
         if not name or "/" in name or name.startswith("."):  # a name written by hand that isn't a file's
-            return set()
+            return {}
         paths = [folder / f"{name}{suffix}" for suffix in ("", ".yml", ".yaml")]
         if (folder / name).is_dir():
             paths += sorted(p for p in (folder / name).iterdir() if p.suffix in ("", ".yml", ".yaml"))
-        found: set[str] = set()
+        found: dict[Any, Any] = {}
         for path in paths:
             try:
                 data = load_yaml(path.read_text(encoding="utf-8")) if path.is_file() else None
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 continue
             if isinstance(data, dict):
-                found.update(str(k) for k in data)
+                found.update(data)
         return found
 
     def save(self, config: Config) -> None:

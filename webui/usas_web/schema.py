@@ -108,7 +108,7 @@ DISK_FORMATS = ("data_disks_keys", "data_disks_fs", "data_disks_size_pattern", "
 DISK_SIZE_MAX = 65536
 # The lvm-split layout's volumes and sizes (roles/proxmox_vm/vars/main.yml), for the volume sizes field.
 LVM_FORMATS = ("provision_lvm_volumes", "provision_lvm_size_pattern", "provision_lvm_root_min_gb",
-               "provision_lvm_reserved_gb")
+               "provision_lvm_reserved_gb", "provision_disk_gb_pattern")
 # The words Ansible's bool filter knows (ansible.plugins.filter.core.to_bool: text in any case, numbers and true or
 # false as text); it reads anything else as false, or as true if it equals 1.
 BOOL_TRUE_WORDS = ("true", "yes", "on", "1")
@@ -769,12 +769,33 @@ def format_lvm_volumes(volumes: Any) -> str:
     return ", ".join(f"{name} {size}" for name, size in volumes.items())
 
 
-def lvm_volumes_total(volumes: Any) -> int | None:
-    """The sum of the volume sizes, or None if they aren't whole numbers (the role refuses those)."""
-    if not isinstance(volumes, dict) or not all(re.match(DIGITS, str(v)) and not isinstance(v, bool)
-                                                for v in volumes.values()):
+def lvm_volumes_total(volumes: Any, formats: dict[str, Any]) -> int:
+    """The sum of autoinstall_lvm_volumes' sizes, as roles/proxmox_vm/tasks/main.yml reads them (whole numbers of
+    GB, as numbers or as text); Invalid with the reason if that role's check would refuse the mapping."""
+    names = list(formats["provision_lvm_volumes"])
+    if not isinstance(volumes, dict):
+        raise Invalid(f"They must be a mapping of folders to sizes, not {volumes!r}.")
+    unknown = [str(k) for k in volumes if k not in names]
+    if unknown:
+        raise Invalid(f"{', '.join(unknown)}: the folders are {', '.join(names)}.")
+    if "root" not in volumes:
+        raise Invalid("Give root (/) a size.")
+    for name, size in volumes.items():
+        # The role takes numbers and text (not true or false) that its pattern matches.
+        if isinstance(size, bool) or not isinstance(size, int | str) or not re.match(
+                formats["provision_lvm_size_pattern"], str(size)):
+            raise Invalid(f"{name} {size}: the size is a whole number of GB, at least 1.")
+    if int(volumes["root"]) < formats["provision_lvm_root_min_gb"]:
+        raise Invalid(f"root needs at least {formats['provision_lvm_root_min_gb']} GB.")
+    return sum(int(size) for size in volumes.values())
+
+
+def disk_gb(value: Any, formats: dict[str, Any]) -> int | None:
+    """vm_disk_gb as the lvm-split check reads it (a whole number, written as a number or as text), or None if that
+    check would refuse it."""
+    if isinstance(value, bool) or not re.match(formats["provision_disk_gb_pattern"], str(value)):
         return None
-    return sum(int(v) for v in volumes.values())
+    return int(value)
 
 
 def ansible_bool(value: Any) -> bool:
@@ -783,6 +804,17 @@ def ansible_bool(value: Any) -> bool:
     if word in BOOL_TRUE_WORDS or word in BOOL_FALSE_WORDS:
         return word in BOOL_TRUE_WORDS
     return bool(word == 1)
+
+
+def templated(value: Any) -> bool:
+    """Whether a value read from the inventory holds template text, which only a run can work out."""
+    if isinstance(value, str):
+        return "{{" in value or "{%" in value
+    if isinstance(value, dict):
+        return any(templated(k) or templated(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(templated(v) for v in value)
+    return False
 
 
 def format_ufw_rule(rule: dict[str, Any]) -> str:
