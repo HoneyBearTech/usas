@@ -115,12 +115,6 @@ LVM_FORMATS = ("provision_lvm_volumes", "provision_lvm_size_pattern", "provision
 # false as text); it reads anything else as false, or as true if it equals 1.
 BOOL_TRUE_WORDS = ("true", "yes", "on", "1")
 BOOL_FALSE_WORDS = ("false", "no", "off", "0")
-# Switches the roles hand to modules as written (validate_certs: "{{ pve_validate_certs }}"). A module reads text
-# without surrounding spaces, in any case, as true (y, yes, on, 1, true, t) or false (n, no, off, 0, false, f), and
-# refuses anything else (ansible.module_utils.parsing.convert_bool.boolean).
-MODULE_SWITCHES = frozenset({"pve_validate_certs"})
-MODULE_TRUE_WORDS = ("y", "yes", "on", "1", "true", "t")
-MODULE_FALSE_WORDS = ("n", "no", "off", "0", "false", "f")
 # The fields whose ui_pattern names a format parsed by parse_value (with the role's formats) rather than a pattern.
 PARSED_FORMATS = ("ufw_rule", "network_cards", "data_disks", "lvm_volumes")
 
@@ -806,13 +800,8 @@ def disk_gb(value: Any, formats: dict[str, Any]) -> int | None:
     return int(value)
 
 
-def ansible_bool(value: Any, name: str = "") -> bool:
-    """value | bool, as the roles read a switch: "false", "off" or a typo is false, not true as Python has it. For a
-    switch in MODULE_SWITCHES, as a module reads it, with text it refuses taken as true (the safe side: the run
-    stops at that module anyway, and saving the page doesn't turn the check off)."""
-    if name in MODULE_SWITCHES:
-        word = value.strip().lower() if isinstance(value, str) else value
-        return word not in MODULE_FALSE_WORDS and word not in (0, 0.0, False)
+def ansible_bool(value: Any) -> bool:
+    """value | bool, as the roles read a switch: "false", "off" or a typo is false, not true as Python has it."""
     word = str(value).lower() if isinstance(value, str | int) else value
     if word in BOOL_TRUE_WORDS or word in BOOL_FALSE_WORDS:
         return word in BOOL_TRUE_WORDS
