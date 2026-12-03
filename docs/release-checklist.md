@@ -349,7 +349,7 @@ release's ISO; this checks the other supported release on Proxmox itself. Check 
 is refused, naming a server on the default 32 GB disk ("add up to 29 GB ... 33 GB"); put the page back as it was.
 
 - [ ] The volumes are the default ones, each mounted with its options, and the volume group keeps the rest
-  of the disk free (about 2 GB):
+  of the disk free (about 3 GB):
 
   ```bash
   ssh sysadmin@192.0.2.16 'sudo lvs ubuntu-vg; sudo vgs ubuntu-vg'   # root 10g, var 6g, var_log 3g, var_log_audit 1g, tmp 2g, home 2g, swap 2g

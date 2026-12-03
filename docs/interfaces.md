@@ -420,8 +420,8 @@ its own layout, and the setting doesn't apply to it):
   partitions, the partition table and the LVM and LUKS headers); what they leave stays free in the volume group.
   Provisioning refuses, before anything is created, a mapping with an unknown key, without `root`, with a size
   that isn't a whole number of GB of at least 1, or that doesn't fit the disk (the message gives the sum).
-  The default needs 30 GB, so it fits the default 32 GB disk with 2 GB free. Give /var more for Docker or
-  Kubernetes, whose images and volumes live there.
+  The default needs 30 GB, so it fits the default 32 GB disk, leaving 3 GB free in the volume group. Give /var
+  more for Docker or Kubernetes, whose images and volumes live there.
 
   To grow a volume later, from the free space in the group (`sudo vgs ubuntu-vg` shows it), on the running
   server: `sudo lvextend --resizefs -L +5G ubuntu-vg/var` (ext4 grows while mounted). To grow the group itself,
