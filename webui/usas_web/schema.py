@@ -762,14 +762,21 @@ def parse_lvm_volumes(text: str, formats: dict[str, Any]) -> dict[str, int]:
     return {name: volumes[name] for name in names if name in volumes}
 
 
-def format_lvm_volumes(volumes: Any) -> str:
-    """The volume sizes as the field shows them; a hand-edited value it can't read is shown as written, so saving
-    the page refuses it. An empty one (text, a mapping or null) is shown as written too, not as an empty field,
-    which means the role's defaults."""
+def format_lvm_volumes(volumes: Any, formats: dict[str, Any]) -> str:
+    """The volume sizes as the field shows them. A mapping is shown as field text only if that text reads back as
+    the same folders and sizes, or isn't valid at all; any other stored value (text in the field's own syntax, an
+    empty one, null, a mapping whose text would read as other volumes) is shown as written in YAML's flow form,
+    which the field refuses, so an unchanged save never turns what the role would refuse into something else."""
     if isinstance(volumes, dict) and volumes:
-        return ", ".join(f"{name} {size}" for name, size in volumes.items())
-    if isinstance(volumes, str) and volumes.strip():
-        return volumes
+        text = ", ".join(f"{name} {size}" for name, size in volumes.items())
+        try:
+            parsed = parse_lvm_volumes(text, formats)
+        except Invalid:
+            return text  # refused as it is
+        if set(parsed) == set(volumes) and all(
+                isinstance(size, int | str) and not isinstance(size, bool) and str(size) == str(parsed[name])
+                for name, size in volumes.items()):
+            return text
     return json.dumps(volumes, default=str)
 
 
@@ -852,7 +859,7 @@ def parse_value(f: Field, raw: Any) -> Any:
 def display_value(f: Field, value: Any) -> Any:
     """The value as the form shows it."""
     if f.pattern == "lvm_volumes":
-        return format_lvm_volumes(value)
+        return format_lvm_volumes(value, f.formats)
     if value is None:
         return ""
     if isinstance(value, str):  # as submitted

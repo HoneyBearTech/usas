@@ -654,23 +654,41 @@ def test_disk_encryption_with_the_lvm_split_layout(ui):
 
 
 def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
-    """Sizes edited by hand in the inventory (as text, as a mapping of strings, or as something else) are shown as
-    they are, and saved again in the field's format if they parse."""
+    """Sizes edited by hand in the inventory as a mapping the role takes (sizes as text too) are shown in the field's
+    format and saved again as numbers; anything the role would refuse is shown so that an unchanged save is
+    refused on the field."""
     configure(ui)
-    for value, shown in (("root 12, swap 1", "root 12, swap 1"), ({"root": "12", "home": 3}, "root 12, home 3"),
-                         ({"root": "12G"}, "root 12G"), (["root"], '["root"]'), (12, "12")):
+    for value, shown in (({"root": "12", "home": 3}, "root 12, home 3"), ({"root": "12G"}, "root 12G"),
+                         (["root"], '["root"]'), (12, "12")):
         inventory = load_yaml(settings.inventory_file.read_text())
         inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
         write_private(settings.inventory_file, dump_yaml(inventory))
         data = get(ui, "/api/defaults").json()
         assert data["values"]["autoinstall_lvm_volumes"] == shown
         r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
-        if isinstance(value, list | int) or value == {"root": "12G"}:
-            assert r.status_code == 422 and "autoinstall_lvm_volumes" in r.json()["errors"], shown
+        if value != {"root": "12", "home": 3}:
+            assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, shown
             continue
         assert r.status_code == 200, shown
         written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
-        assert written == ({"root": 12, "swap": 1} if isinstance(value, str) else {"root": 12, "home": 3})
+        assert written == {"root": 12, "home": 3}
+
+
+@pytest.mark.parametrize(("value", "shown"), [({"root": "10, home 4"}, '{"root": "10, home 4"}'),
+                                              ({"root": "10", "var": " 6"}, '{"root": "10", "var": " 6"}'),
+                                              ("root 10, home 4", '"root 10, home 4"')])
+def test_lvm_split_sizes_the_role_refuses_dont_turn_into_others_on_save(ui, settings, value, shown):
+    """A stored value the role refuses whose field text would read as other, valid volumes (a size holding more
+    sizes, a size with a space, text in the field's own syntax rather than a mapping) is shown as written, so an
+    unchanged save is refused on the field instead of writing new volumes."""
+    configure(ui)
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
+    assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == value
 
 
 @pytest.mark.parametrize(("value", "shown"), [("", '""'), ("  ", '"  "'), (None, "null"), ({}, "{}"), ([], "[]"),
