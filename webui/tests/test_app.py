@@ -784,6 +784,18 @@ def test_switches_set_by_hand_show_as_ansible_reads_them(ui, settings, written, 
     assert get(ui, "/api/hardening").json()["values"]["hardening_auditd_enabled"] is ticked
 
 
+@pytest.mark.parametrize(("written", "ticked"), [("y", True), ("T", True), (" yes ", True), ("f", False),
+                                                 ("Off", False), ("0", False), (0, False), ("nope", True), (2, True)])
+def test_the_tls_switch_set_by_hand_shows_as_the_modules_read_it(ui, settings, written, ticked):
+    """pve_validate_certs goes to the Proxmox modules as written: shown as they read it, and text they refuse (the
+    run stops there) as on, so saving the page never turns the certificate check off."""
+    configure(ui)
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"]["pve_validate_certs"] = written
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert get(ui, "/api/proxmox").json()["values"]["pve_validate_certs"] is ticked
+
+
 @pytest.mark.parametrize("passphrase", ["too short", "has {{ braces }} in it", "tab\there is not ok",
                                         "ünïcödé passphrase", "x" * 513])
 def test_disk_passphrases_the_role_would_refuse_are_refused(ui, passphrase):
