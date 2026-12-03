@@ -343,8 +343,10 @@ on the real cluster.
 If the release touches the installer's storage, the `lvm-split` layout or the web UI's Defaults page: a third
 disposable VM, `test-07` (VM ID `9007`, address `192.0.2.16`), with `vm_os: ubuntu-24.04`,
 `autoinstall_storage_layout: lvm-split`, the default volumes (`autoinstall_lvm_volumes` left out) and the
-default 32 GB disk, provisioned with `make site LIMIT=test-07`. CI installs the layout in QEMU from the newest
-release's ISO; this checks the other supported release on Proxmox itself. Check the web UI first: on the
+default 32 GB disk, provisioned with `make site LIMIT=test-07,<node>` (`<node>` is the node `test-07` is on,
+which builds the 24.04 installer ISO: a limit without it leaves that node out of the build, and provisioning
+stops at "... is not on <node>" unless an earlier run built that ISO). CI installs the layout in QEMU from the
+newest release's ISO; this checks the other supported release on Proxmox itself. Check the web UI first: on the
 **Defaults** page, `lvm-split` is in **Disk layout**, and with it chosen, **Volume sizes** `root 20, var 9`
 is refused, naming a server on the default 32 GB disk ("add up to 29 GB ... 33 GB"); put the page back as it was.
 
