@@ -60,7 +60,16 @@ stop_vm() {
 cleanup() {
   local status=$?
   stop_vm
-  if [ "$status" -ne 0 ]; then echo "FAILED (logs and screen dumps in $C)" >&2; fi
+  if [ "$status" -ne 0 ]; then
+    # The CI job keeps only the work folder's own *.log, *.ppm and luksdump.txt: the failing install's go there too.
+    if [ "$C" != "$W" ] && [ -d "$C" ]; then
+      for f in "$C"/*.log "$C"/*.ppm; do
+        if [ -f "$f" ]; then cp -f "$f" "$W/$CASE-$(basename "$f")"; fi
+      done
+      if [ -f "$C/luksdump.txt" ]; then cp -f "$C/luksdump.txt" "$W/luksdump.txt"; fi
+    fi
+    echo "FAILED (logs and screen dumps in $C, copied to $W as $CASE-*)" >&2
+  fi
 }
 trap cleanup EXIT
 step() { printf '\n=== %s\n' "$*"; }
