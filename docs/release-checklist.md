@@ -376,10 +376,10 @@ is refused, naming a server on the default 32 GB disk ("add up to 29 GB ... 33 G
 
   ```bash
   ssh -t sysadmin@192.0.2.16 'sudo lvextend --resizefs -L +1G ubuntu-vg/var && df -h /var'   # about 1G more
-  before="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)"
+  before="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)" || before=""
   ssh -t sysadmin@192.0.2.16 'sudo systemctl reboot'; sleep 60
-  after="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)"
-  [ -n "$after" ] && [ "$after" != "$before" ] && echo rebooted   # rebooted
+  after="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)" || after=""
+  [ -n "$before" ] && [ -n "$after" ] && [ "$after" != "$before" ] && echo rebooted   # rebooted (nothing: a read failed, or no reboot)
   ssh sysadmin@192.0.2.16 'df -h /var'   # the size lvextend gave it
   ```
 
