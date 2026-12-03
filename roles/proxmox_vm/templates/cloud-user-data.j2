@@ -20,27 +20,47 @@
         'content': admin_user ~ ' ALL=(ALL:ALL) NOPASSWD: ALL\n'}],
      'runcmd': [['touch', '/etc/cloud/cloud-init.disabled']],
      'power_state': {'mode': 'poweroff', 'delay': 'now', 'condition': true}} %}
-{% set ipv6_off = namespace(macs=[]) %}
+{#  Cards that lose only IPv6 (net0 with net6_mode none), and cards that lose IPv4 too (extra cards with mode none,
+    which never have IPv6). #}
+{% set off = namespace(ipv6=[], ipv4=[]) %}
 {% for nic in provision_nics if nic.ipv6_mode | default('none') == 'none' %}
-{%   set ipv6_off.macs = ipv6_off.macs + [nic.mac | lower] %}
+{%   if nic.mode == 'none' %}
+{%     set off.ipv4 = off.ipv4 + [nic.mac | lower] %}
+{%   else %}
+{%     set off.ipv6 = off.ipv6 + [nic.mac | lower] %}
+{%   endif %}
 {% endfor %}
-{% if os_catalog_selected.family == 'rhel' and ipv6_off.macs %}
+{% if os_catalog_selected.family == 'rhel' and (off.ipv6 or off.ipv4) %}
 {#  The RHEL family: NetworkManager takes the router's IPv6 announcements on a card network-config gives no IPv6
     address (its method is auto, or ignore, which leaves them to the kernel), and network-config has no way to say
-    otherwise. So each card without IPv6 (net6_mode none, and every extra card) is set to link-local here, found by
-    its MAC address, given as an argument: the script is the same for every VM. It applies from the next boot on,
-    the first one after this setup. #}
-{%   set link_local_script %}
+    otherwise. And where cloud-init writes NetworkManager's own settings files (AlmaLinux 10), a card with neither
+    DHCP nor an address gets no IPv4 settings at all, which NetworkManager takes as DHCP. So each card without IPv6
+    (net6_mode none, and every extra card) is set to link-local here, and each extra card with mode none also gets
+    IPv4 disabled; it stays up, without an address. A card's saved settings are found by its MAC address (each is
+    matched by it, network-config.j2), whether or not the card is connected yet. The MAC addresses are the only
+    arguments, those after no-ipv4 being the cards that lose IPv4 too: the script is the same for every VM. It
+    exits non-zero if a card's settings can't be found or changed, and runs last so that this is runcmd's own
+    result: cloud-init then records the error (the console, /var/lib/cloud/data/result.json, cloud-init's logs)
+    and the first boot still ends. The settings apply from the next boot on, the first one after this setup. #}
+{%   set nic_script %}
+status=0
+ipv4=""
 for mac in "$@"; do
-  for dev in /sys/class/net/*; do
-    if [ "$(cat "$dev/address")" = "$mac" ]; then
-      nmcli connection modify "$(nmcli -g GENERAL.CONNECTION device show "${dev##*/}")" ipv6.method link-local
+  if [ "$mac" = no-ipv4 ]; then ipv4=disabled; continue; fi
+  found=""
+  for uuid in $(nmcli -g UUID connection show); do
+    card="$(nmcli --escape no -g 802-3-ethernet.mac-address connection show uuid "$uuid" 2>/dev/null)"
+    if [ "$(echo "$card" | tr A-F a-f)" = "$mac" ]; then
+      found=yes
+      nmcli connection modify uuid "$uuid" ipv6.method link-local ${ipv4:+ipv4.method disabled} || status=1
     fi
   done
+  [ -n "$found" ] || { echo "No NetworkManager connection for the card $mac" >&2; status=1; }
 done
+exit "$status"
 {%   endset %}
-{%   set user_data = user_data | combine({'runcmd': [['sh', '-c', link_local_script, 'sh'] + ipv6_off.macs]
-                                                    + user_data.runcmd}) %}
+{%   set user_data = user_data | combine({'runcmd': user_data.runcmd + [['sh', '-c', nic_script, 'sh']
+                                                    + off.ipv6 + ((['no-ipv4'] + off.ipv4) if off.ipv4 else [])]}) %}
 {% endif %}
 {% if net_mode == 'dhcp' %}
 {#  The guest agent reports the address DHCP gave the VM (tasks/dhcp_address.yml). #}
