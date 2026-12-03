@@ -26,6 +26,16 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   Every source is checked before the firewall changes. On UFW, an IPv6 source on a server whose kernel has IPv6
   turned off is refused with a plain message.
 
+### Changed
+
+- **Renovate's updates merge by themselves except major versions:** patch, minor and digest updates of every source
+  (Python and npm packages, GitHub Actions, Ansible collections, container images and the CI jobs' `python-version`
+  and `node-version`) merge once every required check passes. Patch and minor updates of the packages, Actions and
+  collections keep a 3-day wait after a release; images (including the web UI image's bases) and the interpreter
+  versions have none, and the release workflow and real-VM tests don't run on these pull requests. Majors, updates
+  Renovate can't classify and `atheris` still wait for the maintainer
+  ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)).
+
 ### Fixed
 
 - **An extra card with `mode: none` got an IPv4 address by DHCP on AlmaLinux 10** (VMs from its cloud image):
