@@ -6,13 +6,19 @@ Property: for any values the proxmox_vm role's checks accept (its own assert con
 roles/proxmox_vm/tasks/main.yml), the rendered user-data is valid YAML whose fields hold exactly those values
 (nothing can add or change a key), the two shell commands it runs as root split into exactly the expected
 words, each network card's Proxmox setting holds exactly the given options (a value can't add another), the
-installed system matches every card by its MAC address, and exactly one card has the default route. With
-disk encryption, the passphrase is exactly the storage layout's password and the content of the installer's key
-file, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512
-printable ASCII characters without braces. A cloud image's seed (cloud-user-data.j2 and network-config.j2) is
-valid YAML with the same network, user, keys and sudo, and nothing else an input could add.
+installed system matches every card by its MAC address, exactly one card has the IPv4 default route, and net0
+alone has IPv6 settings: accept-ra only with net6_mode auto, its address and IPv6 default route only with static
+(the IPv6 default routes are counted on their own: one with a static gateway, else none), and no IPv6 address,
+gateway or DNS server is the unspecified address, the loopback or multicast. With disk encryption,
+the passphrase is exactly the storage layout's password and the content of the installer's key file, the
+enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII
+characters without braces. A cloud image's seed (cloud-user-data.j2 and network-config.j2) is
+valid YAML with the same network, user, keys and sudo, and nothing else an input could add; for each OS family,
+as that family's cloud-init reads it (the RHEL family: auto as dhcp6, and its cards without IPv6 set to link-local
+by one first-boot command, the same for every input, that gets their MAC addresses as arguments).
 """
 
+import ipaddress
 import re
 import shlex
 import sys
@@ -32,6 +38,7 @@ NETWORK_CONFIG = roles.template("proxmox_vm", "network-config.j2")
 PATTERNS = roles.role_vars("proxmox_vm")
 REQUIRED = roles.assert_conditions(TASKS, "Check required variables")
 FORMATS = roles.assert_conditions(TASKS, "Check the formats of values the installer uses")
+IPV6 = roles.assert_conditions(TASKS, "Check the IPv6 settings and the DNS servers")
 NIC_SETTINGS = roles.assert_conditions(TASKS, "Check the network card settings")
 EXTRA_NIC = roles.assert_conditions(TASKS, "Check the extra network cards")
 ONE_GATEWAY = roles.assert_conditions(TASKS, "Check that exactly one network card has the default route")
@@ -49,6 +56,8 @@ PASSPHRASE_ALPHABET = "aZ09 '\"#:-&*!%@`|>\\{}[],?\n\t\r\x00\x7f\u00e9"
 # Every character the role accepts: printable ASCII but the braces.
 PASSPHRASE_PRINTABLE = "".join(c for c in map(chr, range(0x20, 0x7F)) if c not in "{}")
 ENROLL_SCRIPTS = set()
+LINK_LOCAL_SCRIPTS = set()
+FAMILIES = ("ubuntu", "debian", "rhel")
 
 
 def bridge(fdp):
@@ -134,8 +143,13 @@ def proxmox_options(nic, setting):
     assert options == expected, (setting, expected)
 
 
-def expected_ethernet(nic, first, values):
-    eth = {"match": {"macaddress": nic["mac"].lower()}, "dhcp4": nic["mode"] == "dhcp", "dhcp6": False}
+def expected_ethernet(nic, first, values, family=None):
+    """A card as the autoinstall's user-data has it (family None), or as a cloud image's network-config has it for
+    that OS family. IPv6 is net0's, from the net6_* values; the extra cards have none."""
+    ipv6 = values["net6_mode"] if first else "none"
+    eth = {"match": {"macaddress": nic["mac"].lower()}, "dhcp4": nic["mode"] == "dhcp",
+           "dhcp6": family == "rhel" and ipv6 == "auto", "accept-ra": ipv6 == "auto"}
+    default4 = "default" if family is None else "0.0.0.0/0"
     if nic["mode"] == "dhcp":
         eth["dhcp-identifier"] = "mac"
         if not first:
@@ -143,7 +157,11 @@ def expected_ethernet(nic, first, values):
     elif nic["mode"] == "static":
         eth["addresses"] = [f"{nic['address']}/{nic['prefix']}"]
         if str(nic["gateway"]):
-            eth["routes"] = [{"to": "default", "via": str(nic["gateway"])}]
+            eth["routes"] = [{"to": default4, "via": str(nic["gateway"])}]
+    if ipv6 == "static":
+        eth["addresses"] = eth.get("addresses", []) + [f"{values['net6_address']}/{values['net6_prefix']}"]
+        if str(values["net6_gateway"]):
+            eth["routes"] = eth.get("routes", []) + [{"to": "::/0", "via": str(values["net6_gateway"])}]
     if first and (nic["mode"] == "static" or values["net_dns"] or values["net_search"]):
         eth["nameservers"] = {"addresses": values["net_dns"], "search": values["net_search"]}
     if str(nic["mtu"]):
@@ -151,6 +169,19 @@ def expected_ethernet(nic, first, values):
     if not first:
         eth["optional"] = True
     return eth
+
+
+def ipv6(fdp, values):
+    """Fills in net0's IPv6 values and the DNS servers: mostly ones the role accepts, now and then a wrong one."""
+    mode = fdp.PickValueInList(["none", "auto", "static", "static", "Static", "dhcp6"])
+    values.update({
+        "net6_mode": mode,
+        "net6_address": roles.ipv6(fdp) if mode == "static" or fdp.ConsumeIntInRange(0, 9) == 0 else "",
+        "net6_prefix": number(fdp, 1, 128) if fdp.ConsumeIntInRange(0, 3) else 64,
+        "net6_gateway": roles.ipv6(fdp) if fdp.ConsumeBool() else "",
+        "net_dns": [roles.ipv4(fdp) if fdp.ConsumeBool() else roles.ipv6(fdp)
+                    for _ in range(fdp.ConsumeIntInRange(0, 3))] if fdp.ConsumeIntInRange(0, 5) else roles.text_list(fdp),
+    })
 
 
 def network(fdp, values):
@@ -168,10 +199,21 @@ def network(fdp, values):
         del values["ansible_host"]
     if values["vm_extra_nics"] and fdp.ConsumeBool() or fdp.ConsumeIntInRange(0, 9) == 0:
         values["net_gateway"] = ""  # an extra card may have the default route instead
+    ipv6(fdp, values)
     context = {**PATTERNS, **values}
-    if not (roles.accepted(REQUIRED, context) and roles.accepted(FORMATS, context)
+    if not (roles.accepted(REQUIRED, context) and roles.accepted(FORMATS, context) and roles.accepted(IPV6, context)
             and roles.accepted(NIC_SETTINGS, context)):
         return False
+    # What the IPv6 check accepts: a mode the role knows, an address with static only, and every DNS server an IPv4
+    # or IPv6 address; never ::, ::1 or a multicast address.
+    assert values["net6_mode"] in ("none", "auto", "static"), values["net6_mode"]
+    assert (values["net6_mode"] == "static") == bool(str(values["net6_address"])), values
+    for address in [values["net6_address"], values["net6_gateway"], *values["net_dns"]]:
+        assert str(address) == "" or ipaddress.ip_address(address), address
+        if ":" in str(address):  # none a server can't use: ::, ::1, multicast (a link-local gateway is fine)
+            ip = ipaddress.IPv6Address(address)
+            assert not (ip.is_unspecified or ip.is_loopback or ip.is_multicast), address
+    assert 1 <= int(values["net6_prefix"]) <= 128, values["net6_prefix"]
     context["provision_extra_nics"] = EXTRA_NICS.render({**context, **roles.render(EXTRA_NICS_VARS, context)})
     for index, item in enumerate(context["provision_extra_nics"]):
         if not roles.accepted(EXTRA_NIC, {**context, "item": item, "provision_nic_index": index}):
@@ -202,7 +244,6 @@ def one_input(data):
         "autoinstall_locale": roles.text(fdp),
         "autoinstall_keyboard_layout": roles.text(fdp),
         "autoinstall_source_id": roles.text(fdp),
-        "net_dns": roles.text_list(fdp),
         "net_search": roles.text_list(fdp),
         "autoinstall_storage_layout": fdp.PickValueInList(["lvm", "direct", "zfs"]) if fdp.ConsumeBool() else roles.text(fdp),
         "admin_realname": roles.text(fdp, 60),
@@ -247,9 +288,20 @@ def one_input(data):
     for i, (nic, name) in enumerate(zip(nics, names, strict=True)):
         assert ethernets[name] == expected_ethernet(nic, i == 0, values), (ethernets[name], nic)
     if values["net_mode"] == "static":
-        assert ethernets["primary"]["addresses"] == [f"{values['ansible_host']}/{values['net_prefix']}"]
-    routes = [r for eth in ethernets.values() for r in eth.get("routes", []) if r["to"] == "default"]
-    assert len(routes) + (values["net_mode"] == "dhcp") == 1, ethernets
+        ipv4 = [a for a in ethernets["primary"]["addresses"] if ":" not in a]
+        assert ipv4 == [f"{values['ansible_host']}/{values['net_prefix']}"], ethernets["primary"]
+    routes = [r for eth in ethernets.values() for r in eth.get("routes", [])]
+    assert len([r for r in routes if r["to"] == "default"]) + (values["net_mode"] == "dhcp") == 1, ethernets
+    ipv6_routes = [r for r in routes if r["to"] == "::/0"]
+    assert len(ipv6_routes) == (values["net6_mode"] == "static" and bool(str(values["net6_gateway"]))), ethernets
+    assert all(r["to"] in ("default", "::/0") for r in routes), routes
+    # Only net0 has IPv6, and only its own settings.
+    for name, eth in ethernets.items():
+        assert eth["accept-ra"] == (name == "primary" and values["net6_mode"] == "auto"), (name, eth)
+        assert eth["dhcp6"] is False, eth
+        v6 = [a for a in eth.get("addresses", []) if ":" in a]
+        assert v6 == ([f"{values['net6_address']}/{values['net6_prefix']}"]
+                      if name == "primary" and values["net6_mode"] == "static" else []), (name, eth)
     layout = {"name": values["autoinstall_storage_layout"]}
     if values["autoinstall_storage_layout"] == "lvm":
         layout["sizing-policy"] = "all"
@@ -282,12 +334,17 @@ def one_input(data):
     meta = yaml.safe_load(META_DATA.render(values))
     assert meta == {"instance-id": f"{host}-{values['pve_vmid']}", "local-hostname": host}, meta
 
-    # A cloud image's seed: the same network in a file of its own, the default route spelled 0.0.0.0/0 (the RHEL
-    # family's cloud-init can't read "default"), and the same user, keys and sudo.
-    cloud_ethernets = {name: {**eth, "routes": [{**r, "to": "0.0.0.0/0"} for r in eth["routes"]]} if "routes" in eth
-                       else eth for name, eth in ethernets.items()}
-    assert yaml.safe_load(NETWORK_CONFIG.render(values)) == {"version": 2, "ethernets": cloud_ethernets}
-    text = CLOUD_USER_DATA.render(values)
+    # A cloud image's seed: the same network in a file of its own, the IPv4 default route spelled 0.0.0.0/0 (the RHEL
+    # family's cloud-init can't read "default"), IPv6's auto as dhcp6 on the RHEL family, and the same user, keys and
+    # sudo. The user-data is checked for one family; the RHEL family's first-boot command for every input.
+    family = FAMILIES[values["pve_vmid"] % len(FAMILIES)]
+    for each in FAMILIES:
+        cloud_ethernets = {name: expected_ethernet(nic, i == 0, values, each)
+                           for i, (nic, name) in enumerate(zip(nics, names, strict=True))}
+        rendered = yaml.safe_load(NETWORK_CONFIG.render({**values, "os_catalog_selected": {"family": each}}))
+        assert rendered == {"version": 2, "ethernets": cloud_ethernets}, (each, rendered)
+        if each == family:
+            text = CLOUD_USER_DATA.render({**values, "os_catalog_selected": {"family": each}})
     assert text.startswith("#cloud-config\n"), text[:40]
     cloud = yaml.safe_load(text)
     dhcp = values["net_mode"] == "dhcp"
@@ -300,7 +357,17 @@ def one_input(data):
     assert cloud["disable_root"] is True and cloud["ssh_pwauth"] is False
     assert cloud["write_files"] == [{"path": f"/etc/sudoers.d/90-ansible-{user}", "owner": "root:root",
                                      "permissions": "0440", "content": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n"}]
-    assert cloud["runcmd"] == [["touch", "/etc/cloud/cloud-init.disabled"]]
+    # The RHEL family: every card without IPv6 is set to link-local on the first boot, found by its MAC address.
+    off = [nic["mac"].lower() for i, nic in enumerate(nics) if i > 0 or values["net6_mode"] == "none"]
+    if family == "rhel" and off:
+        (sh, dash_c, script, name, *macs), touch = cloud["runcmd"]
+        assert (sh, dash_c, name, macs) == ("sh", "-c", "sh", off), cloud["runcmd"]
+        LINK_LOCAL_SCRIPTS.add(script)
+        assert len(LINK_LOCAL_SCRIPTS) == 1, "the link-local script depends on an input"
+        assert "ipv6.method link-local" in script
+    else:
+        touch, = cloud["runcmd"]
+    assert touch == ["touch", "/etc/cloud/cloud-init.disabled"], cloud["runcmd"]
     assert cloud["power_state"] == {"mode": "poweroff", "delay": "now", "condition": True}
     if dhcp:
         assert cloud["packages"] == ["qemu-guest-agent"]

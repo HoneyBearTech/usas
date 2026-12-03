@@ -309,7 +309,8 @@ export function Defaults() {
   const groups = groupFields(data.fields, [
     { legend: "SSH keys for the admin user", test: named("github_user", "admin_extra_ssh_keys", "github_keys_url") },
     { legend: "Admin user", test: named("admin_user", "admin_password", "timezone") },
-    { legend: "Network", test: named("net_gateway", "net_prefix", "net_dns", "net_search") },
+    { legend: "Network", test: named("net_gateway", "net_prefix", "net_dns", "net_search", "net6_mode", "net6_prefix",
+                                     "net6_gateway") },
     { legend: "Installation", test: named("autoinstall_storage_layout", "vm_secure_boot") },
     { legend: "Disk encryption (off by default)", test: named("vm_disk_encryption", "vm_disk_passphrase") },
   ]);

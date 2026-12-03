@@ -7,10 +7,21 @@ provision_ipv4_pattern: '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[
 provision_bridge_pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z'
 provision_vlan_pattern: '^(409[0-4]|40[0-8][0-9]|[1-3][0-9]{3}|[1-9][0-9]{0,2})\Z'
 provision_prefix_pattern: '^([1-9]|[12][0-9]|3[0-2])\Z'
+# An IPv6 address in any of its usual spellings (2001:db8::10, fe80::1, 2001:db8:0:0:0:0:0:10), without a prefix, a zone
+# (%eth0) or an IPv4 tail, and none a server can't use as its address, gateway or DNS server: not the unspecified
+# address (::), the loopback (::1) or a multicast one (ff00::/8), however written; and an IPv6 prefix length.
+provision_ipv6_pattern: >-
+  ^(?![0:]*(:0{0,3}1)?\Z)(?![Ff]{2}[0-9A-Fa-f]{2}:)(([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,7}:|([0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,5}(:[0-9A-Fa-f]{1,4}){1,2}|([0-9A-Fa-f]{1,4}:){1,4}(:[0-9A-Fa-f]{1,4}){1,3}|([0-9A-Fa-f]{1,4}:){1,3}(:[0-9A-Fa-f]{1,4}){1,4}|([0-9A-Fa-f]{1,4}:){1,2}(:[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(:[0-9A-Fa-f]{1,4}){1,6}|:((:[0-9A-Fa-f]{1,4}){1,7}|:))\Z
+provision_ipv6_prefix_pattern: '^([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])\Z'
+# A DNS server: an IPv4 address (as provision_ipv4_pattern) or an IPv6 one (as provision_ipv6_pattern, so not ::, ::1 or
+# multicast).
+provision_ip_pattern: >-
+  ^(((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?![0:]*(:0{0,3}1)?\Z)(?![Ff]{2}[0-9A-Fa-f]{2}:)(([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,7}:|([0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,5}(:[0-9A-Fa-f]{1,4}){1,2}|([0-9A-Fa-f]{1,4}:){1,4}(:[0-9A-Fa-f]{1,4}){1,3}|([0-9A-Fa-f]{1,4}:){1,3}(:[0-9A-Fa-f]{1,4}){1,4}|([0-9A-Fa-f]{1,4}:){1,2}(:[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(:[0-9A-Fa-f]{1,4}){1,6}|:((:[0-9A-Fa-f]{1,4}){1,7}|:)))\Z
 provision_mtu_pattern: '^(57[6-9]|5[89][0-9]|[6-9][0-9]{2}|[1-8][0-9]{3}|9[01][0-9]{2}|920[0-9]|921[0-6])\Z'
 # A unicast MAC address (the lowest bit of the first byte is clear).
 provision_mac_pattern: '^[0-9A-Fa-f][02468ACEace](:[0-9A-Fa-f]{2}){5}\Z'
 provision_net_modes: [static, dhcp]
+provision_net6_modes: [none, auto, static]
 provision_nic_modes: [static, dhcp, none]
 provision_nic_models: [virtio, e1000, e1000e, vmxnet3, rtl8139]
 provision_nic_keys: [mode, bridge, vlan, model, mac, mtu, address, prefix, gateway]

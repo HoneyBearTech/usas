@@ -17,8 +17,10 @@ Properties, for any cluster listing and any posted settings:
   variables, each matching its pattern, so runner.extra_vars_yaml takes them; its hosts get no baseline settings
   (firewall rules, host name, override) and the VM's Proxmox tags only as !unsafe strings.
 - A VM's alias always matches sshkeys.ALIAS, and reading any known_hosts text finds only aliases.
+- A firewall rule the VMs page takes comes from any or a real IPv4 or IPv6 address or network.
 """
 
+import ipaddress
 import pathlib
 import re
 import sys
@@ -35,7 +37,9 @@ with atheris.instrument_imports():
     from usas_web.schema import Invalid
 
 IPV4 = r"^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\Z"
-FORMATS = vmplan.Formats(ipv4=IPV4, users=(r"^[a-z_][a-z0-9_-]{0,31}\Z",))
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SOURCE = yaml.safe_load((ROOT / "roles/firewall/vars/main.yml").read_text())["firewall_source_pattern"]
+FORMATS = vmplan.Formats(ipv4=IPV4, users=(r"^[a-z_][a-z0-9_-]{0,31}\Z",), source=SOURCE)
 SETTINGS = vmplan.Settings(known_hosts="/data/ssh/known_hosts", ufw_rules=["443/tcp"])
 SERVERS = [{"name": "web-00", "ansible_host": "10.0.0.10", "pve_vmid": 4000},
            {"name": "db-01", "ansible_host": "", "pve_vmid": 4001}]
@@ -190,10 +194,28 @@ def one_input(data):
     for name, found in KEYS.pins().items():
         assert sshkeys.ALIAS.match(name) and all(k.host == name for k in found)
     try:
-        vmplan.parse_rules(text(fdp, 120))
+        rules = vmplan.parse_rules(rule_text(fdp), FORMATS)
+    except Invalid:
+        pass
+    else:
+        for rule in rules:
+            if rule.get("from", "any") != "any":
+                ipaddress.ip_network(rule["from"], strict=False)
+    try:
         vmplan.parse_port(text(fdp, 8))
     except Invalid:
         pass
+
+
+def rule_text(fdp):
+    """Rules as someone may type them: mostly a port with a source, sometimes any text."""
+    if fdp.ConsumeIntInRange(0, 3) == 0:
+        return text(fdp, 120)
+    sources = ["any", "10.0.0.0/24", "2001:db8::/64", "2001:db8::10", "::", "::/0", "fe80::1%eth0", "2001:db8::/129",
+               "1.2.3.4/33", "2001:db8:::1", "::ffff:10.0.0.1", "2001:db8::/64\n"]
+    return ", ".join(f"{fdp.ConsumeIntInRange(0, 70000)}/tcp from "
+                     + (fdp.PickValueInList(sources) if fdp.ConsumeBool() else text(fdp, 24))
+                     for _ in range(fdp.ConsumeIntInRange(1, 3)))
 
 
 def main():

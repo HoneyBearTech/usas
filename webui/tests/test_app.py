@@ -676,7 +676,8 @@ def test_notification_values_that_could_inject_settings_are_refused(ui, name, ra
 def test_servers(ui):
     configure(ui, servers=2)
     data = get(ui, "/api/servers").json()
-    assert [c["name"] for c in data["columns"]][:4] == ["name", "ansible_host", "net_mode", "net_mac"]
+    assert [c["name"] for c in data["columns"]][:6] == ["name", "ansible_host", "net_mode", "net_mac", "net6_mode",
+                                                        "net6_address"]
     assert data["rows"][1]["name"] == "web-01" and data["rows"][0]["firewall_ports"] == "443/tcp"
     assert data["rows"][0]["vm_cores"] == ""
     base = {"server_count": "3", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
@@ -903,6 +904,63 @@ def test_servers_networks(ui):
     assert rows[0]["ansible_host"] == "" and rows[0]["net_mode"] == "dhcp"
     assert rows[0]["vm_extra_nics"] == "vmbr1 vlan 30 dhcp, vmbr2 none"
     assert rows[1]["vm_extra_nics"] == "vmbr1 vlan 20 10.20.0.11/24 via 10.20.0.1 mtu 9000"
+
+
+def test_servers_ipv6(ui):
+    """net6_mode and net6_address per server, with the role's checks; the prefix and gateway on the Defaults page."""
+    configure(ui)
+    row = {"server_count": "1", "servers-0-name": "app-01", "servers-0-pve_vmid": "4100",
+           "servers-0-ansible_host": "10.0.0.20"}
+
+    def errors(**fields):
+        r = post(ui, "/servers", {**row, **{f"servers-0-{k}": v for k, v in fields.items()}})
+        assert r.status_code == 422
+        return r.json()["errors"]
+
+    assert "IPv6 must be one of: none, auto, static" in errors(net6_mode="dhcp6")["servers-0-net6_mode"]
+    assert "isn't in the accepted format" in errors(net6_mode="static", net6_address="2001:db8::1::2")[
+        "servers-0-net6_address"]
+    assert "isn't in the accepted format" in errors(net6_mode="static", net6_address="2001:db8::10/64")[
+        "servers-0-net6_address"]
+    for unusable in ("::", "::1", "0:0:0:0:0:0:0:1", "ff02::1"):  # unspecified, loopback, multicast: as the role
+        assert "isn't in the accepted format" in errors(net6_mode="static", net6_address=unusable)[
+            "servers-0-net6_address"], unusable
+    assert "Enter the server's IPv6 address" in errors(net6_mode="static")["servers-0-net6_address"]
+    # The Defaults page's IPv6 is none: an address needs static on the row.
+    assert "needs IPv6 static" in errors(net6_address="2001:db8::10")["servers-0-net6_address"]
+    assert "needs IPv6 static" in errors(net6_mode="auto", net6_address="2001:db8::10")["servers-0-net6_address"]
+
+    r = post(ui, "/servers", {**row, "server_count": "3", "servers-0-net6_mode": "static",
+                              "servers-0-net6_address": "2001:DB8::10", "servers-1-name": "app-02",
+                              "servers-1-pve_vmid": "4101", "servers-1-ansible_host": "10.0.0.21",
+                              "servers-1-net6_mode": "auto", "servers-2-name": "app-03", "servers-2-pve_vmid": "4102",
+                              "servers-2-ansible_host": "10.0.0.22"})
+    assert r.json()["message"] == "Saved 3 server(s)."
+    hosts = load_yaml(ui.app_state.settings.inventory_file.read_text())["all"]["children"]["servers"]["hosts"]
+    assert hosts["app-01"]["net6_mode"] == "static" and hosts["app-01"]["net6_address"] == "2001:DB8::10"
+    assert hosts["app-02"]["net6_mode"] == "auto" and "net6_address" not in hosts["app-02"]
+    assert "net6_mode" not in hosts["app-03"] and "net6_address" not in hosts["app-03"]
+    data = get(ui, "/api/servers").json()
+    assert data["default_net6_mode"] == "none"
+    assert [r["net6_mode"] for r in data["rows"]] == ["static", "auto", ""]
+    assert data["rows"][0]["net6_address"] == "2001:DB8::10"
+
+    # The Defaults page: the IPv6 prefix and gateway, IPv6 DNS servers, and a default mode the servers can take.
+    r = post(ui, "/defaults", {**DEFAULTS, "net6_mode": "auto", "net6_prefix": "56", "net6_gateway": "fe80::1",
+                               "net_dns": "10.0.0.1, 2001:db8::53"})
+    assert r.status_code == 200
+    values = load_yaml(ui.app_state.settings.inventory_file.read_text())["all"]["vars"]
+    assert (values["net6_mode"], values["net6_prefix"], values["net6_gateway"]) == ("auto", 56, "fe80::1")
+    assert values["net_dns"] == ["10.0.0.1", "2001:db8::53"]
+    # static as the default needs an address on every server that takes it (app-03 has none).
+    r = post(ui, "/defaults", {**DEFAULTS, "net6_mode": "static"})
+    assert r.status_code == 422 and r.json()["errors"] == {
+        "net6_mode": "app-03: Enter the server's IPv6 address, or choose none or auto as its IPv6."}
+    for field, value in (("net6_prefix", "129"), ("net6_prefix", "0"), ("net6_gateway", "2001:db8::/64"),
+                         ("net_dns", "10.0.0.1, 2001:db8::53::1"), ("net6_gateway", "::1"), ("net6_gateway", "::"),
+                         ("net6_gateway", "ff02::2"), ("net_dns", "10.0.0.1, ::1"), ("net_dns", "ff02::fb")):
+        r = post(ui, "/defaults", {**DEFAULTS, field: value})
+        assert r.status_code == 422 and field in r.json()["errors"], (field, value)
 
     gateway_step = next(s for s in get(ui, "/api/overview").json()["steps"] if "gateway" in s["label"])
     # Without a gateway on the Defaults page, a static server needs a card with one.

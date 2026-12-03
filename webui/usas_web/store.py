@@ -42,8 +42,8 @@ MEMBER_GROUPS = {"servers": "server", "agents": "agent"}
 OPTIONAL_SECRETS = {"mail_relay_password": "vault_mail_relay_password",
                     "fail2ban_webhook_url": "vault_fail2ban_webhook_url",
                     "vm_disk_passphrase": "vault_disk_passphrase"}
-SERVER_HOST_VARS = ("pve_vmid", "vm_cores", "vm_memory_mb", "vm_disk_gb", "net_mode", "net_mac", "vm_extra_nics",
-                    "vm_extra_disks")
+SERVER_HOST_VARS = ("pve_vmid", "vm_cores", "vm_memory_mb", "vm_disk_gb", "net_mode", "net_mac", "net6_mode",
+                    "net6_address", "vm_extra_nics", "vm_extra_disks")
 # Host variables that hold text the user typed (written as !unsafe).
 SERVER_TEXT_VARS = ("pve_node", "vm_os", "vm_install_method", "vm_spread_group")
 # Host variables whose value, if the field can't show it, is kept as written (a server's "kept").

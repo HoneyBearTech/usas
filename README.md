@@ -330,7 +330,9 @@ still read until 1.0)
 | `vm_secure_boot` | `true` | Secure Boot: Microsoft's keys are pre-enrolled in the EFI disk, so the VM boots only signed code. `false` opts a new VM out. |
 | `vm_disk_encryption` | `false` | Encrypt the root disk (LUKS2) and unlock it at boot with a vTPM, the passphrase (`vm_disk_passphrase: "{{ vault_disk_passphrase }}"`) kept as the recovery key. Read [what it protects](docs/security.md#secure-boot-and-disk-encryption) first. |
 | `net_prefix`, `net_gateway` | `24`, (required for `static`) | The network prefix length and the default gateway. |
-| `net_dns`, `net_search` | `[]`, `[]` | DNS servers and search domains. |
+| `net_dns`, `net_search` | `[]`, `[]` | DNS servers (IPv4 or IPv6) and search domains. |
+| `net6_mode` | `none` | IPv6 on the first card: `none`, `auto` (from the router's announcements) or `static` ([docs/interfaces.md](docs/interfaces.md#ipv6)). |
+| `net6_address`, `net6_prefix`, `net6_gateway` | `""`, `64`, `""` | The static IPv6 address, its prefix length and the IPv6 gateway. |
 | `autoinstall_storage_layout` | `lvm` | The installer's disk layout: `lvm`, `direct` or `zfs`. |
 | `vm_install_timeout` | `3600` | Seconds to wait for the installer to finish. |
 
@@ -340,8 +342,8 @@ still read until 1.0)
 | --- | --- | --- |
 | `ssh_port` | `22` | The SSH port. Anything other than 22 switches sshd from `ssh.socket` to `ssh.service`; the firewall rule moves with it. |
 | `ssh_allow_users` | `[]` | If set, only these users may log in over SSH (it must include `admin_user`; the run refuses otherwise). |
-| `firewall_ssh_sources` | `[any]` | Where SSH is allowed from: `any`, or a list of addresses and networks. |
-| `firewall_allow` | `[]` | Extra firewall allow rules: `port`, `proto` (default `tcp`), optional `from` (a source address or network) and `comment`. |
+| `firewall_ssh_sources` | `[any]` | Where SSH is allowed from: `any`, or a list of IPv4 or IPv6 addresses and networks. |
+| `firewall_allow` | `[]` | Extra firewall allow rules: `port`, `proto` (default `tcp`), optional `from` (an IPv4 or IPv6 address or network) and `comment`. |
 | `firewall_ssh_limit_rate` | `30/m` | On firewalld (the RHEL family), the rate of new SSH connections allowed from all sources together; UFW limits each source on its own. |
 | `fail2ban_enabled` | `true` | Install and configure Fail2Ban (from EPEL on the RHEL family). |
 | `baseline_allow_unsupported` | `false` | Run the baseline on a release the OS catalog doesn't list (it stops otherwise), with a warning. |

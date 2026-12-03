@@ -366,7 +366,7 @@
     "name": "net_dns",
     "label": "DNS servers",
     "kind": "list",
-    "help": "",
+    "help": "DNS servers (IPv4 or IPv6 addresses; not ::, ::1 or a multicast address).",
     "required": false,
     "advanced": false,
     "variable": "net_dns",
@@ -381,6 +381,43 @@
     "required": false,
     "advanced": false,
     "variable": "net_search",
+    "default": null,
+    "choices": null
+   },
+   {
+    "name": "net6_mode",
+    "label": "IPv6",
+    "kind": "choice",
+    "help": "For servers that don't choose their own on the Servers page. IPv6 on the first network card (net0), next to its IPv4 address (which Ansible keeps using): none (no IPv6 address; the VM also ignores the router's IPv6 announcements and keeps only its link-local address), auto (an address from the router's announcements, SLAAC; DHCPv6 isn't set up, but every family's network service asks a DHCPv6 server when the announcements set the managed or other-configuration flag) or static (net6_address with net6_prefix and, if net6_gateway is set, an IPv6 default route through it). The extra cards (vm_extra_nics) stay IPv4 only and ignore IPv6 announcements too. Settled when the VM is created: an existing VM isn't changed.",
+    "required": false,
+    "advanced": false,
+    "variable": "net6_mode",
+    "default": "none",
+    "choices": [
+     "none",
+     "auto",
+     "static"
+    ]
+   },
+   {
+    "name": "net6_prefix",
+    "label": "IPv6 prefix length",
+    "kind": "int",
+    "help": "With net6_mode static: the IPv6 prefix length (1-128).",
+    "required": false,
+    "advanced": false,
+    "variable": "net6_prefix",
+    "default": "64",
+    "choices": null
+   },
+   {
+    "name": "net6_gateway",
+    "label": "IPv6 gateway",
+    "kind": "text",
+    "help": "With net6_mode static: the gateway of the IPv6 default route, a link-local address (fe80::1) too, but not ::, ::1 or a multicast address. Without one, the VM reaches only the IPv6 addresses on its own network. A server whose net6_mode isn't static doesn't use it, as with net_gateway.",
+    "required": false,
+    "advanced": false,
+    "variable": "net6_gateway",
     "default": null,
     "choices": null
    },
@@ -449,6 +486,9 @@
    "net_prefix": "24",
    "net_dns": "10.0.0.1\n1.1.1.1",
    "net_search": "example.lan",
+   "net6_mode": "none",
+   "net6_prefix": "64",
+   "net6_gateway": "",
    "autoinstall_storage_layout": "lvm",
    "vm_secure_boot": false,
    "vm_disk_encryption": false,
@@ -530,7 +570,7 @@
     "name": "firewall_ssh_sources",
     "label": "SSH allowed from",
     "kind": "list",
-    "help": "\"any\", or addresses and networks (CIDR), one per line. Where SSH is allowed from. \"any\", or a list of addresses/CIDRs.",
+    "help": "\"any\", or IPv4 or IPv6 addresses and networks (CIDR), one per line. Where SSH is allowed from. \"any\", or a list of addresses/CIDRs.",
     "required": false,
     "advanced": false,
     "variable": "firewall_ssh_sources",
@@ -541,7 +581,7 @@
     "name": "firewall_allow",
     "label": "Extra firewall rules (all servers)",
     "kind": "list",
-    "help": "One rule per line: port or range, optional /tcp or /udp, optional \"from\" a network. Example: 443/tcp or 5432/tcp from 10.0.0.0/24. Extra rules, e.g.",
+    "help": "One rule per line: port or range, optional /tcp or /udp, optional \"from\" an IPv4 or IPv6 network. Example: 443/tcp, 5432/tcp from 10.0.0.0/24 or 5432/tcp from 2001:db8::/64. Extra rules, e.g.",
     "required": false,
     "advanced": false,
     "variable": "firewall_allow",
@@ -963,6 +1003,32 @@
     "choices": null
    },
    {
+    "name": "net6_mode",
+    "label": "IPv6",
+    "kind": "choice",
+    "help": "none, auto (from the router's announcements) or static (the IPv6 address); empty uses the Defaults page's.",
+    "required": false,
+    "advanced": false,
+    "variable": "net6_mode",
+    "default": null,
+    "choices": [
+     "none",
+     "auto",
+     "static"
+    ]
+   },
+   {
+    "name": "net6_address",
+    "label": "IPv6 address",
+    "kind": "text",
+    "help": "The prefix length and gateway are on the Defaults page. With net6_mode static: the server's IPv6 address, like 2001:db8::10 (its prefix length is net6_prefix); not ::, ::1 or a multicast address.",
+    "required": false,
+    "advanced": false,
+    "variable": "net6_address",
+    "default": null,
+    "choices": null
+   },
+   {
     "name": "pve_vmid",
     "label": "VM ID",
     "kind": "int",
@@ -1148,6 +1214,8 @@
     "ansible_host": "10.0.0.61",
     "net_mode": "",
     "net_mac": "",
+    "net6_mode": "",
+    "net6_address": "",
     "pve_vmid": "4061",
     "pve_node": "",
     "vm_os": "",
@@ -1167,6 +1235,8 @@
     "ansible_host": "10.0.0.70",
     "net_mode": "",
     "net_mac": "",
+    "net6_mode": "",
+    "net6_address": "",
     "pve_vmid": "4070",
     "pve_node": "ares",
     "vm_os": "debian-13",
@@ -1196,7 +1266,8 @@
   ],
   "default_node": "hephaestus",
   "default_os": "ubuntu-26.04",
-  "default_install_method": "autoinstall"
+  "default_install_method": "autoinstall",
+  "default_net6_mode": "none"
  },
  "updates": {
   "hosts": {},
@@ -1531,7 +1602,7 @@
     "name": "k8s_api_sources",
     "label": "API allowed from",
     "kind": "list",
-    "help": "Who else may reach the Kubernetes API (6443/tcp) on the cluster's servers, besides its members: IPv4 addresses or networks (CIDR), or \"any\". Add the control node to run kubectl from it.",
+    "help": "Who else may reach the Kubernetes API (6443/tcp) on the cluster's servers, besides its members: IPv4 addresses or networks (CIDR), or \"any\", which means any IPv4 address (0.0.0.0/0: the API never opens over IPv6). Add the control node to run kubectl from it.",
     "required": false,
     "advanced": false,
     "variable": "k8s_api_sources",

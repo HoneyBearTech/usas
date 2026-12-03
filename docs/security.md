@@ -206,7 +206,20 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   Ubuntu and Debian, with SSH rate-limited (more than 6 connections in 30 seconds from one address are
   refused); firewalld on the RHEL family, with firewalld's own open `ssh` service removed and SSH allowed by a
   rich rule whose rate limit (`firewall_ssh_limit_rate`, 30 a minute) counts all sources together, since
-  firewalld can't count per source (Fail2Ban does).
+  firewalld can't count per source (Fail2Ban does). Both filter IPv6 as well as IPv4: the baseline turns on
+  UFW's IPv6 rules (`IPV6=yes`), and an IPv6 source in `firewall_ssh_sources` or `firewall_allow` gets an IPv6
+  rule. A server whose `/etc/default/ufw` had `IPV6=no` dropped all IPv6; once the baseline has run, its SSH
+  port (with `any`) and its rules without `from` are open over IPv6 as well, if the server has an IPv6 address
+  (`net6_mode`, or one its network gives it). The other way round: on a server you reach over IPv6 whose
+  `firewall_ssh_sources` lists only IPv4 networks, new SSH connections over IPv6 are refused once the run is done
+  (sessions already open survive, as both firewalls keep established connections). Add your IPv6 network to the
+  list first, or connect over IPv4. k3s' ports never open over IPv6: `any` in `k8s_api_sources` is any IPv4
+  address.
+- A VM takes IPv6 only as `net6_mode` says: with the default `none` its cards ignore the router's announcements,
+  so an IPv6 router on the network can't give it an address or a route that the firewall rules then expose.
+  The extra cards ignore them always. With `auto`, a router whose announcements set the managed or
+  other-configuration flag also gets the VM to ask a DHCPv6 server, on every supported system
+  ([IPv6](interfaces.md#ipv6)).
 - On the RHEL family SELinux stays enforcing: for a custom SSH port the baseline labels that port `ssh_port_t`
   (`semanage port`) before sshd moves, rather than relaxing SELinux. crypto-policies are left as they are.
 - Ports Docker publishes bypass UFW: Docker forwards them to the container before UFW sees them. With
@@ -663,8 +676,8 @@ string, so the UI shell-quotes each word of them (`shlex.join`), and the node's 
   isn't stopped by it. etcd, the kubelet and the API use TLS (kubectl checks the API's certificate, which k3s
   signs with the cluster's own CA); flannel's default VXLAN backend carries pod traffic between nodes
   unencrypted. Keep a cluster on a network segment of its own, or use `k8s_flannel_backend: wireguard-native`
-  where the segment isn't trusted. `k8s_api_sources: [any]` opens the API to the whole network: it still needs a
-  client certificate or token, but keep the list short.
+  where the segment isn't trusted. `k8s_api_sources: [any]` opens the API to the whole network (any IPv4 address;
+  never over IPv6): it still needs a client certificate or token, but keep the list short.
 - **What k3s and kube-vip publish.** Neither signs its binaries, checksum files or images, so the catalog's pins
   are only as good as GitHub's and GHCR's HTTPS and the review of the pull request that changed them; k3s' own
   system images and Argo CD's are pulled by the tags their releases name, not by digest.

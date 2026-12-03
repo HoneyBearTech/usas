@@ -4,6 +4,53 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-02: optional IPv6 on VMs
+
+Job `ipv6-vms`, [#239](https://github.com/HoneyBearTech/usas/pull/239).
+
+**Decision:** a VM's first network card gets `net6_mode`: `none` (the default), `auto` or `static`. `none` really
+means no IPv6 address: the card ignores the router's announcements (`accept-ra: false`), which changes what new VMs
+do on a network that has IPv6 (they used to take an address by themselves). Extra cards, k3s and `ansible_host`
+stay IPv4. **Why:** "IPv6 off" wasn't off before (`dhcp6: false` doesn't stop announcements), and keeping k3s and
+the inventory on IPv4 keeps the change to one card and the firewall.
+
+**Per OS family:** the netplan systems (Ubuntu, Debian) take `accept-ra` directly. The RHEL family's cloud-init
+can't say "ignore announcements" to NetworkManager, so a first-boot `nmcli ... ipv6.method link-local` sets it for
+each card without IPv6, finding cards by MAC address passed as arguments (the script text is the same for every
+VM); without it, Rocky 9 and AlmaLinux 10 took an address anyway. `auto` is `dhcp6: true` there, which NetworkManager
+turns into its `auto` method. Each mode was checked on the real images of Debian 13 and Rocky 9 (and by probe on
+Ubuntu 24.04, Debian 12 and AlmaLinux 10).
+
+**DHCPv6, a known difference from the plan:** the plan said `auto` uses no DHCPv6. No family can be told that: when
+the router's announcements set the managed or other-configuration flag, systemd-networkd (under netplan, which has
+no key for it) and NetworkManager ask a DHCPv6 server anyway. Nothing was invented around it; the docs say so per
+family and recommend `static` where DHCPv6 must not be used. `ipv6.method=ignore` on the RHEL family was not used:
+it changes more than DHCPv6 (no DNS from announcements, behaviour left to kernel settings).
+
+**Firewall:** UFW gets `IPV6=yes`, so a server whose UFW had `IPV6=no` goes from "IPv6 not filtered at all" to
+"IPv6 filtered with the same rules" - which also opens SSH (`any`) and rules without `from` over IPv6, if it has an
+IPv6 address. Written in the CHANGELOG and security.md. Sources are checked against one strict pattern before any
+rule is written; a kernel with IPv6 off and an IPv6 source listed is refused with a plain message.
+
+**k3s stays off IPv6:** with UFW filtering IPv6, a cluster rule from `any` would have opened the k3s ports over IPv6
+too; the cluster's own `any` now renders as `0.0.0.0/0` (UFW) or `family="ipv4"` (firewalld), and an existing
+member's old rule loses its IPv6 copy on the next run without IPv4 closing. Owner `firewall_allow` rules are kept as
+written; other IPv6 rich rules on k3s ports are removed as stale.
+
+**Shared defaults checked even when unused:** `net6_prefix` and `net6_gateway` are checked on every run, like
+`net_gateway`, though the plan allowed ignoring them when no server is `static`.
+
+**Not done:** IPv6 on extra cards, IPv6-only VMs, a DHCPv6 mode, dual-stack k3s, disk layouts, anything under
+`.github/`. Found and left for later: on AlmaLinux 10, an extra card with IPv4 `mode: none` still gets DHCPv4.
+
+**Review findings declined:**
+- Remove the QEMU network addresses (`fec0::`, `fe80::`) from docs/testing.md and the release checklist: they
+  describe the test's own network, not examples to copy.
+- Guard reading UFW's IPv6 rules file against it being missing: the UFW package ships it and the step only runs
+  when UFW is installed.
+- An owner `firewall_allow` rule from `any` on a k3s port can lose and regain its IPv6 copy between the k3s and
+  firewall runs: nothing is opened, and it only happens when the owner opens a k3s port to everyone.
+
 ## 2026-12-02: prepare v0.9.0
 
 Job `release-0-9-0`, [#238](https://github.com/HoneyBearTech/usas/pull/238).

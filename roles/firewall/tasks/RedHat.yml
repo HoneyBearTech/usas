@@ -1,7 +1,8 @@
 ---
 # The RHEL family: firewalld, in its default zone. SSH and the extra rules are rich rules (a source network needs
-# one); firewall_ssh_limit becomes a rich-rule limit on new SSH connections, which counts all sources together
-# (Fail2Ban limits each source). firewalld's own "ssh" service, open to everyone, is removed.
+# one, ipv4 or ipv6 by the source's family; "any" covers both); firewall_ssh_limit becomes a rich-rule limit on new
+# SSH connections, which counts all sources together (Fail2Ban limits each source). firewalld's own "ssh" service,
+# open to everyone, is removed.
 - name: Install firewalld
   ansible.builtin.dnf:
     name: firewalld
@@ -24,7 +25,8 @@
       ansible.posix.firewalld:
         zone: "{{ firewall_os_zone }}"
         rich_rule: >-
-          rule {{ '' if item == 'any' else 'family="ipv4" source address="' ~ item ~ '" ' }}port port="{{ ssh_port }}"
+          rule {{ '' if item == 'any' else 'family="' ~ ('ipv6' if ':' in item | string else 'ipv4') ~ '" source address="'
+          ~ item ~ '" ' }}port port="{{ ssh_port }}"
           protocol="tcp" accept{{ (' limit value="' ~ firewall_ssh_limit_rate ~ '"') if firewall_ssh_limit | bool else '' }}
         permanent: true
         immediate: true
@@ -44,7 +46,8 @@
         zone: "{{ firewall_os_zone }}"
         port: "{{ (item.port | string | replace(':', '-') ~ '/' ~ item.proto | default('tcp')) if firewall_rule_from == 'any' else omit }}"
         rich_rule: >-
-          {{ omit if firewall_rule_from == 'any' else 'rule family="ipv4" source address="' ~ firewall_rule_from ~ '" port port="'
+          {{ omit if firewall_rule_from == 'any' else 'rule family="' ~ ('ipv6' if ':' in firewall_rule_from else 'ipv4')
+             ~ '" source address="' ~ firewall_rule_from ~ '" port port="'
              ~ (item.port | string | replace(':', '-')) ~ '" protocol="' ~ item.proto | default('tcp') ~ '" accept' }}
         permanent: true
         immediate: true

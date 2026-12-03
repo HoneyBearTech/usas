@@ -343,6 +343,7 @@ export interface ServersData {
   default_node: string;
   default_os: string; // the Defaults page's OS, an OS catalog id
   default_install_method: string; // the Defaults page's install method
+  default_net6_mode: string; // the Defaults page's IPv6 mode
   clusters?: string[]; // the Kubernetes clusters of the Defaults page, for the cluster column
 }
 

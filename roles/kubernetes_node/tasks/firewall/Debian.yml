@@ -1,6 +1,8 @@
 ---
 # UFW: each rule carries the comment "usas-k8s <cluster>", so a rule from an earlier run that the cluster no longer
-# needs (a member that left or moved, the other flannel backend) is found and removed.
+# needs (a member that left or moved, the other flannel backend) is found and removed. The rules are IPv4 only ("any"
+# in k8s_api_sources is 0.0.0.0/0): an earlier run's rule from any also had an IPv6 copy, which goes once the IPv4
+# rule is in place, so the port never closes over IPv4.
 - name: Look for UFW
   ansible.builtin.stat:
     path: /usr/sbin/ufw
@@ -33,11 +35,20 @@
   check_mode: false
   when: k8s_node_ufw.stat.exists
 
+# `ufw show added` prints an IPv4 rule from 0.0.0.0/0 and one from any alike; UFW's IPv6 rules file tells them apart.
+- name: Read UFW's IPv6 rules
+  ansible.builtin.slurp:
+    src: /etc/ufw/user6.rules
+  register: k8s_node_ufw_rules6
+  when: k8s_node_ufw.stat.exists
+
 - name: Remove k3s rules the cluster no longer needs
   ansible.builtin.command:
     argv: "{{ ['ufw'] + item }}"
   changed_when: true
-  loop: "{{ k8s_node_ufw_added.stdout_lines | k8s_ufw_stale(k8s_node_rules, k8s_node_comment) }}"
+  loop: >-
+    {{ k8s_node_ufw_added.stdout_lines | k8s_ufw_stale(k8s_node_rules, k8s_node_comment,
+       (k8s_node_ufw_rules6.content | default('') | b64decode).splitlines()) }}
   loop_control:
     label: "{{ item[2:] | join(' ') }}"
   when: k8s_node_ufw.stat.exists

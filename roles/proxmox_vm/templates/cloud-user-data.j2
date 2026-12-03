@@ -20,6 +20,28 @@
         'content': admin_user ~ ' ALL=(ALL:ALL) NOPASSWD: ALL\n'}],
      'runcmd': [['touch', '/etc/cloud/cloud-init.disabled']],
      'power_state': {'mode': 'poweroff', 'delay': 'now', 'condition': true}} %}
+{% set ipv6_off = namespace(macs=[]) %}
+{% for nic in provision_nics if nic.ipv6_mode | default('none') == 'none' %}
+{%   set ipv6_off.macs = ipv6_off.macs + [nic.mac | lower] %}
+{% endfor %}
+{% if os_catalog_selected.family == 'rhel' and ipv6_off.macs %}
+{#  The RHEL family: NetworkManager takes the router's IPv6 announcements on a card network-config gives no IPv6
+    address (its method is auto, or ignore, which leaves them to the kernel), and network-config has no way to say
+    otherwise. So each card without IPv6 (net6_mode none, and every extra card) is set to link-local here, found by
+    its MAC address, given as an argument: the script is the same for every VM. It applies from the next boot on,
+    the first one after this setup. #}
+{%   set link_local_script %}
+for mac in "$@"; do
+  for dev in /sys/class/net/*; do
+    if [ "$(cat "$dev/address")" = "$mac" ]; then
+      nmcli connection modify "$(nmcli -g GENERAL.CONNECTION device show "${dev##*/}")" ipv6.method link-local
+    fi
+  done
+done
+{%   endset %}
+{%   set user_data = user_data | combine({'runcmd': [['sh', '-c', link_local_script, 'sh'] + ipv6_off.macs]
+                                                    + user_data.runcmd}) %}
+{% endif %}
 {% if net_mode == 'dhcp' %}
 {#  The guest agent reports the address DHCP gave the VM (tasks/dhcp_address.yml). #}
 {%   set user_data = user_data | combine({'packages': ['qemu-guest-agent']}) %}

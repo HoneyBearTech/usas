@@ -1,9 +1,11 @@
 ---
 # firewalld: rich rules in the default zone. Rich rules carry no comment, so on a member the role owns the k3s ports
 # (k8s_node_owned_ports): a rich rule on one of them from an address the cluster doesn't need is removed, unless
-# firewall_allow adds it. And k3s' pod and service networks in the trusted zone, as k3s documents for firewalld:
-# pod traffic between nodes is forwarded, and firewalld rejects forwarded traffic from sources in no zone, which
-# rich rules in the default zone can't change (a LoadBalancer address never answered when its pod ran on another node).
+# firewall_allow adds it. The cluster's rules are ipv4 rules ("any" in k8s_api_sources is 0.0.0.0/0), so an ipv6 rule
+# there, or an earlier run's rule from any (no family: open over IPv6 too), goes once the ipv4 rule is in. And k3s'
+# pod and service networks in the trusted zone, as k3s documents for firewalld: pod traffic between nodes is
+# forwarded, and firewalld rejects forwarded traffic from sources in no zone, which rich rules in the default zone
+# can't change (a LoadBalancer address never answered when its pod ran on another node).
 - name: Look for firewalld
   ansible.builtin.stat:
     path: /usr/bin/firewall-cmd

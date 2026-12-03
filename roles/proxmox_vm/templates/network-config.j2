@@ -1,11 +1,19 @@
 {# cloud-init's network configuration (v2) for a cloud-image install: the same cards and settings as the
-   autoinstall user-data's network section but for the default route's spelling (templates/user-data.j2, which
-   tests/fuzz/fuzz_user_data.py compares it with). Each card is matched by its MAC address, not its name: the RHEL
-   family's images name them eth0 and up, the others ens18 and up. Built as data and written with to_nice_yaml,
-   like user-data. #}
+   autoinstall user-data's network section but for the default routes' spelling and, on the RHEL family, IPv6's
+   auto (templates/user-data.j2, which tests/fuzz/fuzz_user_data.py compares it with). Each card is matched by its
+   MAC address, not its name: the RHEL family's images name them eth0 and up, the others ens18 and up. Built as data
+   and written with to_nice_yaml, like user-data.
+   IPv6 (net6_mode): Ubuntu's and Debian's images hand this to netplan, which reads accept-ra as written. The RHEL
+   family's cloud-init writes NetworkManager's settings, which take IPv6's method from the kind of address instead:
+   auto becomes dhcp6 (NetworkManager's "auto": the router's announcements, and DHCPv6 only if they ask for it),
+   static its address; none can't be said here at all (NetworkManager would still take the announcements), so
+   cloud-user-data.j2 sets those cards to link-local on the first boot. #}
+{% set rhel = os_catalog_selected.family == 'rhel' %}
 {% set net = namespace(ethernets={}) %}
 {% for nic in provision_nics %}
-{%   set eth = {'match': {'macaddress': nic.mac | lower}, 'dhcp4': nic.mode == 'dhcp', 'dhcp6': false} %}
+{%   set ipv6 = nic.ipv6_mode | default('none') %}
+{%   set eth = {'match': {'macaddress': nic.mac | lower}, 'dhcp4': nic.mode == 'dhcp', 'dhcp6': rhel and ipv6 == 'auto',
+                'accept-ra': ipv6 == 'auto'} %}
 {%   if nic.mode == 'dhcp' %}
 {%     set eth = eth | combine({'dhcp-identifier': 'mac'}) %}
 {%     if not loop.first %}
@@ -17,6 +25,13 @@
 {#       0.0.0.0/0, not default: cloud-init 24.4 (the RHEL family's) can't read 'default' and skips the whole
           network configuration, leaving the image's DHCP card. Subiquity's user-data keeps 'default'. #}
 {%       set eth = eth | combine({'routes': [{'to': '0.0.0.0/0', 'via': nic.gateway | string}]}) %}
+{%     endif %}
+{%   endif %}
+{%   if ipv6 == 'static' %}
+{%     set eth = eth | combine({'addresses': eth.get('addresses', []) + [nic.ipv6_address ~ '/' ~ nic.ipv6_prefix]}) %}
+{%     if nic.ipv6_gateway | string | length > 0 %}
+{#       ::/0 for the same reason as 0.0.0.0/0 above. #}
+{%       set eth = eth | combine({'routes': eth.get('routes', []) + [{'to': '::/0', 'via': nic.ipv6_gateway | string}]}) %}
 {%     endif %}
 {%   endif %}
 {%   if loop.first and (nic.mode == 'static' or net_dns or net_search) %}

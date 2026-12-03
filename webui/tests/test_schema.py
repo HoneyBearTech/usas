@@ -46,6 +46,34 @@ def test_help_text_comes_from_the_defaults_comments(sch):
     assert "repeat offence" in sch.by_name["fail2ban_bantime_increment"].help
 
 
+def test_the_ipv6_prefix_range_is_the_role_pattern_s(sch):
+    pattern = sch.roles.var("provision_ipv6_prefix_pattern")
+    accepted = [n for n in range(0, 300) if re.match(pattern, str(n))]
+    assert (accepted[0], accepted[-1], len(accepted)) == (*s.IPV6_PREFIX_RANGE, 128)
+    assert sch.by_name["net6_prefix"].pattern == pattern
+
+
+@pytest.mark.parametrize(("address", "usable"), [
+    ("2001:db8::10", True), ("fe80::1", True), ("::2", True), ("1::", True), ("ff::1", True), ("::1:0", True),
+    ("::", False), ("0::0", False), ("0:0:0:0:0:0:0:0", False), ("::1", False), ("0000::0001", False),
+    ("::0:1", False), ("ff02::1", False), ("FF05::2", False), ("ff00::", False),
+])
+def test_ipv6_addresses_are_refused_as_the_role_refuses_them(sch, address, usable):
+    """The IPv6 address, the IPv6 gateway and the DNS servers take the role's patterns, which refuse ::, ::1 and
+    multicast addresses however written; a link-local gateway is fine."""
+    def accepts(field):
+        try:
+            parse_value(field, address)
+        except Invalid:
+            return False
+        return True
+
+    assert bool(re.match(sch.roles.var("provision_ipv6_pattern"), address)) == usable
+    assert bool(re.match(sch.roles.var("provision_ip_pattern"), address)) == usable
+    address_column = next(c for c in sch.server_columns if c.name == "net6_address")
+    assert accepts(address_column) == accepts(sch.by_name["net6_gateway"]) == accepts(sch.by_name["net_dns"]) == usable
+
+
 def test_inline_ranges_match_the_role_asserts():
     tasks = (REPO / "roles/ssh_hardening/tasks/main.yml").read_text()
     assert f"{s.PORT_RANGE[0]} <= (ssh_port | int) <= {s.PORT_RANGE[1]}" in tasks
@@ -101,6 +129,18 @@ def test_comments_parser():
     ("hardening_sysctl_enabled", "on", True),
     ("firewall_allow", "443/tcp\n6000:6007/udp from 10.0.0.0/24", [
         {"port": "443", "proto": "tcp"}, {"port": "6000:6007", "proto": "udp", "from": "10.0.0.0/24"}]),
+    ("firewall_allow", "5432/tcp from 2001:db8::/64\n22 from any", [
+        {"port": "5432", "proto": "tcp", "from": "2001:db8::/64"}, {"port": "22", "proto": "tcp", "from": "any"}]),
+    ("firewall_docker_allow", "8080/tcp from fd00::/8", [{"port": "8080", "proto": "tcp", "from": "fd00::/8"}]),
+    ("firewall_ssh_sources", "any\n192.0.2.0/24, 2001:db8::/64\n2001:db8::10", [
+        "any", "192.0.2.0/24", "2001:db8::/64", "2001:db8::10"]),
+    ("net_dns", "10.0.0.1, 2001:db8::53", ["10.0.0.1", "2001:db8::53"]),
+    ("net6_mode", "", "none"),
+    ("net6_mode", "auto", "auto"),
+    ("net6_prefix", "", 64),
+    ("net6_prefix", "128", 128),
+    ("net6_gateway", "fe80::1", "fe80::1"),
+    ("net6_gateway", "2001:db8:0:0:0:0:0:1", "2001:db8:0:0:0:0:0:1"),
 ])
 def test_valid_values(sch, name, raw, expected):
     assert parse_value(sch.by_name[name], raw) == expected
@@ -139,6 +179,24 @@ def test_valid_values(sch, name, raw, expected):
     ("firewall_allow", "443/tcp to 10.0.0.1", "write a port"),
     ("firewall_allow", "443 from 10.0.0.0/33", "from"),
     ("firewall_allow", "7000:6000", "lower one first"),
+    ("firewall_allow", "443 from 2001:db8::/129", "IPv4 or IPv6"),
+    ("firewall_allow", "443 from 2001:db8::1::2", "IPv4 or IPv6"),
+    ("firewall_ssh_sources", "2001:db8::/64 port 22", "format"),
+    ("firewall_ssh_sources", "10.0.0.0/33", "format"),
+    ("net_dns", "dns.example.lan", "format"),
+    ("net_dns", "2001:db8::53%eth0", "format"),
+    ("net6_mode", "dhcp6", "one of"),
+    ("net6_prefix", "0", "format"),
+    ("net6_prefix", "129", "format"),
+    ("net6_prefix", "064", "format"),
+    ("net6_gateway", "2001:db8::1/64", "format"),
+    ("net6_gateway", "10.0.0.1", "format"),
+    ("net6_gateway", "::", "format"),
+    ("net6_gateway", "::1", "format"),
+    ("net6_gateway", "ff02::2", "format"),
+    ("net_dns", "::1", "format"),
+    ("net_dns", "10.0.0.1, 0:0:0:0:0:0:0:0", "format"),
+    ("net_dns", "FF02::FB", "format"),
 ])
 def test_invalid_values(sch, name, raw, message):
     with pytest.raises(Invalid, match=message):
@@ -146,8 +204,11 @@ def test_invalid_values(sch, name, raw, message):
 
 
 def test_ufw_rule_round_trip():
-    for text in ("443/tcp", "53/udp", "5432/tcp from 10.0.0.0/24", "6000:6007/tcp"):
-        assert s.format_ufw_rule(parse_ufw_rule(text)) == text
+    source = yaml.safe_load((REPO / "roles/firewall/vars/main.yml").read_text())["firewall_source_pattern"]
+    for text in ("443/tcp", "53/udp", "5432/tcp from 10.0.0.0/24", "6000:6007/tcp", "5432/tcp from 2001:db8::/64"):
+        assert s.format_ufw_rule(parse_ufw_rule(text, source)) == text
+    with pytest.raises(ValueError, match="source pattern"):
+        parse_ufw_rule("443/tcp", "")
     assert s.format_ufw_rule({"port": "22", "from": "any"}) == "22/tcp"
 
 
@@ -160,8 +221,12 @@ def test_display_values(sch):
 
 def test_server_columns(sch):
     names = [c.name for c in sch.server_columns]
-    assert names[:5] == ["name", "ansible_host", "net_mode", "net_mac", "pve_vmid"]
+    assert names[:7] == ["name", "ansible_host", "net_mode", "net_mac", "net6_mode", "net6_address", "pve_vmid"]
     assert next(c for c in sch.server_columns if c.name == "net_mode").choices == ("static", "dhcp")
+    net6 = next(c for c in sch.server_columns if c.name == "net6_mode")
+    assert net6.choices == ("none", "auto", "static") and net6.default == ""
+    assert next(c for c in sch.server_columns if c.name == "net6_address").pattern == sch.roles.var(
+        "provision_ipv6_pattern")
     vmid = next(c for c in sch.server_columns if c.name == "pve_vmid")
     with pytest.raises(Invalid):
         parse_value(vmid, "")

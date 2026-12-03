@@ -91,9 +91,13 @@ run; your own `~/.ssh` is never touched. The steps:
    Then the networks: `srv-dhcp` (`net_mode: dhcp`) is provisioned with the address its guest agent reports
    and reached there, and a rerun finds it again without changes; `srv-vlan` gets a VLAN on `net0` and two
    more cards, and `tests/verify-network.yml` checks each card's Proxmox setting and the installer's netplan
-   configuration (every card matched by its MAC address, one default route). No DHCP lease, an agent the
-   token may not ask, options smuggled into a card, an unknown card key, a second default route and a
-   repeated MAC address must each stop the run with a message.
+   configuration (every card matched by its MAC address, one IPv4 default route; `srv-dhcp` with `net6_mode:
+   auto`, `accept-ra` on its card only; `srv-vlan` with a static IPv6 address, its `::/0` route and an IPv6 DNS
+   server on `net0`, and no IPv6 on the extra cards). No DHCP lease, an agent the token may not ask, options
+   smuggled into a card, an unknown card key, a second default route and a repeated MAC address must each stop
+   the run with a message, and so must each IPv6 setting or DNS server the role can't use (an unknown mode, an
+   address without `static` or `static` without one, a malformed address, prefix, gateway or DNS server, IPv6
+   on an extra card).
    **Cloud images** for `srv-cloud` (Debian 13, `cloud_image`, on the NFS storage, which the mock gives Import
    content): every catalog image is replaced by a small stand-in that the nodes serve like the ISOs.
    `build-installer` downloads Debian's once into the shared storage's Import folder (SHA-512 checked), changes
@@ -265,7 +269,10 @@ container name and ports, so only one of the two runs at a time. The steps: chec
 changes nothing; a first run, a second that changes nothing, and the checks; check mode again; the
 unattended-upgrades origins (no ESM on Debian); a waiting reboot reported and then gone (Debian: a kernel in
 `/boot` newer than the one running; Ubuntu: `/var/run/reboot-required`; the RHEL family: nothing right after a
-restart, then `glibc` installed again); SSH moved to port 2222 and checked there; notifications, the mail relay,
+restart, then `glibc` installed again); SSH moved to port 2222 and checked there; SSH from `any`, an IPv4 network
+and an IPv6 network, each in its own family's rules only (UFW's `IPV6=yes` checked), a rerun that changes nothing,
+and malformed sources refused before the firewall changes; on Ubuntu and Debian, a UFW left with `IPV6=no` turned
+to `yes` and reloaded, with the IPv6 SSH rule added, then a rerun that changes nothing; notifications, the mail relay,
 passwordless sudo and the time source settings of `tests/hardening-vars.yml` on, a rerun that changes nothing,
 the time service's sources checked (`tests/verify-time-sync.yml`: systemd-timesyncd's merged settings, or the
 sources in chrony's configuration on the RHEL family), then all off again with the OS's time sources back; on
@@ -424,19 +431,26 @@ It needs about 3 GB for the ISO and up to 8 GB for the VM's disk, and takes 20 t
 The containers stand in for a freshly installed server; `tests/cloud-image-boot.sh` starts from the real thing.
 For one release (an OS catalog id) it downloads the cloud image the catalog pins and checks the catalog's
 checksum, renders the proxmox_vm role's seed (`cloud-user-data.j2`, `network-config.j2`, `meta-data.j2`) for a
-static address, and boots the image in a VM set up as Proxmox sets up the role's VMs: q35, OVMF with Secure Boot
+static address and `net6_mode: none`, and boots the image in a VM set up as Proxmox sets up the role's VMs: q35, OVMF with Secure Boot
 and Microsoft's keys enrolled, a VirtIO SCSI disk backed by the image and grown to 32 GB, a VirtIO network card
 with the MAC address `network-config` matches, and the seed on a SCSI CD-ROM (`scsi30`). Then:
 
 - cloud-init sets the server up from the seed and powers it off, within 15 minutes;
 - booted again without the seed, as provisioning does, it has Secure Boot on (the vendor's shim, boot loader and
-  kernel verified by the firmware), cloud-init disabled, its host name, and the admin user's sudoers file;
+  kernel verified by the firmware), cloud-init disabled, its host name, the admin user's sudoers file, and no
+  IPv6 address but the link-local one and no IPv6 default route, though QEMU's network announces a prefix
+  (`fec0::/64`, router `fe80::2`);
 - before the baseline, the test waits until Ansible can log in (up to 12 tries, 10 seconds apart), and when it had
   to retry it prints the end of the SSH server's log;
 - the baseline runs twice, the second run changing nothing, and `tests/verify-baseline.yml` passes (it also
   checks that cloud-init's cached copies of the seed are gone);
 - SSH moves to port 2222, the checks pass there, and a rerun changes nothing; on the RHEL family SELinux is
-  enforcing throughout, so sshd holding port 2222 shows the baseline labelled it.
+  enforcing throughout, so sshd holding port 2222 shows the baseline labelled it;
+- then two more short boots of the image, each on a disk and seed of its own (the seed's boot and the next one,
+  no baseline): with `net6_mode: auto` the VM has an address from the announcements and a default route through
+  `fe80::2`; with `static` (`fec0::20/64`, gateway `fec0::2`) it has that address only and one default route,
+  through `fec0::2`. Each check waits until no address is tentative (duplicate address detection) or dadfailed,
+  and fails if one still is after a minute.
 
 `.github/workflows/cloud-images.yml` runs it for every release with a cloud image, one job each, weekly
 (vendors move and replace images, and each distribution's updates change what the baseline meets), by hand, and
@@ -479,7 +493,7 @@ filters and tests, and checks a property for every input the role would accept:
 
 | Target | What it renders | Property |
 | --- | --- | --- |
-| `fuzz_user_data.py` | `roles/proxmox_vm/templates/user-data.j2` and `meta-data.j2` | the YAML parses and every field holds exactly the given value; the two root shell commands split into exactly the expected words; with disk encryption, the passphrase is exactly the layout's password and the key file's content and nowhere else, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII characters without braces |
+| `fuzz_user_data.py` | `roles/proxmox_vm/templates/user-data.j2` and `meta-data.j2`, and a cloud image's `cloud-user-data.j2` and `network-config.j2` | the YAML parses and every field holds exactly the given value; the two root shell commands split into exactly the expected words; exactly one IPv4 default route, and IPv6 only on `net0` and as `net6_mode` says (`accept-ra` only with `auto`, the address and the `::/0` route only with `static`), with every accepted IPv6 value and DNS server a real address; each OS family's `network-config` as that family needs it, and on the RHEL family one first-boot command, the same for every input, that sets the cards without IPv6 to link-local; with disk encryption, the passphrase is exactly the layout's password and the key file's content and nowhere else, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII characters without braces |
 | `fuzz_ssh_keys.py` | the authorized-keys expression in `proxmox_vm`, `common` and `proxmox_node_user` | all three roles agree; every entry is one trimmed line of the input that starts with a key type |
 | `fuzz_node_user.py` | `pve_ssh_user_pattern`, and the expression in `os_catalog` that reads the ISO folder from the file `prepare-node.yml` writes | the user pattern accepts exactly what `common_username_pattern` does; the folder taken is the storage's entry, an absolute path without control characters, or nothing |
 | `fuzz_checksums.py` | the checksum expression in `installer_iso` | the result is empty or a checksum from a line naming exactly the ISO |
@@ -488,7 +502,7 @@ filters and tests, and checks a property for every input the role would accept:
 | `fuzz_configs.py` | the sshd drop-in, `jail.local` and the Fail2Ban webhook action | every setting appears once with exactly the given value; nothing else is added; the webhook URL is the `curl` command's last argument, whole, with nothing Fail2Ban would interpolate |
 | `fuzz_node_plan.py` | `roles/proxmox_vm/filter_plugins/pve_cluster.py`: the node and ISO storage checks and the ISO plan; `provision_hostname_pattern` for node names | exactly the hosts with an unknown node or an unusable storage are reported; each installer ISO a server needs is built in a node-local storage by its node when the node is in the run, and in a shared storage exactly once by a node that needs it there, nothing else; an accepted node name is safe in an API path |
 | `fuzz_data_disks.py` | `roles/data_disks`: the disk patterns and the `data_disks_state` filter; `pve_extra_disks` and `pve_spread_conflicts` in `roles/proxmox_vm/filter_plugins/pve_cluster.py` | a disk the patterns accept becomes exactly one Proxmox disk option with the given storage, size and a serial of at most 20 safe characters; a disk counts as blank (and is formatted) only when `blkid` found nothing, and as ready only with its own file system type and label and no partition table; the spread check reports exactly the groups that would put two VMs on one node, an existing VM counting where it runs |
-| `fuzz_kubernetes_node.py` | `roles/kubernetes_node`: the address and source patterns and the filters in `filter_plugins/kubernetes_node.py` | a member's rules open only the flannel port and 10250/tcp to the other members, and on a server 6443/tcp to them and the API sources and etcd's ports to the other servers, never anything from the member itself; every rule reads back from its firewalld rich rule; the role's own rules are never stale, a rule it no longer needs is exactly once, and one with another comment, on another port or from `firewall_allow` never is |
+| `fuzz_kubernetes_node.py` | `roles/kubernetes_node`: the address and source patterns and the filters in `filter_plugins/kubernetes_node.py` | a member's rules open only the flannel port and 10250/tcp to the other members, and on a server 6443/tcp to them and the API sources and etcd's ports to the other servers, never anything from the member itself; every rule reads back from its firewalld rich rule; the role's own rules are never stale, a rule it no longer needs is exactly once, and one with another comment, on another port or from `firewall_allow` never is, an IPv6 source included (an `ipv6` rich rule the parser reads back) |
 | `fuzz_k3s_config.py` | `roles/k3s`: the name, address, token and certificate-name patterns, the filters in `filter_plugins/k3s.py` and `templates/config.yaml.j2` | a node's `config.yaml` reads back as exactly the mapping built, with only k3s' keys; the first server starts the cluster and every other node joins through the join URL; an agent holds only the agent token; a joining server checks every server before it (and those already started) on 2379, 2380 and 6443, and each of them its 2380, never itself or an agent; the release `k3s --version` prints reads back; an upgrade step is `same`, `forward` (newer, at most one minor ahead), `skip` or `downgrade` exactly as worked out independently, and empty for anything that isn't a release |
 | `fuzz_argocd_bootstrap.py` | `roles/k3s`: the Argo CD bootstrap's check in `tasks/check.yml` (the URL, path, revision and CA patterns) and the `k3s_argocd_values`, `k3s_root_application` and `k3s_argocd_installed` filters | what the check accepts is an `https://` URL with no credentials, query, fragment, `.` or `..` segment or whitespace, a relative path and a revision with no `..`, and PEM certificates only; the root Application and the chart's values read back as exactly the mappings built, with the inputs as values and the CA keyed by the URL's host; what's there of Argo CD is always one of four states |
 | `fuzz_baseline_extras.py` | the `hardening_sysctl_settings` expression and `sysctl.conf.j2`, unattended-upgrades' mail settings, `msmtprc.j2`, the time servers' assert and `chrony.sources.j2` and `timesyncd.conf.j2`, the firewall's Docker port checks and `docker-user.rules.j2` | the merged settings drop exactly the null keys; each sysctl key, apt option and msmtp command appears once with exactly the given value; every accepted time server or pool is one chrony directive with only `iburst` added, and the timesyncd drop-in has only `[Time]` and one `NTP=` line with exactly the given names; for values the role's asserts accept, the DOCKER-USER rules are exactly one line per source and allowed port and protocol, for the right IP version, each value one plain word |
@@ -496,7 +510,7 @@ filters and tests, and checks a property for every input the role would accept:
 | `fuzz_update_reports.py` | `roles/updates/filter_plugins/usas_updates.py`: the parsers of `apt-get -s`, `apt-mark showhold`, `needrestart -b` and `apt-config dump`, the choice of updates, the health comparison, the summary and notifications, and the maintenance windows; the role's patterns | names and versions match the role's patterns, lists stay under their caps, text is clean; held, excluded, new and (for security) non-security packages are never chosen and every other update lands in exactly one list; a window is open exactly when a minute-by-minute walk of its time zone says so, across daylight-saving changes, and an invalid one never is |
 | `fuzz_update_plan.py` | `roles/updates/filter_plugins/usas_updates.py`: the wave planner and update groups, the storages read from a VM's config and the nearly full ones, the explanation of a failed API call; the role's wave and snapshot patterns | every server with a plain name is planned exactly once and nothing else is; no wave is empty, larger than `updates_serial`, or over the group or node limit; a server is in a later wave only when no earlier one had room for it; no wave holds two servers of a Kubernetes cluster or a server with its agents; a server's cluster and role come from its `k8s_<cluster>_servers` / `_agents` groups only; the Longhorn volumes reported unhealthy are exactly the attached ones that aren't, plus one entry for unreadable lines, at most 50; groups are plain lower-case names from `updates_group` and `usas-group-` tags only; the clean-up names only snapshots with both the `usas_upd_` name (a real time) and the description marker, never the operator's or `current`, each once, and exactly the ones older than the age limit or beyond the number to keep (worked out independently); storage names are plain; explanations are clean |
 | `fuzz_status_token.py` | `parse_bearer` and `TOKEN_PATTERN` in `webui/usas_web/status.py` (the status API's `Authorization` header) | any header gives nothing or a well-formed token taken from it (the prefix and 43 URL-safe characters, nothing before or after, no line break); a well-formed header in any case and with blanks around the token always gives it back; only the token a digest was made from matches it |
-| `fuzz_vm_inventory.py` | `webui/usas_web/vmplan.py` (the VMs page's run plans and their inventory), `inventory_names`, `parse_limit` and `parse_tags` in `webui/usas_web/runner.py`, and `vm_alias`, `ALIAS` and `Keys.pins` in `webui/usas_web/sshkeys.py` | any listing and settings give a plan or a refusal, nothing else; a plan's inventory loads back to exactly the hosts planned (servers by name, other VMs as `vm-<vmid>` in `usas_vms`), with every typed or reported value `!unsafe` and no line break; a VM outside the inventory gets none of the Vault's secrets, passwordless sudo, a usable IPv4 address and its pinned alias; the plan's limit and tags pass the runner's own checks unchanged; aliases always match `ALIAS`, and any `known_hosts` text yields only aliases |
+| `fuzz_vm_inventory.py` | `webui/usas_web/vmplan.py` (the VMs page's run plans and their inventory), `inventory_names`, `parse_limit` and `parse_tags` in `webui/usas_web/runner.py`, and `vm_alias`, `ALIAS` and `Keys.pins` in `webui/usas_web/sshkeys.py` | any listing and settings give a plan or a refusal, nothing else; a plan's inventory loads back to exactly the hosts planned (servers by name, other VMs as `vm-<vmid>` in `usas_vms`), with every typed or reported value `!unsafe` and no line break; a VM outside the inventory gets none of the Vault's secrets, passwordless sudo, a usable IPv4 address and its pinned alias; the plan's limit and tags pass the runner's own checks unchanged; aliases always match `ALIAS`, and any `known_hosts` text yields only aliases; a firewall rule it takes is from `any` or a real IPv4 or IPv6 address or network |
 
 `make fuzz` runs each target for `FUZZ_SECONDS` (default 60), `FUZZ_JOBS` at a time (default: one per CPU). Atheris only ships Linux x86-64 wheels, so it
 runs in CI (`.github/workflows/fuzz.yml`) or on such a machine:

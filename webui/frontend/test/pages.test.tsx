@@ -518,6 +518,25 @@ describe("the servers page", () => {
     expect(body["servers-1-net_mode"]).toBe("static");
   });
 
+  it("picks a server's IPv6 mode, the Defaults page's first, and sends its IPv6 address as typed", async () => {
+    const api = new FakeApi({ "POST /api/servers": () => ({ message: "Saved 2 server(s)." }) });
+    renderAt("/servers");
+    await loaded();
+    const mode = screen.getByLabelText("IPv6, row 1") as HTMLSelectElement;
+    expect([...mode.options].map((o) => o.textContent)).toEqual(["Default (none)", "none", "auto", "static"]);
+    expect(mode.value).toBe("");
+    await userEvent.selectOptions(mode, "static");
+    await userEvent.type(input("IPv6 address, row 1"), "2001:db8::10");
+    await userEvent.selectOptions(screen.getByLabelText("IPv6, row 2"), "auto");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved 2 server(s).");
+    const body = api.posts("/api/servers")[0].body;
+    expect(body["servers-0-net6_mode"]).toBe("static");
+    expect(body["servers-0-net6_address"]).toBe("2001:db8::10");
+    expect(body["servers-1-net6_mode"]).toBe("auto");
+    expect(body["servers-1-net6_address"]).toBe("");
+  });
+
   it("sends the extra disks and spread group as typed", async () => {
     const api = new FakeApi({ "POST /api/servers": () => ({ message: "Saved 2 server(s)." }) });
     renderAt("/servers");
