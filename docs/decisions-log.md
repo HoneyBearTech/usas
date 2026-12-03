@@ -4,6 +4,28 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-03: the Kubernetes node fuzz target skips sources no firewall can hold
+
+Job `fuzz-k8s-ipv6-zone`, [#252](https://github.com/HoneyBearTech/usas/pull/252).
+
+**Decision:** the fuzz target skips a made-up earlier firewall rule whose IPv6 source has a zone (`%`) or a line
+break, instead of changing the role. The "Fuzz targets" check had failed on such a source.
+
+- **Why:** the made-up rule stands for one UFW or firewalld could hold, and neither accepts a zone or a line break;
+  with a line break in it, the role's clean-up rightly doesn't read the line as a rule.
+- **The role is safe:** the firewall role checks `firewall_allow` and the SSH sources against
+  `firewall_source_pattern` (no zone, no line break); the web UI uses the same pattern; the Kubernetes role's own
+  sources are IPv4 only; the clean-up reads `ufw show added`, `user6.rules` and firewalld's rules line by line and
+  passes what it removes as arguments, not through a shell.
+
+**Review findings acted on:** the first version skipped every source `firewall_source_pattern` rejects. The audit
+showed that overstated the reason (a `--tags kubernetes` run skips the firewall role's check, and the clean-up reads
+the server's own state, which the pattern doesn't constrain) and that it stopped testing spellings UFW does accept,
+such as `::ffff:192.0.2.1`. The guard now skips only zones and line breaks, and the comment, plan and changelog say
+why.
+
+**Review findings declined:** none.
+
 ## 2026-12-03: test-image updates run only the changed systems' tests
 
 Job `ci-image-tests`, [#251](https://github.com/HoneyBearTech/usas/pull/251).
