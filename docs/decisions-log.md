@@ -4,6 +4,35 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-03: no IPv4 on an extra card with mode none on AlmaLinux 10
+
+Job `alma10-extra-nic-ipv4`, [#240](https://github.com/HoneyBearTech/usas/pull/240).
+
+**Decision:** on the RHEL family, the first-boot command that already set cards without IPv6 to link-local also sets
+`ipv4.method disabled` on every extra card with `mode: none`. It takes two lists of MAC addresses (cards that lose
+only IPv6, then the word `no-ipv4`, then cards that lose IPv4 too), so the script text stays the same for every VM.
+**Why:** cloud-init's network-config has no way to say "no IPv4" to NetworkManager: on AlmaLinux 10 it writes a
+keyfile with no IPv4 settings, which NetworkManager takes as DHCP. Rocky Linux 9's ifcfg files didn't have the
+problem; the command applies to the whole family anyway, as the seed is the same for every release.
+
+**Finding cards:** each card's saved settings are found by the MAC address in every NetworkManager profile, not by
+the device's active connection, which is empty for a card that isn't connected yet. Every matching profile is
+changed, so a second profile for the same card can't bring DHCP back.
+
+**Failures are visible:** the command runs last in runcmd, so its exit status is cloud-init's, and provisioning
+now reads cloud-init's report of a cloud image's first boot (`/var/lib/cloud/data/result.json`) and stops with a
+message if it lists an error or is missing. Both security reviews raised that the error was otherwise only on the
+VM while provisioning reported success. A rerun skips a VM that exists, so the message says to fix or delete it.
+
+**Testing:** the real-image boot test gives every image a second card with `mode: none` on its own QEMU network
+(which offers DHCP and router announcements) and checks it has no IPv4 address of any kind and only a link-local
+IPv6 address; on the old templates it failed on AlmaLinux 10 (`10.0.3.15` by DHCP). The integration test's new
+cloud-image VM is Rocky Linux 9, not AlmaLinux 10: an AlmaLinux 10 host in the inventory made an existing step that
+relies on that image being absent fail.
+
+**Rejected findings:** none. Notes accepted as known: the command isn't retried on a later boot (cloud-init is
+disabled after the first one), and the settings take effect from the next boot, as for IPv6.
+
 ## 2026-12-02: optional IPv6 on VMs
 
 Job `ipv6-vms`, [#239](https://github.com/HoneyBearTech/usas/pull/239).
