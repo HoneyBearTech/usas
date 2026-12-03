@@ -45,8 +45,6 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
-- **The web UI showed a switch written by hand as text (`"false"`, `"off"`) as on**, so saving the page turned
-  it on. Switches now show as the playbooks read them with `| bool`.
 - **An extra card with `mode: none` got an IPv4 address by DHCP on AlmaLinux 10** (VMs from its cloud image):
   cloud-init writes NetworkManager's own settings files there, and a card with neither DHCP nor an address gets
   no IPv4 settings, which NetworkManager takes as DHCP. The first boot now turns IPv4 off on every extra card

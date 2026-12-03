@@ -111,10 +111,6 @@ DISK_SIZE_MAX = 65536
 # The lvm-split layout's volumes and sizes (roles/proxmox_vm/vars/main.yml), for the volume sizes field.
 LVM_FORMATS = ("provision_lvm_volumes", "provision_lvm_size_pattern", "provision_lvm_root_min_gb",
                "provision_lvm_reserved_gb", "provision_disk_gb_pattern")
-# The words Ansible's bool filter knows (ansible.plugins.filter.core.to_bool: text in any case, numbers and true or
-# false as text); it reads anything else as false, or as true if it equals 1.
-BOOL_TRUE_WORDS = ("true", "yes", "on", "1")
-BOOL_FALSE_WORDS = ("false", "no", "off", "0")
 # The fields whose ui_pattern names a format parsed by parse_value (with the role's formats) rather than a pattern.
 PARSED_FORMATS = ("ufw_rule", "network_cards", "data_disks", "lvm_volumes")
 
@@ -798,14 +794,6 @@ def disk_gb(value: Any, formats: dict[str, Any]) -> int | None:
     if isinstance(value, bool) or not re.match(formats["provision_disk_gb_pattern"], str(value)):
         return None
     return int(value)
-
-
-def ansible_bool(value: Any) -> bool:
-    """value | bool, as the roles read a switch: "false", "off" or a typo is false, not true as Python has it."""
-    word = str(value).lower() if isinstance(value, str | int) else value
-    if word in BOOL_TRUE_WORDS or word in BOOL_FALSE_WORDS:
-        return word in BOOL_TRUE_WORDS
-    return bool(word == 1)
 
 
 def templated(value: Any) -> bool:

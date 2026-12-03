@@ -45,7 +45,6 @@ from .schema import (
     Field,
     Invalid,
     Schema,
-    ansible_bool,
     disk_gb,
     display_value,
     lvm_volumes_total,
@@ -189,7 +188,7 @@ def field_json(f: Field, config: Config | None = None) -> dict[str, Any]:
 
 def value_json(f: Field, value: Any) -> str | bool:
     if f.kind == "bool":
-        return ansible_bool(value)  # as the roles read it with | bool: "false" set by hand is unticked
+        return bool(value)
     if f.kind == "secret":
         return ""  # a secret is never sent back
     shown = display_value(f, value)
