@@ -60,6 +60,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   `sudo nmcli connection modify "<connection>" ipv4.method disabled` and
   `sudo nmcli connection up "<connection>"` (or reboot the VM; the address it has stays until then). A card that
   is meant to get its address from DHCP needs `mode: dhcp`; with `none` it gets no address on new VMs.
+- The Kubernetes node fuzz target failed on a made-up earlier firewall rule from an IPv6 source with a line break
+  in its zone, which Python's `ipaddress` accepts and the firewall role refuses. The target now only makes up
+  sources that `firewall_source_pattern` accepts.
 
 ### Changed
 
