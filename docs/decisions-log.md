@@ -4,6 +4,36 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-03: test-image updates run only the changed systems' tests
+
+Job `ci-image-tests`, [#251](https://github.com/HoneyBearTech/usas/pull/251).
+
+**Decision:** a pull request that only replaces base images of the test images in place runs only the integration
+jobs of the systems it changes; everything else runs everything, as before. The maintainer asked why Renovate's
+test-image updates ran every check, and chose this when offered.
+
+- **Why:** each such update changes one system's base image, yet ran about 30 jobs; with `main` requiring
+  up-to-date branches, several open updates meant hours of queued runs on the free runners.
+- **Only in-place replacements narrow:** every changed line of `tests/images/ubuntu-target/Dockerfile` must be a
+  system's `FROM … AS <system>` line replaced line for line by the same system's (the mock Proxmox node's FROM lines
+  likewise, same stage). Anything the script doesn't recognise runs everything.
+- **Ubuntu 26.04 still runs everything:** the playbooks job, its own updates job and the Kubernetes test's git
+  server all build on it; narrowing those further wasn't worth the complexity.
+- **Fails closed:** if the changes can't be read, the changes job fails and so does the required check.
+- **The workflow change** was made under a one-off exception the maintainer added to the team's rules for this job.
+- **Safety net:** every push to `main` runs everything, so an image problem a narrowed run missed shows there.
+
+**Review findings acted on:** the plan review asked for the summary check to stay strict per suite, for guards
+against empty system lists, for the task-coverage job to follow the playbooks job, and for more test cases (including
+a real git repository); two reviews found that a failed `git diff` made the script skip every suite and still pass;
+the security review found that moving a system's FROM line (which splits another stage) still narrowed the run, so
+only in-place, line-for-line replacements now count; QA found two more rows of `docs/testing.md` out of date.
+
+**Review findings declined:**
+- Running only the affected jobs for an Ubuntu 26.04 change: possible, but more rules for a rare update.
+- A pull request could edit the script or workflow to skip its own tests: true before this change too; such a pull
+  request is reviewed, Renovate's can't touch them, and `main` runs everything.
+
 ## 2026-12-03: Renovate's updates merge by themselves, except majors
 
 Job `renovate-automerge`, [#250](https://github.com/HoneyBearTech/usas/pull/250).

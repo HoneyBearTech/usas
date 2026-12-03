@@ -6,7 +6,8 @@ name: CI
 # run against containers and a mock Proxmox API), the web UI's unit tests (server and app) and browser tests, and a smoke
 # test of the container image (see docs/testing.md). The job names are the required status checks in the main branch ruleset; keep
 # them stable.
-# A pull request that changes none of the files the integration suites read skips them (the changes job).
+# A pull request that changes none of the files the integration suites read skips them, and one that only updates
+# base images of the test images runs only the matching systems' jobs (the changes job).
 on:  # yamllint disable-line rule:truthy
   push:
     branches: [main]
@@ -25,13 +26,22 @@ concurrency:
 jobs:
   # Pull requests that change only files the integration suites never read (the web UI, the docs, the fuzz
   # targets, the image's own files, the other workflows) skip those suites, which take most of the runners: the
-  # web UI, image and VMs jobs still test such a change. Pushes to main and manual runs always run them.
+  # web UI, image and VMs jobs still test such a change. A pull request that only updates base images of the test
+  # images runs only the jobs of the systems it changes (all of them for Ubuntu 26.04), and the playbooks job for
+  # the mock Proxmox node. Pushes to main and manual runs always run everything. tests/ci-changes.sh decides, and
+  # holds the lists of systems each job runs on.
   changes:
     name: What the change touches
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      integration: ${{ steps.files.outputs.integration }}
+      playbooks: ${{ steps.files.outputs.playbooks }}
+      updates: ${{ steps.files.outputs.updates }}
+      baseline: ${{ steps.files.outputs.baseline }}
+      kubernetes: ${{ steps.files.outputs.kubernetes }}
+      updates_os: ${{ steps.files.outputs.updates_os }}
+      baseline_os: ${{ steps.files.outputs.baseline_os }}
+      kubernetes_os: ${{ steps.files.outputs.kubernetes_os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,31 +49,12 @@ jobs:
           fetch-depth: 2 # the merge commit and its parents
 
       # A pull request's checkout is the pull request merged into its base, so its first parent is the base and
-      # the diff is exactly what the pull request changes. Any file not listed here runs the suites.
-      - name: Do the integration suites need to run?
+      # the diff is exactly what the pull request changes. The log names each file that needs the suites.
+      - name: Which integration suites need to run?
         id: files
         env:
           EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "integration=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          integration=false
-          while IFS= read -r file; do
-            case "$file" in
-              webui/* | docs/* | tests/fuzz/* | tests/webui-*.sh | tests/webui_*.py) ;;
-              .github/ISSUE_TEMPLATE/* | .github/PULL_REQUEST_TEMPLATE.md | .github/CODEOWNERS) ;;
-              .github/workflows/codeql.yml | .github/workflows/dco.yml | .github/workflows/dependency-review.yml) ;;
-              .github/workflows/fuzz.yml | .github/workflows/scorecard.yml) ;;
-              */*) echo "Needs the integration suites: $file"; integration=true ;;
-              *.md | Dockerfile | start.ps1 | docker-compose.yml | renovate.json | LICENSE) ;;
-              requirements-webui.* | requirements-fuzz.*) ;;
-              *) echo "Needs the integration suites: $file"; integration=true ;;
-            esac
-          done < "$RUNNER_TEMP/changed"
-          echo "integration=$integration" | tee -a "$GITHUB_OUTPUT"
+        run: tests/ci-changes.sh
 
   lint:
     name: Lint + syntax check
@@ -100,6 +91,10 @@ jobs:
           ansible-playbook -i inventory/hosts.example.yml --syntax-check playbooks/site.yml playbooks/prepare-node.yml
           playbooks/kubernetes.yml
 
+      # tests/ci-changes.sh, which picks the integration suites in the changes job, against made-up changes.
+      - name: Test which integration suites a change needs
+        run: tests/ci-changes-test.sh
+
       - name: Lint workflows (actionlint, with shellcheck)
         run: >-
           docker run --rm -v "$PWD:/repo:ro" -w /repo
@@ -130,7 +125,7 @@ jobs:
   playbooks:
     name: Integration tests (playbooks, ${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.playbooks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -174,7 +169,7 @@ jobs:
   playbooks-coverage:
     name: Integration tests (playbooks, task coverage)
     needs: [changes, playbooks]
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.playbooks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -203,14 +198,14 @@ jobs:
   updates:
     name: Integration tests (updates, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.updates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, centos-stream-9, centos-stream-10,
-             rocky-9, rocky-10, alma-9, alma-10]
+        # Every release, or those a pull request changes the base image of (tests/ci-changes.sh).
+        os: ${{ fromJSON(needs.changes.outputs.updates_os) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,16 +260,16 @@ jobs:
   baseline:
     name: Integration tests (baseline, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.baseline == 'true'
     runs-on: ubuntu-latest
     # 45 like the updates jobs: a run takes 20 to 25 minutes, and on a slow day for the runners 30 cancelled it.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # tests/run.sh covers Ubuntu 26.04; these are the other releases the baseline supports.
-        os: [ubuntu-22.04, ubuntu-24.04, debian-12, debian-13, centos-stream-9, centos-stream-10, rocky-9, rocky-10,
-             alma-9, alma-10]
+        # tests/run.sh covers Ubuntu 26.04; these are the other releases the baseline supports, or those a pull
+        # request changes the base image of (tests/ci-changes.sh).
+        os: ${{ fromJSON(needs.changes.outputs.baseline_os) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -320,13 +315,15 @@ jobs:
   kubernetes:
     name: Integration tests (kubernetes, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.kubernetes == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, debian-13, rocky-9]
+        # Ubuntu 26.04, Debian 13 and Rocky Linux 9, or those a pull request changes the base image of
+        # (tests/ci-changes.sh).
+        os: ${{ fromJSON(needs.changes.outputs.kubernetes_os) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -374,9 +371,9 @@ jobs:
           OS: ${{ matrix.os }}
         run: tests/kubernetes.sh
 
-  # The required status check: passes only when every integration suite above passed, or when the change
-  # doesn't need them and they were all skipped, so the branch ruleset names one check however the suites are
-  # split.
+  # The required status check: passes only when every integration suite above passed or was skipped because the
+  # changes job said the change doesn't need it, so the branch ruleset names one check however the suites are
+  # split. A suite skipped for any other reason (its job failing to start, say) fails it.
   test:
     name: Integration tests
     if: always()
@@ -384,22 +381,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every integration suite passed, or none was needed
+      - name: Every integration suite the change needs passed
         env:
           CHANGES: ${{ needs.changes.result }}
-          INTEGRATION: ${{ needs.changes.outputs.integration }}
-          RESULTS: >-
-            ${{ needs.playbooks.result }} ${{ needs.playbooks-coverage.result }} ${{ needs.updates.result }}
-            ${{ needs.baseline.result }} ${{ needs.kubernetes.result }}
+          PLAYBOOKS: ${{ needs.playbooks.result }}
+          PLAYBOOKS_COVERAGE: ${{ needs.playbooks-coverage.result }}
+          UPDATES: ${{ needs.updates.result }}
+          BASELINE: ${{ needs.baseline.result }}
+          KUBERNETES: ${{ needs.kubernetes.result }}
+          # What the changes job said each suite needs: true or false.
+          NEED_PLAYBOOKS: ${{ needs.changes.outputs.playbooks }}
+          NEED_UPDATES: ${{ needs.changes.outputs.updates }}
+          NEED_BASELINE: ${{ needs.changes.outputs.baseline }}
+          NEED_KUBERNETES: ${{ needs.changes.outputs.kubernetes }}
         run: |
           if [ "$CHANGES" != success ]; then echo "Working out what the change touches ended with: $CHANGES"; exit 1; fi
-          for result in $RESULTS; do
-            if [ "$result" = success ]; then continue; fi
-            if [ "$result" = skipped ] && [ "$INTEGRATION" = false ]; then continue; fi
-            echo "An integration suite ended with: $result"
+          # A suite passes when it passed, or when it was skipped and the changes job said it wasn't needed.
+          suite() {
+            if [ "$2" = success ]; then return 0; fi
+            if [ "$2" = skipped ] && [ "$3" = false ]; then echo "Not needed: $1"; return 0; fi
+            echo "The $1 suite ended with: $2"
             exit 1
-          done
-          if [ "$INTEGRATION" = false ]; then echo "The change touches nothing the integration suites test."; fi
+          }
+          suite playbooks "$PLAYBOOKS" "$NEED_PLAYBOOKS"
+          suite "playbooks task coverage" "$PLAYBOOKS_COVERAGE" "$NEED_PLAYBOOKS"
+          suite updates "$UPDATES" "$NEED_UPDATES"
+          suite baseline "$BASELINE" "$NEED_BASELINE"
+          suite kubernetes "$KUBERNETES" "$NEED_KUBERNETES"
+          if [ "$NEED_PLAYBOOKS$NEED_UPDATES$NEED_BASELINE$NEED_KUBERNETES" = falsefalsefalsefalse ]; then
+            echo "The change touches nothing the integration suites test."
+          fi
 
   osv:
     name: Vulnerability scan (OSV)

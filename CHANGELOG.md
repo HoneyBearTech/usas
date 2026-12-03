@@ -36,6 +36,11 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   real-VM tests run only when one touches what they cover (and weekly). Majors, digest updates of a GitHub Action or
   of a tool image run in the workflows (its release tag moved to other content), updates Renovate can't classify and
   `atheris` still wait for the maintainer ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)).
+- **CI:** a pull request that only updates base images of the test images (a Renovate digest update, for
+  example) runs only the updates, baseline and Kubernetes jobs of the systems it changes, and the playbooks jobs
+  when it changes the mock Proxmox node's, instead of every integration job; one that changes Ubuntu 26.04's, or
+  anything else, still runs everything, and so do pushes to `main` (`tests/ci-changes.sh`, tested by
+  `tests/ci-changes-test.sh` in the lint job).
 
 ### Fixed
 
