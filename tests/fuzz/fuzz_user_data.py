@@ -389,12 +389,12 @@ def one_input(data):
 
     doc = yaml.safe_load(USER_DATA.render({**values, "provision_lvm_volumes": PATTERNS["provision_lvm_volumes"]}))
     assert sorted(doc) == (["autoinstall", "write_files"] if encrypt else ["autoinstall"]), doc
-    ai = doc["autoinstall"]
-    assert ai["locale"] == values["autoinstall_locale"]
-    assert ai["keyboard"] == {"layout": values["autoinstall_keyboard_layout"]}
-    assert ai["source"] == {"id": values["autoinstall_source_id"]}
-    assert ai["network"]["version"] == 2
-    ethernets = ai["network"]["ethernets"]
+    seed = doc["autoinstall"]
+    assert seed["locale"] == values["autoinstall_locale"]
+    assert seed["keyboard"] == {"layout": values["autoinstall_keyboard_layout"]}
+    assert seed["source"] == {"id": values["autoinstall_source_id"]}
+    assert seed["network"]["version"] == 2
+    ethernets = seed["network"]["ethernets"]
     names = ["primary"] + [nic["key"] for nic in nics[1:]]
     assert sorted(ethernets) == sorted(names), ethernets
     for i, (nic, name) in enumerate(zip(nics, names, strict=True)):
@@ -416,27 +416,27 @@ def one_input(data):
                       if name == "primary" and values["net6_mode"] == "static" else []), (name, eth)
     split = values["autoinstall_storage_layout"] == "lvm-split"
     if split:
-        assert ai["storage"] == split_storage(values), ai["storage"]
+        assert seed["storage"] == split_storage(values), seed["storage"]
     else:
         layout = {"name": values["autoinstall_storage_layout"]}
         if values["autoinstall_storage_layout"] == "lvm":
             layout["sizing-policy"] = "all"
         if encrypt:
             layout["password"] = secret
-        assert ai["storage"] == {"layout": layout}
-    assert ai["identity"] == {"hostname": host, "realname": values["admin_realname"], "username": user,
+        assert seed["storage"] == {"layout": layout}
+    assert seed["identity"] == {"hostname": host, "realname": values["admin_realname"], "username": user,
                               "password": values["provision_password_hash"]}
-    assert ai["ssh"] == {"install-server": True, "allow-pw": False, "authorized-keys": values["provision_ssh_keys"]}
+    assert seed["ssh"] == {"install-server": True, "allow-pw": False, "authorized-keys": values["provision_ssh_keys"]}
     packages = values["autoinstall_packages"]
     if values["net_mode"] == "dhcp":  # the address is read from the guest agent
         packages = list(dict.fromkeys(packages + ["qemu-guest-agent"]))
     if encrypt and "tpm2-tools" not in packages:  # dracut's tpm2-tss module needs the tpm2 tool
         packages = packages + ["tpm2-tools"]
-    assert ai["packages"] == packages
-    assert ai["updates"] == values["autoinstall_updates"]
-    assert ai["shutdown"] == "poweroff"
+    assert seed["packages"] == packages
+    assert seed["updates"] == values["autoinstall_updates"]
+    assert seed["shutdown"] == "poweroff"
     sudoers = f"/target/etc/sudoers.d/90-ansible-{user}"
-    first, second, *rest = ai["late-commands"]
+    first, second, *rest = seed["late-commands"]
     assert shlex.split(first) == ["echo", f"{user} ALL=(ALL:ALL) NOPASSWD: ALL", ">", sudoers], first
     assert shlex.split(second) == ["chmod", "0440", sudoers], second
     volumes = values["autoinstall_lvm_volumes"] if split else {}

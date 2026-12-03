@@ -30,7 +30,7 @@
     - name: Check the default volumes, unencrypted
       vars:
         doc: "{{ verify_seeds.results[0].content | b64decode | from_yaml }}"
-        ai: "{{ doc.autoinstall }}"
+        seed: "{{ doc.autoinstall }}"
         volume_actions:
           - {type: lvm_volgroup, id: lvm_volgroup-0, name: ubuntu-vg, devices: [partition-2], preserve: false}
           - {type: lvm_partition, id: lv-root, volgroup: lvm_volgroup-0, name: root, size: 10G, wipe: superblock, preserve: false}
@@ -61,18 +61,18 @@
       ansible.builtin.assert:
         that:
           - doc.keys() | list == ['autoinstall']
-          - ai.storage.keys() | sort == ['config', 'swap']
-          - "ai.storage.swap == {'size': 0}"
-          - ai.storage.config == boot_actions + volume_actions + boot_mounts + volume_mounts
-          - ai['late-commands'][2:] == ['chmod 1777 /target/tmp', 'chmod 0700 /target/var/log/audit']
-          - "'tpm2-tools' not in ai.packages"
+          - seed.storage.keys() | sort == ['config', 'swap']
+          - "seed.storage.swap == {'size': 0}"
+          - seed.storage.config == boot_actions + volume_actions + boot_mounts + volume_mounts
+          - seed['late-commands'][2:] == ['chmod 1777 /target/tmp', 'chmod 0700 /target/var/log/audit']
+          - "'tpm2-tools' not in seed.packages"
         quiet: true
 
     - name: Check the encrypted one's LUKS step, its volumes and /tmp without noexec
       vars:
         doc: "{{ verify_seeds.results[1].content | b64decode | from_yaml }}"
-        ai: "{{ doc.autoinstall }}"
-        actions: "{{ ai.storage.config }}"
+        seed: "{{ doc.autoinstall }}"
+        actions: "{{ seed.storage.config }}"
         lvs: "{{ actions | selectattr('type', 'eq', 'lvm_partition') | list }}"
         mount_actions: "{{ actions | selectattr('type', 'eq', 'mount') | list }}"
         mounts: >-
@@ -88,10 +88,10 @@
           - mounts.keys() | list == ['/', '/boot', '/boot/efi', '/var', '/var/log', '/tmp', '']
           - mounts['/'] == '' and mounts['/var'] == 'nodev,nosuid' and mounts['/var/log'] == 'nodev,nosuid,noexec'
           - mounts['/tmp'] == 'nodev,nosuid'
-          - "ai.storage.swap == {'size': 0}"
-          - "'tpm2-tools' in ai.packages"
+          - "seed.storage.swap == {'size': 0}"
+          - "'tpm2-tools' in seed.packages"
           - >-
-            ai['late-commands'][2:]
+            seed['late-commands'][2:]
             == ['chmod 1777 /target/tmp', 'curtin in-target -- sh /run/usas/enroll-tpm2.sh', 'rm -rf /run/usas']
           - doc.write_files | map(attribute='path') | list == ['/run/usas/disk-key', '/run/usas/enroll-tpm2.sh']
         quiet: true
@@ -99,7 +99,7 @@
     - name: Check a root volume alone, no swap and no other folders
       vars:
         doc: "{{ verify_seeds.results[2].content | b64decode | from_yaml }}"
-        ai: "{{ doc.autoinstall }}"
+        seed: "{{ doc.autoinstall }}"
         root_actions:
           - {type: lvm_volgroup, id: lvm_volgroup-0, name: ubuntu-vg, devices: [partition-2], preserve: false}
           - {type: lvm_partition, id: lv-root, volgroup: lvm_volgroup-0, name: root, size: 20G, wipe: superblock,
@@ -109,7 +109,7 @@
       ansible.builtin.assert:
         that:
           - doc.keys() | list == ['autoinstall']
-          - ai.storage.config == boot_actions + root_actions + boot_mounts
-          - "ai.storage.swap == {'size': 0}"
-          - ai['late-commands'] | length == 2
+          - seed.storage.config == boot_actions + root_actions + boot_mounts
+          - "seed.storage.swap == {'size': 0}"
+          - seed['late-commands'] | length == 2
         quiet: true
