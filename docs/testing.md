@@ -31,10 +31,10 @@ A pull request that changes only files the integration suites never read (the we
 the web UI's test scripts, the Dockerfile and `start.ps1`, Markdown at the top of the repository, and the
 CodeQL, DCO, dependency review, fuzzing and Scorecard workflows) skips the integration, updates, baseline and Kubernetes
 suites; the required "Integration tests" check passes with them skipped. A pull request that only swaps base
-images of the test images for newer ones (every changed line of `tests/images/ubuntu-target/Dockerfile` is the
-`FROM <image> AS <system>` line of a system, with the same systems on the removed and the added lines, every
-changed line of `tests/images/pve-node/Dockerfile` is a `FROM` line, and every other file it changes is on the
-list above) runs only the updates, baseline and Kubernetes jobs of the systems it changes, and the playbooks
+images of the test images for newer ones (each changed line is replaced in place, line for line: in
+`tests/images/ubuntu-target/Dockerfile` a system's `FROM <image> AS <system>` line by one for the same system, in
+`tests/images/pve-node/Dockerfile` a `FROM` line by one for the same stage; and every other file it changes is on
+the list above) runs only the updates, baseline and Kubernetes jobs of the systems it changes, and the playbooks
 jobs (all three parts and the task coverage) when it changes the mock Proxmox node; a changed Ubuntu 26.04,
 which many tests use, runs everything. The required check passes when each suite passed or was skipped because
 the change doesn't need it. The `changes` job in `.github/workflows/checks.yml` runs `tests/ci-changes.sh`,

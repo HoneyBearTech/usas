@@ -139,6 +139,11 @@ bump debian-13
 bump_pve
 check debian-13-both-images "$(expect true '["debian-13"]' '["debian-13"]' '["debian-13"]')"
 
+start two-neighbouring-systems
+bump debian-13
+bump debian-12
+check two-neighbouring-systems "$(expect false '["debian-12","debian-13"]' '["debian-12","debian-13"]' '["debian-13"]')"
+
 start pve-node-alone
 bump_pve
 check pve-node-alone "$(expect true '[]' '[]' '[]')"
@@ -169,6 +174,28 @@ check target-stage "$(expect_all)"
 start git-server-stage
 sed -i 's/^FROM ubuntu-26.04 AS git-server$/FROM ubuntu-24.04 AS git-server/' "$REPO/$TARGET"
 check git-server-stage "$(expect_all)"
+
+start moved-system
+line="$(grep ' AS debian-12$' "$REPO/$TARGET")"
+awk -v line="$line" '/ AS debian-12$/ { next } { print } /^FROM .* AS target$/ { target = 1 }
+  target == 1 && /^ENV / { print line; target = 2 }' "$BASE/$TARGET" >"$REPO/$TARGET"
+check moved-system "$(expect_all)"
+
+start swapped-systems
+awk '/ AS debian-13$/ { held = $0; next } { print } held != "" { print held; held = "" }' "$BASE/$TARGET" \
+  >"$REPO/$TARGET"
+check swapped-systems "$(expect_all)"
+
+start pve-node-moved
+awk '/^FROM [^ ]+$/ { held = $0; next } { print } held != "" { print held; held = "" }' "$BASE/$PVE" >"$REPO/$PVE"
+check pve-node-moved "$(expect_all)"
+
+start pve-node-swapped
+release="$(grep '^FROM .* AS release$' "$BASE/$PVE")"
+plain="$(grep '^FROM [^ ]*$' "$BASE/$PVE")"
+awk -v release="$release" -v plain="$plain" '$0 == release { print plain; next } $0 == plain { print release; next }
+  { print }' "$BASE/$PVE" >"$REPO/$PVE"
+check pve-node-swapped "$(expect_all)"
 
 start renamed-system
 sed -i -E 's/ AS alma-9$/ AS alma-10/' "$REPO/$TARGET"

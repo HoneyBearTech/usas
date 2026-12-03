@@ -2,13 +2,13 @@
 # Works out which integration suites a CI run needs, for the changes job of .github/workflows/checks.yml.
 # A push or a manual run needs every suite. A pull request needs none when it changes only files the suites never
 # read (the list below), and only some when it just swaps base images of the test images for newer ones: every
-# other file it changes is on that list, every changed line of tests/images/ubuntu-target/Dockerfile is the
-# "FROM <image> AS <system>" line of one of the systems below (the same systems on the removed and the added
-# lines), and every changed line of tests/images/pve-node/Dockerfile is a FROM line. Then a changed system runs
-# only its own updates, baseline and Kubernetes jobs, a changed ubuntu-26.04 (the default system, which many
-# tests use) runs everything, and a changed mock Proxmox node runs the playbooks job and its task coverage.
-# Anything it doesn't recognise runs everything. A git command that fails fails the script, and so the changes
-# job and the "Integration tests" check.
+# other file it changes is on that list, and each changed line of the two images is replaced in place, line for
+# line: in tests/images/ubuntu-target/Dockerfile a "FROM <image> AS <system>" line of one of the systems below by
+# one for the same system, in tests/images/pve-node/Dockerfile a FROM line by one for the same stage. Then a
+# changed system runs only its own updates, baseline and Kubernetes jobs, a changed ubuntu-26.04 (the default
+# system, which many tests use) runs everything, and a changed mock Proxmox node runs the playbooks job and its
+# task coverage. Anything it doesn't recognise runs everything. A git command that fails fails the script, and
+# so the changes job and the "Integration tests" check.
 #
 # Keep the lists below in step with the supported systems: the stages of tests/images/ubuntu-target/Dockerfile,
 # and the releases tests/updates.sh, tests/baseline.sh and tests/kubernetes.sh test in CI. A new test that builds
@@ -86,8 +86,8 @@ json() {
   echo "[$list]"
 }
 
-# git diff with the arguments given (DIFF_BASE, DIFF_HEAD and any path). A failure stops the script (non-zero
-# exit, no answers), so the changes job fails rather than skip suites it couldn't check.
+# git diff with the arguments given (DIFF_BASE, DIFF_HEAD and any path). A failure stops the script (non-zero exit,
+# no answers), so the changes job fails rather than skip suites it couldn't check.
 git_diff() {
   if ! git diff --no-renames --no-color --no-ext-diff "$@"; then
     echo "Can't compare $DIFF_BASE with $DIFF_HEAD: git diff failed, so nothing is decided." >&2
@@ -95,12 +95,80 @@ git_diff() {
   fi
 }
 
-# The changed lines of one file, each with its + or -; nothing for a change with no lines (a mode change, a
-# binary file).
-changed_lines() {
-  local diff
-  diff="$(git_diff -U0 "$DIFF_BASE" "$DIFF_HEAD" -- "$1")" || exit 1
-  awk '/^diff / { hunk = 0; next } /^@@/ { hunk = 1; next } hunk && /^[-+]/ { print }' <<<"$diff"
+# The stage a FROM line of the mock Proxmox node names ("-" for none), or nothing for another line.
+pve_stage() {
+  if [[ "$1" =~ ^FROM\ [^[:space:]]+\ AS\ ([^[:space:]]+)$ ]]; then echo "${BASH_REMATCH[1]}"
+  elif [[ "$1" =~ ^FROM\ [^[:space:]]+$ ]]; then echo -
+  fi
+}
+
+# The system a FROM line of the test target image is for, or nothing for another line.
+target_system() {
+  if [[ "$1" =~ ^FROM\ [^[:space:]]+\ AS\ ([^[:space:]]+)$ ]] && wanted "${BASH_REMATCH[1]}" "${SYSTEMS[@]}"; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
+# Checks one hunk of an image's diff (start lines, line counts, its removed and added lines) and adds the systems
+# it changes to "changed"; runs everything when it isn't an in-place, line-for-line swap of FROM lines.
+check_hunk() {
+  local file="$1" old_start="$2" old_count="$3" new_start="$4" new_count="$5" i old new what
+  if [ "$old_start" != "$new_start" ] || [ "$old_count" != "$new_count" ] || [ "$old_count" -eq 0 ] ||
+    [ "${#hunk_removed[@]}" -ne "$old_count" ] || [ "${#hunk_added[@]}" -ne "$new_count" ]; then
+    echo "Needs the integration suites: $file (lines added, removed or moved, not only replaced)"
+    everything
+  fi
+  for ((i = 0; i < old_count; i++)); do
+    if [ "$file" = "$PVE_IMAGE" ]; then
+      old="$(pve_stage "${hunk_removed[i]}")"
+      new="$(pve_stage "${hunk_added[i]}")"
+      what="a FROM line for the same stage"
+    else
+      old="$(target_system "${hunk_removed[i]}")"
+      new="$(target_system "${hunk_added[i]}")"
+      what="a system's FROM line for the same system"
+    fi
+    if [ -z "$old" ] || [ "$old" != "$new" ]; then
+      echo "Needs the integration suites: $file (a changed line isn't replaced by $what)"
+      everything
+    fi
+    if [ "$file" = "$PVE_IMAGE" ]; then playbooks=true; else changed+=("$new"); fi
+  done
+}
+
+# Reads an image's diff (git diff -U0: each hunk is its removed lines, then its added lines) hunk by hunk. A
+# change with no hunks (a mode change, a binary file) runs everything.
+check_image() {
+  local file="$1" diff line hunks=0 in_hunk=false header=()
+  diff="$(git_diff -U0 "$DIFF_BASE" "$DIFF_HEAD" -- "$file")" || exit 1
+  hunk_removed=()
+  hunk_added=()
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^@@\ -([0-9]+)(,([0-9]+))?\ \+([0-9]+)(,([0-9]+))?\ @@ ]]; then
+      if [ "$in_hunk" = true ]; then check_hunk "$file" "${header[@]}"; fi
+      header=("${BASH_REMATCH[1]}" "${BASH_REMATCH[3]:-1}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[6]:-1}")
+      hunk_removed=()
+      hunk_added=()
+      in_hunk=true
+      hunks=$((hunks + 1))
+    elif [[ "$line" == "diff "* ]]; then
+      # Another part for the same file (a file replaced by a link, say): its header lines aren't changes.
+      if [ "$in_hunk" = true ]; then check_hunk "$file" "${header[@]}"; fi
+      in_hunk=false
+    elif [ "$in_hunk" = true ]; then
+      case "$line" in
+        -*) hunk_removed+=("${line:1}") ;;
+        +*) hunk_added+=("${line:1}") ;;
+        "\ "*) ;; # "\ No newline at end of file"
+        *) echo "Needs the integration suites: $file (a diff line it doesn't understand)"; everything ;;
+      esac
+    fi
+  done <<<"$diff"
+  if [ "$in_hunk" = true ]; then check_hunk "$file" "${header[@]}"; fi
+  if [ "$hunks" -eq 0 ]; then
+    echo "Needs the integration suites: $file (changed, but no line of it)"
+    everything
+  fi
 }
 
 if [ "$EVENT" != pull_request ]; then
@@ -136,44 +204,10 @@ fi
 # Only base images changed? The changed lines aren't echoed: they come from the pull request, and a line the
 # runner reads as a workflow command must not reach the log.
 playbooks=false
-removed=()
-added=()
+changed=()
 for file in "${images[@]}"; do
-  text="$(changed_lines "$file")" || exit 1
-  lines=()
-  if [ -n "$text" ]; then mapfile -t lines <<<"$text"; fi
-  if [ "${#lines[@]}" -eq 0 ]; then
-    echo "Needs the integration suites: $file (changed, but no line of it)"
-    everything
-  fi
-  for line in "${lines[@]}"; do
-    sign="${line:0:1}"
-    text="${line:1}"
-    if [ "$file" = "$PVE_IMAGE" ]; then
-      if [[ ! "$text" =~ ^FROM[[:space:]] ]]; then
-        echo "Needs the integration suites: $file (a changed line isn't a FROM line)"
-        everything
-      fi
-      playbooks=true
-      continue
-    fi
-    if [[ ! "$text" =~ ^FROM\ [^[:space:]]+\ AS\ ([^[:space:]]+)$ ]] || ! wanted "${BASH_REMATCH[1]}" "${SYSTEMS[@]}"; then
-      echo "Needs the integration suites: $file (a changed line isn't a system's FROM line)"
-      everything
-    fi
-    if [ "$sign" = - ]; then removed+=("${BASH_REMATCH[1]}"); else added+=("${BASH_REMATCH[1]}"); fi
-  done
+  check_image "$file"
 done
-
-# The same systems, as many times each, on the removed and the added lines: no system added, removed, renamed or
-# doubled.
-removed_sorted="$(printf '%s\n' ${removed[@]+"${removed[@]}"} | sort)"
-added_sorted="$(printf '%s\n' ${added[@]+"${added[@]}"} | sort)"
-if [ "$removed_sorted" != "$added_sorted" ]; then
-  echo "Needs the integration suites: $TARGET_IMAGE (adds, removes, renames or doubles a system)"
-  everything
-fi
-changed=(${added[@]+"${added[@]}"})
 if [ "${#changed[@]}" -gt 0 ]; then
   if wanted "$DEFAULT_SYSTEM" "${changed[@]}"; then
     echo "Needs the integration suites: $TARGET_IMAGE ($DEFAULT_SYSTEM, which many tests use)"
