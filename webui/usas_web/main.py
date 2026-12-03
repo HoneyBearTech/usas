@@ -41,7 +41,16 @@ from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
 from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
-from .schema import Field, Invalid, Schema, display_value, lvm_volumes_total, parse_value, token_vault_name
+from .schema import (
+    Field,
+    Invalid,
+    Schema,
+    ansible_bool,
+    display_value,
+    lvm_volumes_total,
+    parse_value,
+    token_vault_name,
+)
 from .sshkeys import (
     KeyProblem,
     Keys,
@@ -178,7 +187,7 @@ def field_json(f: Field, config: Config | None = None) -> dict[str, Any]:
 
 def value_json(f: Field, value: Any) -> str | bool:
     if f.kind == "bool":
-        return bool(value)
+        return ansible_bool(value)  # as the roles read it with | bool: "false" set by hand is unticked
     if f.kind == "secret":
         return ""  # a secret is never sent back
     shown = display_value(f, value)

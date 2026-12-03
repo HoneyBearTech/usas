@@ -697,6 +697,20 @@ def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
         assert written == ({"root": 12, "swap": 1} if isinstance(value, str) else {"root": 12, "home": 3})
 
 
+@pytest.mark.parametrize(("written", "ticked"), [(False, False), (True, True), ("false", False), ("False", False),
+                                                 ("no", False), ("off", False), ("0", False), ("true", True),
+                                                 ("Yes", True), ("on", True), ("1", True), ("ture", False)])
+def test_switches_set_by_hand_show_as_ansible_reads_them(ui, settings, written, ticked):
+    """A switch written by hand as text shows as the roles' | bool reads it ("false" is off, and so is a typo), so
+    saving the page keeps what a run would do."""
+    configure(ui)
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"].update(autoinstall_tmp_noexec=written, hardening_auditd_enabled=written)
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_tmp_noexec"] is ticked
+    assert get(ui, "/api/hardening").json()["values"]["hardening_auditd_enabled"] is ticked
+
+
 @pytest.mark.parametrize("passphrase", ["too short", "has {{ braces }} in it", "tab\there is not ok",
                                         "ünïcödé passphrase", "x" * 513])
 def test_disk_passphrases_the_role_would_refuse_are_refused(ui, passphrase):
