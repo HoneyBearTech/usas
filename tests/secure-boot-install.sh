@@ -473,12 +473,18 @@ EOF
     exit 1
   fi
   echo "the passphrase unlocks its key slot, and a wrong one doesn't"
-  if ssh_vm 'sudo grep -rlF -f - / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=run 2>/dev/null' \
-       <"$W/passphrase"; then
-    echo "ERROR: the files above hold the disk passphrase" >&2
-    exit 1
-  fi
-  echo "no file holds the passphrase"
+  # grep exits 1 when no file matches, 0 when some do (listed), and 2 when it couldn't search (ssh exits 255 when
+  # it couldn't connect): only 1 passes.
+  local found=0
+  ssh_vm 'sudo grep -rlF -f - / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=run' \
+    <"$W/passphrase" 2>"$C/passphrase-search.err" || found=$?
+  case "$found" in
+    1) echo "no file holds the passphrase" ;;
+    0) echo "ERROR: the files above hold the disk passphrase" >&2; exit 1 ;;
+    *) echo "ERROR: the search for the passphrase failed (exit status $found):" >&2
+       head -20 "$C/passphrase-search.err" >&2
+       exit 1 ;;
+  esac
 
   check_layout
 
