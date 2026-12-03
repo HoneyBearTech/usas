@@ -658,7 +658,7 @@ def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
     format and saved again as numbers; anything the role would refuse is shown so that an unchanged save is
     refused on the field."""
     configure(ui)
-    for value, shown in (({"root": "12", "home": 3}, "root 12, home 3"), ({"root": "12G"}, "root 12G"),
+    for value, shown in (({"root": "12", "home": 3}, "root 12, home 3"), ({"root": "12G"}, '{"root": "12G"}'),
                          (["root"], '["root"]'), (12, "12")):
         inventory = load_yaml(settings.inventory_file.read_text())
         inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
@@ -676,7 +676,8 @@ def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
 
 @pytest.mark.parametrize(("value", "shown"), [({"root": "10, home 4"}, '{"root": "10, home 4"}'),
                                               ({"root": "10", "var": " 6"}, '{"root": "10", "var": " 6"}'),
-                                              ("root 10, home 4", '"root 10, home 4"')])
+                                              ("root 10, home 4", '"root 10, home 4"'),
+                                              ({"root": "1\n0"}, '{"root": "1\\n0"}'), ({"": ""}, '{"": ""}')])
 def test_lvm_split_sizes_the_role_refuses_dont_turn_into_others_on_save(ui, settings, value, shown):
     """A stored value the role refuses whose field text would read as other, valid volumes (a size holding more
     sizes, a size with a space, text in the field's own syntax rather than a mapping) is shown as written, so an
@@ -686,9 +687,12 @@ def test_lvm_split_sizes_the_role_refuses_dont_turn_into_others_on_save(ui, sett
     inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
     write_private(settings.inventory_file, dump_yaml(inventory))
     assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
-    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
-    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
-    assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == value
+    # As shown (on one line, not blank), and as the browser's one-line input sends it (line breaks removed).
+    assert "\n" not in shown and "\r" not in shown and shown.strip()
+    for sent in (shown, shown.replace("\r", "").replace("\n", "")):
+        r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": sent})
+        assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, sent
+        assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == value
 
 
 @pytest.mark.parametrize(("value", "shown"), [("", '""'), ("  ", '"  "'), (None, "null"), ({}, "{}"), ([], "[]"),

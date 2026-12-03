@@ -762,21 +762,31 @@ def parse_lvm_volumes(text: str, formats: dict[str, Any]) -> dict[str, int]:
     return {name: volumes[name] for name in names if name in volumes}
 
 
+def lvm_volumes_valid(volumes: Any, formats: dict[str, Any]) -> bool:
+    """Whether roles/proxmox_vm/tasks/main.yml's check takes autoinstall_lvm_volumes as it is: a mapping of known
+    folders, root among them, each size a number or text matching the role's pattern, root at least its minimum."""
+    if not isinstance(volumes, dict) or "root" not in volumes:
+        return False
+    for name, size in volumes.items():
+        if name not in formats["provision_lvm_volumes"] or isinstance(size, bool) or not isinstance(size, int | str):
+            return False
+        if not re.match(formats["provision_lvm_size_pattern"], str(size)):
+            return False
+    return int(volumes["root"]) >= formats["provision_lvm_root_min_gb"]
+
+
 def format_lvm_volumes(volumes: Any, formats: dict[str, Any]) -> str:
-    """The volume sizes as the field shows them. A mapping is shown as field text only if that text reads back as
-    the same folders and sizes, or isn't valid at all; any other stored value (text in the field's own syntax, an
-    empty one, null, a mapping whose text would read as other volumes) is shown as written in YAML's flow form,
-    which the field refuses, so an unchanged save never turns what the role would refuse into something else."""
-    if isinstance(volumes, dict) and volumes:
+    """The volume sizes as the field shows them: as "name size, ..." text only for a mapping the role takes whose
+    text reads back as the same folders and sizes; any other stored value as written in JSON (YAML's flow form),
+    which the field refuses, so an unchanged save never turns what the role would refuse into something else (the
+    browser's one-line input drops line breaks, and an empty field means the defaults)."""
+    if lvm_volumes_valid(volumes, formats):
         text = ", ".join(f"{name} {size}" for name, size in volumes.items())
         try:
-            parsed = parse_lvm_volumes(text, formats)
+            if parse_lvm_volumes(text, formats) == {name: int(size) for name, size in volumes.items()}:
+                return text
         except Invalid:
-            return text  # refused as it is
-        if set(parsed) == set(volumes) and all(
-                isinstance(size, int | str) and not isinstance(size, bool) and str(size) == str(parsed[name])
-                for name, size in volumes.items()):
-            return text
+            pass
     return json.dumps(volumes, default=str)
 
 
