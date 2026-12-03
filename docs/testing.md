@@ -447,7 +447,9 @@ checks as the first (first boot, `first_boot.yml`, the passphrase on no file, re
 `lvm-split` unencrypted. On both, the test checks the volumes: each one's size, that it is mounted where it
 belongs as ext4 with its mount options (and without the ones it shouldn't have), swap in use on the swap
 volume and no swap file, /boot and the EFI system partition on their own partitions, the volume group's
-free space (its size less the volumes'), the physical volume on LUKS or on the partition, /tmp `1777` and
+size (the disk less the EFI system partition and /boot as the seed sizes them, less at most 64 MiB for the
+partition table and the LUKS and LVM headers) and free space (its size less the volumes'), the physical volume
+on LUKS or on the partition, /tmp `1777` and
 /var/log/audit `700` (both `root`), and /var, /var/log and /home with the same permissions as on the `lvm`
 install. `USAS_SB_CASES` picks the installs (`lvm lvm-split-luks lvm-split`) and `UBUNTU_CODENAME` the
 release the ISO is (`resolute`).

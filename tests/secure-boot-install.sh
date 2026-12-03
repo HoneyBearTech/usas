@@ -34,6 +34,7 @@ SSH_PORT=2299
 # The installer matches the network card by its MAC address (provision_nics, as tasks/main.yml builds it).
 VM_MAC=BC:24:11:00:00:99
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-1800}"
+DISK_GB=32  # each install's disk, in GiB (the role's default vm_disk_gb)
 CASES="${USAS_SB_CASES:-lvm lvm-split-luks lvm-split}"
 UBUNTU_CODENAME="${UBUNTU_CODENAME:-resolute}"
 # The installer's package mirror. Canonical's own servers have been slow or failing from the CI runners
@@ -153,10 +154,16 @@ cat >"$W/render.yml" <<EOF
         dest: "{{ seed_dir }}/{{ item }}"
         mode: "0600"
       loop: [user-data, meta-data]
-    # What the split install is checked against: the role's volumes, their sizes (its defaults) and mount options.
+    # What the split install is checked against: the role's volumes, their sizes (its defaults) and mount options,
+    # and the sizes of the partitions before the volume group's as the rendered seed gives them.
     - name: Write down the lvm-split layout's volumes
+      vars:
+        storage: "{{ (lookup('ansible.builtin.file', seed_dir ~ '/user-data') | from_yaml).autoinstall.storage }}"
+        partitions: "{{ storage.config | default([]) | selectattr('type', 'eq', 'partition') | map(attribute='size') }}"
       ansible.builtin.copy:
-        content: "{{ {'volumes': provision_lvm_volumes, 'sizes': autoinstall_lvm_volumes} | to_json }}"
+        content: >-
+          {{ {'volumes': provision_lvm_volumes, 'sizes': autoinstall_lvm_volumes,
+              'partitions': partitions | list} | to_json }}
         dest: "{{ seed_dir }}/../volumes.json"
         mode: "0600"
 EOF
@@ -324,14 +331,15 @@ print(json.dumps({
 }))
 EOF
   folder_modes | tee "$C/modes.txt"
-  python3 - "$C/volumes.json" "$C/layout.json" "$C/modes.txt" "$W/lvm/modes.txt" "$ENCRYPT" <<'EOF'
-import json, os, sys
+  python3 - "$C/volumes.json" "$C/layout.json" "$C/modes.txt" "$W/lvm/modes.txt" "$ENCRYPT" "$DISK_GB" <<'EOF'
+import json, os, re, sys
 role, got = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
 modes = dict(line.split(" ", 1) for line in open(sys.argv[3]).read().splitlines())
 lvm_modes = (dict(line.split(" ", 1) for line in open(sys.argv[4]).read().splitlines())
              if os.path.exists(sys.argv[4]) else None)
 encrypted = sys.argv[5] == "true"
-GiB = 1024 ** 3
+GiB, MiB = 1024 ** 3, 1024 ** 2
+disk = int(sys.argv[6]) * GiB
 mounts = {m["target"]: m for m in got["mounts"]}
 lvs = {lv["lv_name"]: lv for lv in got["lvs"] if lv["vg_name"] == "ubuntu-vg"}
 errors = []
@@ -369,6 +377,17 @@ for path, fstype in (("/boot", "ext4"), ("/boot/efi", "vfat")):
           f"{path}: {m}, expected a {fstype} partition")
 [vg] = [v for v in got["vgs"] if v["vg_name"] == "ubuntu-vg"]
 free, total = int(vg["vg_free"]), int(vg["vg_size"])
+# The volume group gets the disk but the EFI system partition and /boot (the seed's partitions of a fixed size, in
+# GiB as curtin reads "1G"), less the partition table and alignment, the LUKS2 header (16 MiB) and LVM's metadata
+# and extent rounding (a few MiB): at most HEADERS less.
+HEADERS = 64 * MiB
+fixed = [p for p in role["partitions"] if p != -1]
+check(len(fixed) == 2 and all(re.fullmatch(r"[1-9][0-9]*G", str(p)) for p in fixed),
+      f"the seed's partitions: {role['partitions']}, expected the EFI system partition's and /boot's sizes and -1")
+expected = disk - sum(int(str(p)[:-1]) for p in fixed if re.fullmatch(r"[1-9][0-9]*G", str(p))) * GiB
+check(expected - HEADERS <= total <= expected,
+      f"ubuntu-vg: {total} bytes, expected the {disk // GiB} GiB disk less the boot partitions' {fixed}: "
+      f"{expected - HEADERS} to {expected} bytes")
 check(free == total - sum(sizes.values()) * GiB and free > 0,
       f"ubuntu-vg: {free} bytes free of {total}, expected all but the volumes' {sum(sizes.values())} GiB")
 pvs = [p["pv_name"] for p in got["pvs"] if p["vg_name"] == "ubuntu-vg"]
@@ -404,7 +423,7 @@ install_case() {
   mkdir -p "$C/tpm"
   render_seed "$layout"
   cp "$OVMF_VARS" "$C/efivars.fd"
-  qemu-img create -q -f qcow2 "$C/disk.qcow2" 32G
+  qemu-img create -q -f qcow2 "$C/disk.qcow2" "${DISK_GB}G"
 
   step "$CASE: installing from the remastered ISO under Secure Boot (the installer powers the VM off)"
   start_vm install -serial "file:$C/serial-install.log" \
