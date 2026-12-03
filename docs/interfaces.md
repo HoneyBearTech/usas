@@ -119,7 +119,7 @@ Every server's settings are checked before anything is created or downloaded: `v
 | `vm_memory_mb`, `vm_disk_gb` | `2048`, `32` | Memory and disk size. |
 | `vm_extra_disks` | `[]` | More disks, `scsi1` and up, formatted and mounted by the baseline ([disks and placement](#disks-and-placement)). New VMs only. |
 | `vm_secure_boot` | `true` | Secure Boot: the EFI disk gets Microsoft's keys pre-enrolled (`pre-enrolled-keys=1`), so the VM boots only signed code (Ubuntu's shim, GRUB and kernel; the kernel then refuses unsigned modules). New VMs only; `false` gives an EFI disk without keys. |
-| `vm_disk_encryption` | `false` | Install the root file system on LUKS2 (the `lvm` layout's volume group), with a vTPM (`tpmstate0`, TPM 2.0) that unlocks it at boot while the Secure Boot state (PCR 7) is the one measured at the VM's first boot; the passphrase stays enrolled as the recovery key. Needs `vm_secure_boot: true` and `autoinstall_storage_layout: lvm`. New VMs only. See [security.md](security.md#secure-boot-and-disk-encryption) for what it protects and what it doesn't. |
+| `vm_disk_encryption` | `false` | Install the root file system on LUKS2 (the volume group of the `lvm` or `lvm-split` layout), with a vTPM (`tpmstate0`, TPM 2.0) that unlocks it at boot while the Secure Boot state (PCR 7) is the one measured at the VM's first boot; the passphrase stays enrolled as the recovery key. Needs `vm_secure_boot: true` and `autoinstall_storage_layout: lvm` or `lvm-split`. New VMs only. See [security.md](security.md#secure-boot-and-disk-encryption) for what it protects and what it doesn't. |
 | `vm_disk_passphrase` | `""` | The LUKS passphrase and recovery key, normally `"{{ vault_disk_passphrase }}"`: 12 to 512 printable ASCII characters, no braces. Required with `vm_disk_encryption`; hidden from all output. |
 | `vm_onboot` | `true` | Start the VM when the node boots. |
 | `vm_install_timeout` | `3600` | Seconds to wait for the installer to power off. |
@@ -138,7 +138,9 @@ Every server's settings are checked before anything is created or downloaded: `v
 | `admin_realname` | `Administrator` | The admin account's full name. |
 | `autoinstall_locale`, `autoinstall_keyboard_layout` | `en_US.UTF-8`, `us` | Locale and keyboard. |
 | `autoinstall_source_id` | `ubuntu-server` | `ubuntu-server` or `ubuntu-server-minimal`. |
-| `autoinstall_storage_layout` | `lvm` | `lvm`, `direct` or `zfs`. |
+| `autoinstall_storage_layout` | `lvm` | `lvm`, `direct`, `zfs` or `lvm-split` ([disk layouts](#disk-layouts)). New VMs only. |
+| `autoinstall_lvm_volumes` | `{root: 10, var: 6, var_log: 3, var_log_audit: 1, tmp: 2, home: 2, swap: 2}` | With `lvm-split`: the volumes and their sizes in whole GB ([disk layouts](#disk-layouts)). |
+| `autoinstall_tmp_noexec` | `true` | With `lvm-split` and a `tmp` volume: mount /tmp `noexec`. `false` for software that unpacks programs to /tmp and runs them there. |
 | `autoinstall_updates` | `security` | Updates applied during the install: `security` or `all`. |
 | `autoinstall_packages` | `[qemu-guest-agent]` | Extra packages installed by the installer (`qemu-guest-agent` is always added with `net_mode: dhcp`). |
 | `provision_manage_known_hosts` | `true` | Replace the control node's `known_hosts` entry for the new VM's IP with its fresh host key. |
@@ -387,6 +389,46 @@ How the installed system is told, per family (checked on the real images by `tes
 
 The firewall's rules aren't bound to an interface: SSH and every `firewall_allow` rule are open on every card,
 VLANs included. To allow SSH from one network only, set `firewall_ssh_sources`, and use `from` in `firewall_allow`.
+
+### Disk layouts
+
+`autoinstall_storage_layout` picks how the Ubuntu installer lays out the system disk (a cloud image comes with
+its own layout, and the setting doesn't apply to it):
+
+- `lvm` (the default): the installer's own LVM layout. The EFI system partition, /boot, and one volume group
+  `ubuntu-vg` with a single volume for / that takes all of it (`sizing-policy: all`).
+- `direct`: partitions, no LVM.
+- `zfs`: the installer's ZFS layout.
+- `lvm-split`: the EFI system partition (1 GB) and /boot (2 GB, ext4, not encrypted), then the volume group
+  `ubuntu-vg` on the rest of the disk (on LUKS2 with `vm_disk_encryption`), with one ext4 volume for each folder
+  in `autoinstall_lvm_volumes`:
+
+  | Key | Folder | Mount options | Default size (GB) |
+  | --- | --- | --- | --- |
+  | `root` | / (required, at least 5 GB) | `defaults` | 10 |
+  | `var` | /var | `nodev,nosuid` | 6 |
+  | `var_log` | /var/log | `nodev,nosuid,noexec` | 3 |
+  | `var_log_audit` | /var/log/audit | `nodev,nosuid,noexec` | 1 |
+  | `tmp` | /tmp | `nodev,nosuid,noexec` (no `noexec` with `autoinstall_tmp_noexec: false`) | 2 |
+  | `home` | /home | `nodev,nosuid` | 2 |
+  | `swap` | a swap volume | | 2 |
+
+  Each size is a whole number of GB, at least 1. A folder left out of the mapping stays on /, and without `swap`
+  the server has no swap at all (the installer's swap file is turned off too): `{root: 20}` alone is a 20 GB
+  root and nothing else. The folders keep the owners and permissions Ubuntu gives them (/tmp `1777`,
+  /var/log/audit `0700`, both `root`). The volumes may add up to at most `vm_disk_gb` minus 4 (the boot
+  partitions, the partition table and the LVM and LUKS headers); what they leave stays free in the volume group.
+  Provisioning refuses, before anything is created, a mapping with an unknown key, without `root`, with a size
+  that isn't a whole number of GB of at least 1, or that doesn't fit the disk (the message gives the sum).
+  The default needs 30 GB, so it fits the default 32 GB disk with 2 GB free. Give /var more for Docker or
+  Kubernetes, whose images and volumes live there.
+
+  To grow a volume later, from the free space in the group (`sudo vgs ubuntu-vg` shows it), on the running
+  server: `sudo lvextend --resizefs -L +5G ubuntu-vg/var` (ext4 grows while mounted). To grow the group itself,
+  make the VM's disk bigger in Proxmox, then grow the last partition and its physical volume:
+  `sudo growpart /dev/sda 3` and `sudo pvresize /dev/sda3` (with `vm_disk_encryption`, `sudo cryptsetup resize
+  dm_crypt-0` in between, and `pvresize /dev/mapper/dm_crypt-0`). Shrinking an ext4 volume needs it unmounted and
+  isn't covered here.
 
 ### Disks and placement
 

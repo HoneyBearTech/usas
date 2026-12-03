@@ -25,6 +25,20 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   and networks, on UFW and on firewalld (as `family="ipv6"` rich rules), and so do the web UI's firewall fields.
   Every source is checked before the firewall changes. On UFW, an IPv6 source on a server whose kernel has IPv6
   turned off is refused with a plain message.
+- **A disk layout with separate volumes** (`autoinstall_storage_layout: lvm-split`, the Ubuntu installer only,
+  new VMs only): the EFI system partition and an unencrypted /boot, then one LVM volume group (on LUKS2 with
+  `vm_disk_encryption`) with its own volume for /, /var, /var/log, /var/log/audit, /tmp, /home and swap, sized
+  in whole GB by `autoinstall_lvm_volumes` (by default 10, 6, 3, 1, 2, 2 and 2; a folder left out stays on /,
+  no `swap` means no swap at all) and the rest of the group left free for growing a volume later
+  (`lvextend --resizefs`, docs/interfaces.md). /tmp, /var/log and /var/log/audit are mounted
+  `nodev,nosuid,noexec` and /var and /home `nodev,nosuid`, in the spirit of the CIS benchmarks' partitioning
+  (no conformance claim; docs/security.md); `autoinstall_tmp_noexec: false` leaves /tmp without `noexec`.
+  Sizes that don't fit `vm_disk_gb`, a missing `root`, unknown names and sizes that aren't whole numbers of at
+  least 1 are refused before anything is created, and the layout's name is now checked for every layout. The
+  web UI's Defaults page has the layout, the sizes (`root 10, var 6, ...`) and the /tmp switch, and the
+  Defaults and Servers pages refuse sizes that don't fit a server's disk. `tests/secure-boot-install.sh` installs
+  the layout, encrypted and not, after the `lvm` install and checks the volumes on the running system. The
+  data disks' `mount` can't be /var/log/audit any more.
 
 ### Fixed
 
