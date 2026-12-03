@@ -12,7 +12,11 @@ alone has IPv6 settings: accept-ra only with net6_mode auto, its address and IPv
 gateway or DNS server is the unspecified address, the loopback or multicast. With disk encryption,
 the passphrase is exactly the storage layout's password and the content of the installer's key file, the
 enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII
-characters without braces. A cloud image's seed (cloud-user-data.j2 and network-config.j2) is
+characters without braces. With the lvm-split layout, for any volumes the role accepts (known folders, whole GB, root
+required and big enough, fitting vm_disk_gb), the storage description holds exactly the boot partitions, the LUKS
+step with encryption, and one volume of the given size per folder, in a fixed order, each mounted with the mount
+options the plan gives it (/tmp's noexec as autoinstall_tmp_noexec says), and nothing else; its late commands set
+/tmp's and /var/log/audit's permissions when they have volumes. A cloud image's seed (cloud-user-data.j2 and network-config.j2) is
 valid YAML with the same network, user, keys and sudo, and nothing else an input could add; for each OS family,
 as that family's cloud-init reads it (the RHEL family: auto as dhcp6, and its cards without IPv6 set to link-local
 by one first-boot command, the same for every input, that gets their MAC addresses as arguments and runs last; the
@@ -45,6 +49,10 @@ EXTRA_NIC = roles.assert_conditions(TASKS, "Check the extra network cards")
 ONE_GATEWAY = roles.assert_conditions(TASKS, "Check that exactly one network card has the default route")
 UNIQUE_MACS = roles.assert_conditions(TASKS, "Check that no two network cards share a MAC address")
 ENCRYPTION = roles.assert_conditions(TASKS, "Check the disk encryption settings")
+LAYOUT = roles.assert_conditions(TASKS, "Check the disk layout")
+SPLIT_VOLUMES = roles.assert_conditions(TASKS, "Check the lvm-split layout's volumes")
+SPLIT_FIT = roles.assert_conditions(TASKS, "Check that the lvm-split layout's volumes fit the disk")
+SPLIT_FIT_VARS = roles.assert_raw_vars(TASKS, "Check that the lvm-split layout's volumes fit the disk")
 EXTRA_NICS = roles.set_fact_expression(TASKS, "provision_extra_nics")
 EXTRA_NICS_VARS = roles.set_fact_raw_vars(TASKS, "provision_extra_nics")
 NICS = roles.set_fact_expression(TASKS, "provision_nics", last=True)
@@ -57,6 +65,13 @@ PASSPHRASE_ALPHABET = "aZ09 '\"#:-&*!%@`|>\\{}[],?\n\t\r\x00\x7f\u00e9"
 # Every character the role accepts: printable ASCII but the braces.
 PASSPHRASE_PRINTABLE = "".join(c for c in map(chr, range(0x20, 0x7F)) if c not in "{}")
 ENROLL_SCRIPTS = set()
+LAYOUTS = PATTERNS["provision_storage_layouts"]
+VOLUMES = list(PATTERNS["provision_lvm_volumes"])
+# The plan's mount points and options for each lvm-split volume (/tmp's noexec follows autoinstall_tmp_noexec).
+MOUNTS = {"root": ("/", ""), "var": ("/var", "nodev,nosuid"), "var_log": ("/var/log", "nodev,nosuid,noexec"),
+          "var_log_audit": ("/var/log/audit", "nodev,nosuid,noexec"), "tmp": ("/tmp", "nodev,nosuid,noexec"),
+          "home": ("/home", "nodev,nosuid"), "swap": ("", "")}
+TRUE_VALUES = (True, "true", "yes")
 NIC_SCRIPTS = set()
 FAMILIES = ("ubuntu", "debian", "rhel")
 
@@ -119,14 +134,107 @@ def encryption(fdp, values):
                    "vm_secure_boot": fdp.ConsumeIntInRange(0, 9) > 0})
     if not values["vm_disk_encryption"]:
         return True
-    if fdp.ConsumeIntInRange(0, 9) > 0:
-        values["autoinstall_storage_layout"] = "lvm"
+    if fdp.ConsumeIntInRange(0, 9) < 9:  # lvm-split for inputs that run out of bytes
+        values["autoinstall_storage_layout"] = fdp.PickValueInList(["lvm-split", "lvm"])
     if not (roles.accepted(ENCRYPTION, {**PATTERNS, **values})
             and roles.matches(PATTERNS["provision_disk_passphrase_pattern"], values["vm_disk_passphrase"])):
         return False
     secret = values["vm_disk_passphrase"]
     assert 12 <= len(secret) <= 512 and all(" " <= c <= "~" and c not in "{}" for c in secret), secret
     return True
+
+
+def volume_size(fdp):
+    """Mostly whole numbers of GB (as ints or strings), sometimes ones the role must refuse. Inputs that run out of
+    bytes get valid sizes, so the layout is reached often."""
+    choice = fdp.ConsumeIntInRange(0, 11)
+    if choice == 10:
+        return roles.from_alphabet(fdp, "0123456789G. -\n", 5)
+    if choice == 11:
+        return fdp.PickValueInList([True, False, None, 1.5, 2.0, -1, [], {}])
+    value = fdp.ConsumeIntInRange(0, 30) if choice == 9 else fdp.ConsumeIntInRange(1, 8)
+    return str(value) if fdp.ConsumeBool() else value
+
+
+def disk_layout(fdp, values):
+    """Fills in the lvm-split layout's values (whatever the layout), now and then switching an unencrypted server to
+    lvm-split; returns False if the role would refuse them. Inputs that run out of bytes keep their layout and get
+    valid volumes."""
+    if not values["vm_disk_encryption"] and fdp.ConsumeIntInRange(0, 3) == 3:
+        values["autoinstall_storage_layout"] = "lvm-split"
+    if fdp.ConsumeIntInRange(0, 15) == 15:
+        volumes = fdp.PickValueInList(["root 10", ["root"], None, 10])
+    else:
+        volumes = {name: volume_size(fdp) for name in VOLUMES if name == "root" or fdp.ConsumeIntInRange(0, 3) < 3}
+        choice = fdp.ConsumeIntInRange(0, 9)
+        if choice == 9:
+            del volumes["root"]
+        elif choice < 7:
+            volumes["root"] = fdp.ConsumeIntInRange(5, 20) if choice else 5
+        if fdp.ConsumeIntInRange(0, 9) == 9:
+            volumes[roles.from_alphabet(fdp, "rotvalg_", 8)] = volume_size(fdp)
+    values.update({
+        "autoinstall_lvm_volumes": volumes,
+        "autoinstall_tmp_noexec": fdp.PickValueInList([*TRUE_VALUES, False, "false", "no"]),
+        "vm_disk_gb": number(fdp, 8, 64) if fdp.ConsumeIntInRange(0, 3) == 3 else fdp.ConsumeIntInRange(64, 200),
+    })
+    context = {**PATTERNS, **values}
+    if not roles.accepted(LAYOUT, context):
+        return False
+    assert values["autoinstall_storage_layout"] in ("lvm", "lvm-split", "direct", "zfs"), values
+    if values["autoinstall_storage_layout"] != "lvm-split":
+        return True
+    if not roles.accepted(SPLIT_VOLUMES, context):
+        return False
+    context.update(roles.render(SPLIT_FIT_VARS, context))
+    if not roles.accepted(SPLIT_FIT, context):
+        return False
+    # What the checks accept: known folders, root among them, whole numbers of GB (root at least 5) that fit the disk
+    # with 4 GB to spare for the boot partitions and headers.
+    assert isinstance(volumes, dict) and "root" in volumes and set(volumes) <= set(VOLUMES), volumes
+    for size in volumes.values():
+        assert not isinstance(size, bool) and re.fullmatch(r"[1-9][0-9]*", str(size)), volumes
+    assert int(volumes["root"]) >= 5, volumes
+    assert sum(int(size) for size in volumes.values()) + 4 <= int(values["vm_disk_gb"]), values
+    return True
+
+
+def split_storage(values):
+    """The lvm-split layout's storage description, as the plan has it."""
+    volumes = values["autoinstall_lvm_volumes"]
+    actions = [
+        {"type": "disk", "id": "disk-0", "match": {"size": "largest"}, "ptable": "gpt", "wipe": "superblock-recursive",
+         "preserve": False, "grub_device": False},
+        {"type": "partition", "id": "partition-0", "device": "disk-0", "number": 1, "size": "1G", "flag": "boot",
+         "grub_device": True, "wipe": "superblock", "preserve": False},
+        {"type": "format", "id": "format-efi", "volume": "partition-0", "fstype": "fat32", "preserve": False},
+        {"type": "partition", "id": "partition-1", "device": "disk-0", "number": 2, "size": "2G", "wipe": "superblock",
+         "preserve": False},
+        {"type": "format", "id": "format-boot", "volume": "partition-1", "fstype": "ext4", "preserve": False},
+        {"type": "partition", "id": "partition-2", "device": "disk-0", "number": 3, "size": -1, "wipe": "superblock",
+         "preserve": False},
+    ]
+    if values["vm_disk_encryption"]:
+        actions.append({"type": "dm_crypt", "id": "dm_crypt-0", "volume": "partition-2",
+                        "key": values["vm_disk_passphrase"], "preserve": False})
+    actions.append({"type": "lvm_volgroup", "id": "lvm_volgroup-0", "name": "ubuntu-vg",
+                    "devices": ["dm_crypt-0" if values["vm_disk_encryption"] else "partition-2"], "preserve": False})
+    mounts = []
+    for name, (path, options) in MOUNTS.items():
+        if name not in volumes:
+            continue
+        actions += [{"type": "lvm_partition", "id": f"lv-{name}", "volgroup": "lvm_volgroup-0", "name": name,
+                     "size": f"{int(volumes[name])}G", "wipe": "superblock", "preserve": False},
+                    {"type": "format", "id": f"format-{name}", "volume": f"lv-{name}",
+                     "fstype": "swap" if name == "swap" else "ext4", "preserve": False}]
+        if name == "tmp" and values["autoinstall_tmp_noexec"] not in TRUE_VALUES:
+            options = "nodev,nosuid"
+        mounts.append({"type": "mount", "id": f"mount-{name}", "device": f"format-{name}", "path": path}
+                      | ({"options": options} if options else {}))
+        if name == "root":
+            mounts += [{"type": "mount", "id": "mount-boot", "device": "format-boot", "path": "/boot"},
+                       {"type": "mount", "id": "mount-efi", "device": "format-efi", "path": "/boot/efi"}]
+    return {"config": actions + mounts, "swap": {"size": 0}}
 
 
 def proxmox_options(nic, setting):
@@ -246,7 +354,7 @@ def one_input(data):
         "autoinstall_keyboard_layout": roles.text(fdp),
         "autoinstall_source_id": roles.text(fdp),
         "net_search": roles.text_list(fdp),
-        "autoinstall_storage_layout": fdp.PickValueInList(["lvm", "direct", "zfs"]) if fdp.ConsumeBool() else roles.text(fdp),
+        "autoinstall_storage_layout": fdp.PickValueInList(LAYOUTS) if fdp.ConsumeIntInRange(0, 5) else roles.text(fdp),
         "admin_realname": roles.text(fdp, 60),
         "provision_password_hash": roles.text(fdp, 120),
         "provision_ssh_keys": roles.text_list(fdp, 3, 80),
@@ -259,12 +367,15 @@ def one_input(data):
         "net_gateway": roles.ipv4(fdp),
         "net_prefix": fdp.ConsumeIntInRange(1, 32),
         "pve_vmid": fdp.ConsumeIntInRange(100, 999999999),
+        # This seed is the Ubuntu installer's (the encryption check reads it).
+        "vm_install_method": "autoinstall",
         # The values the required-variables check also looks at.
         "pve_api_host": "pve", "pve_api_token_id": "t", "pve_api_token_secret": "s", "pve_node": "pve",
         "github_user": "u", "admin_extra_ssh_keys": [], "admin_password": "p",
     }
-    # The role refuses anything else before rendering (roles/proxmox_vm/tasks/main.yml).
-    if not network(fdp, values) or not encryption(fdp, values):
+    # The role refuses anything else before rendering (roles/proxmox_vm/tasks/main.yml). The encryption values come
+    # first: inputs the network checks accept have mostly run out of bytes by their end.
+    if not encryption(fdp, values) or not network(fdp, values) or not disk_layout(fdp, values):
         return
     encrypt, secret = values["vm_disk_encryption"], values["vm_disk_passphrase"]
     user, nics = values["admin_user"], values["provision_nics"]
@@ -276,7 +387,7 @@ def one_input(data):
         proxmox_options(nic, nic["proxmox"])
     assert nics[0]["mac"].startswith("BC:24:11:") or nics[0]["mac"] == values["net_mac"].upper()
 
-    doc = yaml.safe_load(USER_DATA.render(values))
+    doc = yaml.safe_load(USER_DATA.render({**values, "provision_lvm_volumes": PATTERNS["provision_lvm_volumes"]}))
     assert sorted(doc) == (["autoinstall", "write_files"] if encrypt else ["autoinstall"]), doc
     ai = doc["autoinstall"]
     assert ai["locale"] == values["autoinstall_locale"]
@@ -303,12 +414,16 @@ def one_input(data):
         v6 = [a for a in eth.get("addresses", []) if ":" in a]
         assert v6 == ([f"{values['net6_address']}/{values['net6_prefix']}"]
                       if name == "primary" and values["net6_mode"] == "static" else []), (name, eth)
-    layout = {"name": values["autoinstall_storage_layout"]}
-    if values["autoinstall_storage_layout"] == "lvm":
-        layout["sizing-policy"] = "all"
-    if encrypt:
-        layout["password"] = secret
-    assert ai["storage"] == {"layout": layout}
+    split = values["autoinstall_storage_layout"] == "lvm-split"
+    if split:
+        assert ai["storage"] == split_storage(values), ai["storage"]
+    else:
+        layout = {"name": values["autoinstall_storage_layout"]}
+        if values["autoinstall_storage_layout"] == "lvm":
+            layout["sizing-policy"] = "all"
+        if encrypt:
+            layout["password"] = secret
+        assert ai["storage"] == {"layout": layout}
     assert ai["identity"] == {"hostname": host, "realname": values["admin_realname"], "username": user,
                               "password": values["provision_password_hash"]}
     assert ai["ssh"] == {"install-server": True, "allow-pw": False, "authorized-keys": values["provision_ssh_keys"]}
@@ -324,7 +439,11 @@ def one_input(data):
     first, second, *rest = ai["late-commands"]
     assert shlex.split(first) == ["echo", f"{user} ALL=(ALL:ALL) NOPASSWD: ALL", ">", sudoers], first
     assert shlex.split(second) == ["chmod", "0440", sudoers], second
-    assert rest == (["curtin in-target -- sh /run/usas/enroll-tpm2.sh", "rm -rf /run/usas"] if encrypt else []), rest
+    volumes = values["autoinstall_lvm_volumes"] if split else {}
+    permissions = (["chmod 1777 /target/tmp"] if "tmp" in volumes else []) + (
+        ["chmod 0700 /target/var/log/audit"] if "var_log_audit" in volumes else [])
+    assert rest == permissions + (["curtin in-target -- sh /run/usas/enroll-tpm2.sh", "rm -rf /run/usas"]
+                                  if encrypt else []), rest
     if encrypt:
         key_file, script = doc["write_files"]
         assert key_file == {"path": "/run/usas/disk-key", "permissions": "0600", "content": secret}
