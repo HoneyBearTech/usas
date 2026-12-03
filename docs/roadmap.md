@@ -105,6 +105,14 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
 - Done: a tested list of collection versions. `requirements.yml` pins each Ansible collection to the exact version
   CI tests, a test keeps it that way, and Renovate proposes each new version as its own pull request
   ([dependencies.md](dependencies.md)).
+- Done: Renovate's patch, minor and digest updates merge by themselves once every required check passes;
+  majors, and a re-pushed release tag of an Action or a CI tool image, wait for the maintainer
+  ([dependencies.md](dependencies.md)).
+- Done: a pull request that only replaces base images of the test images runs just the changed systems'
+  integration jobs ([testing.md](testing.md)). If a supported system is added or removed, update
+  `tests/ci-changes.sh` too (its test fails until then).
+- Find out why the Kubernetes upgrade test sometimes finds no server that stops kube-vip until another holds the
+  API's address (seen once on #241, unrelated to its change), and fix it if it comes back.
 - Checking the collections' downloads against recorded checksums, which `ansible-galaxy` can't do itself.
 
 **Security and project health**

@@ -4,6 +4,75 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-03: test-image updates run only the changed systems' tests
+
+Job `ci-image-tests`, [#251](https://github.com/HoneyBearTech/usas/pull/251).
+
+**Decision:** a pull request that only replaces base images of the test images in place runs only the integration
+jobs of the systems it changes; everything else runs everything, as before. The maintainer asked why Renovate's
+test-image updates ran every check, and chose this when offered.
+
+- **Why:** each such update changes one system's base image, yet ran about 30 jobs; with `main` requiring
+  up-to-date branches, several open updates meant hours of queued runs on the free runners.
+- **Only in-place replacements narrow:** every changed line of `tests/images/ubuntu-target/Dockerfile` must be a
+  system's `FROM … AS <system>` line replaced line for line by the same system's (the mock Proxmox node's FROM lines
+  likewise, same stage). Anything the script doesn't recognise runs everything.
+- **Ubuntu 26.04 still runs everything:** the playbooks job, its own updates job and the Kubernetes test's git
+  server all build on it; narrowing those further wasn't worth the complexity.
+- **Fails closed:** if the changes can't be read, the changes job fails and so does the required check.
+- **The workflow change** was made under a one-off exception the maintainer added to the team's rules for this job.
+- **Safety net:** every push to `main` runs everything, so an image problem a narrowed run missed shows there.
+
+**Review findings acted on:** the plan review asked for the summary check to stay strict per suite, for guards
+against empty system lists, for the task-coverage job to follow the playbooks job, and for more test cases (including
+a real git repository); two reviews found that a failed `git diff` made the script skip every suite and still pass;
+the security review found that moving a system's FROM line (which splits another stage) still narrowed the run, so
+only in-place, line-for-line replacements now count; QA found two more rows of `docs/testing.md` out of date.
+
+**Review findings declined:**
+- Running only the affected jobs for an Ubuntu 26.04 change: possible, but more rules for a rare update.
+- A pull request could edit the script or workflow to skip its own tests: true before this change too; such a pull
+  request is reviewed, Renovate's can't touch them, and `main` runs everything.
+
+## 2026-12-03: Renovate's updates merge by themselves, except majors
+
+Job `renovate-automerge`, [#250](https://github.com/HoneyBearTech/usas/pull/250).
+
+**Decision:** every Renovate patch, minor and digest update merges by itself once every required check passes; major
+updates wait for the maintainer. The maintainer asked for Renovate's pull requests to need no review and to merge by
+themselves, and chose to keep the majors.
+
+- **Why:** image digest updates (seven were open, all approved) went stale every time `main` moved, because `main`
+  must be up to date before a merge, and each one needed the maintainer again. The branch rule already needs no
+  approving review, so only `renovate.json` held them back.
+- **One broad rule** (patch, minor, digest, pinning a digest) replaces the per-source list, so a new source can't be
+  missed by accident; Renovate's last matching rule wins, so the holds after it still apply.
+- **The 3-day wait only where the source gives a release date** (pip, npm, Actions, Galaxy). Images and the CI
+  interpreter versions get none: Renovate holds an update whose age it must check but can't read, forever. A local
+  lookup showed the Docker digests carry no date.
+- **Two digest exceptions wait:** a digest-only update of an Action or of a CI tool image. Both are pinned to an
+  exact release tag, so a new digest means the tag was re-pushed to other code, the pattern of past supply-chain
+  attacks. The test and base images use moving tags (`26.04`, `3.14-slim`), whose digests change with every rebuild.
+- **Accepted trade-offs** (documented in `docs/dependencies.md`): no person looks before an automatic update reaches
+  `main`; the release workflow never runs on these pull requests, and the real-VM tests only when the change touches
+  them (and weekly); images merge the day they're published; a CI `python-version` minor (below 3.15) merges if the
+  checks pass; Ansible collection minors and patches merge without a changelog read; a lock-file update can bring
+  along a transitive major, as before.
+- **Not changed:** branch rules, workflows, CODEOWNERS (the maintainer is still asked to review; it isn't required).
+
+**Review findings acted on:** the plan review found the 3-day wait would have held the CI `python-version` updates
+forever, and asked for one broad rule and a wider check; the security reviews asked for the CI tool images' digest
+updates to wait (as the Actions' do), for the assurance case's npm "two weeks old" and dependency claims to match,
+and for CONTRIBUTING.md to mark CodeQL, dependency review and the image smoke test as required; the code audit found
+the docs understated when the real-VM tests run and overstated when the playbook tests run.
+
+**Review findings declined:**
+- Hold back images, CI interpreter versions or Ansible collections, or add a wait for images: the maintainer chose
+  that only majors wait, and a wait on a source with no release date would stop those updates entirely.
+- `rebaseWhen: conflicted`, so waiting majors don't re-run CI on every change to `main`: unchanged behaviour, and
+  `main` requires up-to-date branches anyway.
+- A check that diffs the lock files for transitive majors: there was none under Dependabot either; documented.
+
 ## 2026-12-03: no IPv4 on an extra card with mode none on AlmaLinux 10
 
 Job `alma10-extra-nic-ipv4`, [#240](https://github.com/HoneyBearTech/usas/pull/240).
