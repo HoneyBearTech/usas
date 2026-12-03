@@ -33,11 +33,12 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   (`lvextend --resizefs`, docs/interfaces.md). /tmp, /var/log and /var/log/audit are mounted
   `nodev,nosuid,noexec` and /var and /home `nodev,nosuid`, in the spirit of the CIS benchmarks' partitioning
   (no conformance claim; docs/security.md); `autoinstall_tmp_noexec: false` leaves /tmp without `noexec`.
-  Sizes that don't fit `vm_disk_gb`, a missing `root`, unknown names and sizes that aren't whole numbers of at
-  least 1 are refused before anything is created, and the layout's name is now checked for every layout. The
-  web UI's Defaults page has the layout, the sizes (`root 10, var 6, ...`) and the /tmp switch, and the
-  Defaults and Servers pages refuse sizes that don't fit a server's disk. `tests/secure-boot-install.sh` installs
-  the layout, encrypted and not, after the `lvm` install and checks the volumes on the running system. The
+  Sizes that don't fit `vm_disk_gb`, a missing `root`, unknown names, sizes that aren't whole numbers of at least 1
+  and an `autoinstall_tmp_noexec` other than `true`, `false`, `yes`, `no`, `on`, `off`, `1` or `0` (a typo would
+  otherwise turn `noexec` off) are refused before anything is created, and the layout's name is now checked for
+  every layout. The web UI's Defaults page has the layout, the sizes (`root 10, var 6, ...`) and the /tmp switch,
+  and the Defaults and Servers pages refuse sizes that don't fit a server's disk. `tests/secure-boot-install.sh`
+  installs the layout, encrypted and not, after the `lvm` install and checks the volumes on the running system. The
   data disks' `mount` can't be /var/log/audit any more.
 
 ### Fixed

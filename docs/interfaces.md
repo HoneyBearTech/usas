@@ -140,7 +140,7 @@ Every server's settings are checked before anything is created or downloaded: `v
 | `autoinstall_source_id` | `ubuntu-server` | `ubuntu-server` or `ubuntu-server-minimal`. |
 | `autoinstall_storage_layout` | `lvm` | `lvm`, `direct`, `zfs` or `lvm-split` ([disk layouts](#disk-layouts)). New VMs only. |
 | `autoinstall_lvm_volumes` | `{root: 10, var: 6, var_log: 3, var_log_audit: 1, tmp: 2, home: 2, swap: 2}` | With `lvm-split`: the volumes and their sizes in whole GB ([disk layouts](#disk-layouts)). |
-| `autoinstall_tmp_noexec` | `true` | With `lvm-split` and a `tmp` volume: mount /tmp `noexec`. `false` for software that unpacks programs to /tmp and runs them there. |
+| `autoinstall_tmp_noexec` | `true` | With `lvm-split` and a `tmp` volume: mount /tmp `noexec`. `false` for software that unpacks programs to /tmp and runs them there. `true` or `false`, or one of `yes`, `no`, `on`, `off`, `1`, `0` (any case); anything else is refused before the VM is created. |
 | `autoinstall_updates` | `security` | Updates applied during the install: `security` or `all`. |
 | `autoinstall_packages` | `[qemu-guest-agent]` | Extra packages installed by the installer (`qemu-guest-agent` is always added with `net_mode: dhcp`). |
 | `provision_manage_known_hosts` | `true` | Replace the control node's `known_hosts` entry for the new VM's IP with its fresh host key. |

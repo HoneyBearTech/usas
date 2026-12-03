@@ -51,6 +51,7 @@ UNIQUE_MACS = roles.assert_conditions(TASKS, "Check that no two network cards sh
 ENCRYPTION = roles.assert_conditions(TASKS, "Check the disk encryption settings")
 LAYOUT = roles.assert_conditions(TASKS, "Check the disk layout")
 SPLIT_VOLUMES = roles.assert_conditions(TASKS, "Check the lvm-split layout's volumes")
+SPLIT_TMP = roles.assert_conditions(TASKS, "Check the lvm-split layout's /tmp setting")
 SPLIT_FIT = roles.assert_conditions(TASKS, "Check that the lvm-split layout's volumes fit the disk")
 SPLIT_FIT_VARS = roles.assert_raw_vars(TASKS, "Check that the lvm-split layout's volumes fit the disk")
 EXTRA_NICS = roles.set_fact_expression(TASKS, "provision_extra_nics")
@@ -71,7 +72,21 @@ VOLUMES = list(PATTERNS["provision_lvm_volumes"])
 MOUNTS = {"root": ("/", ""), "var": ("/var", "nodev,nosuid"), "var_log": ("/var/log", "nodev,nosuid,noexec"),
           "var_log_audit": ("/var/log/audit", "nodev,nosuid,noexec"), "tmp": ("/tmp", "nodev,nosuid,noexec"),
           "home": ("/home", "nodev,nosuid"), "swap": ("", "")}
-TRUE_VALUES = (True, "true", "yes")
+# The words Ansible's bool filter knows (ansible.plugins.filter.core.to_bool: text in any case, numbers and true or
+# false as text); it reads anything else as false, or as true if it equals 1.
+BOOL_TRUE_WORDS = ("true", "yes", "on", "1")
+BOOL_FALSE_WORDS = ("false", "no", "off", "0")
+# Values for autoinstall_tmp_noexec: the first is what inputs that run out of bytes get.
+NOEXEC_VALUES = [True, False, "true", "False", "YES", "no", "On", "off", 1, 0, "1", "0",
+                 "ture", "y", "t", "", "nope", 2, 1.5, None, ["true"], {"a": 1}]
+
+
+def ansible_bool(value):
+    """value | bool, as Ansible's bool filter reads it."""
+    word = str(value).lower() if isinstance(value, str | int) else value
+    if word in BOOL_TRUE_WORDS or word in BOOL_FALSE_WORDS:
+        return word in BOOL_TRUE_WORDS
+    return word == 1
 NIC_SCRIPTS = set()
 FAMILIES = ("ubuntu", "debian", "rhel")
 
@@ -175,7 +190,7 @@ def disk_layout(fdp, values):
             volumes[roles.from_alphabet(fdp, "rotvalg_", 8)] = volume_size(fdp)
     values.update({
         "autoinstall_lvm_volumes": volumes,
-        "autoinstall_tmp_noexec": fdp.PickValueInList([*TRUE_VALUES, False, "false", "no"]),
+        "autoinstall_tmp_noexec": fdp.PickValueInList(NOEXEC_VALUES),
         "vm_disk_gb": number(fdp, 8, 64) if fdp.ConsumeIntInRange(0, 3) == 3 else fdp.ConsumeIntInRange(64, 200),
     })
     context = {**PATTERNS, **values}
@@ -184,7 +199,7 @@ def disk_layout(fdp, values):
     assert values["autoinstall_storage_layout"] in ("lvm", "lvm-split", "direct", "zfs"), values
     if values["autoinstall_storage_layout"] != "lvm-split":
         return True
-    if not roles.accepted(SPLIT_VOLUMES, context):
+    if not roles.accepted(SPLIT_VOLUMES, context) or not roles.accepted(SPLIT_TMP, context):
         return False
     context.update(roles.render(SPLIT_FIT_VARS, context))
     if not roles.accepted(SPLIT_FIT, context):
@@ -196,6 +211,11 @@ def disk_layout(fdp, values):
         assert not isinstance(size, bool) and re.fullmatch(r"[1-9][0-9]*", str(size)), volumes
     assert int(volumes["root"]) >= 5, volumes
     assert sum(int(size) for size in volumes.values()) + 4 <= int(values["vm_disk_gb"]), values
+    # The /tmp switch is true or false, or a word the bool filter reads one way only, and it reads it that way.
+    noexec = values["autoinstall_tmp_noexec"]
+    word = str(noexec).lower()
+    assert word in BOOL_TRUE_WORDS + BOOL_FALSE_WORDS, noexec
+    assert ansible_bool(noexec) == (word in BOOL_TRUE_WORDS), noexec
     return True
 
 
@@ -227,7 +247,7 @@ def split_storage(values):
                      "size": f"{int(volumes[name])}G", "wipe": "superblock", "preserve": False},
                     {"type": "format", "id": f"format-{name}", "volume": f"lv-{name}",
                      "fstype": "swap" if name == "swap" else "ext4", "preserve": False}]
-        if name == "tmp" and values["autoinstall_tmp_noexec"] not in TRUE_VALUES:
+        if name == "tmp" and not ansible_bool(values["autoinstall_tmp_noexec"]):
             options = "nodev,nosuid"
         mounts.append({"type": "mount", "id": f"mount-{name}", "device": f"format-{name}", "path": path}
                       | ({"options": options} if options else {}))

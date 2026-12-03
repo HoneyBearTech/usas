@@ -57,6 +57,8 @@ provision_lvm_volumes:
 provision_lvm_size_pattern: '^[1-9][0-9]{0,4}\Z'
 provision_lvm_root_min_gb: 5
 provision_lvm_reserved_gb: 4
+# What a switch read with | bool may be besides true and false: words the filter reads one way only (any case).
+provision_bool_words: ["true", "false", "yes", "no", "on", "off", "1", "0"]
 # Files in which Ubuntu's installer keeps its configuration on the installed system (root-only).
 provision_installer_config_copies:
   - /var/log/installer/autoinstall-user-data

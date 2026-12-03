@@ -231,6 +231,17 @@
     quiet: true
   when: vm_install_method == 'autoinstall' and autoinstall_storage_layout == 'lvm-split'
 
+# The template reads it with | bool, which takes any text it doesn't know as false: a typo would silently drop noexec.
+- name: Check the lvm-split layout's /tmp setting
+  ansible.builtin.assert:
+    that:
+      - autoinstall_tmp_noexec is boolean or (autoinstall_tmp_noexec | string | lower) in provision_bool_words
+    fail_msg: >-
+      {{ inventory_hostname }}: autoinstall_tmp_noexec must be true or false (or {{ provision_bool_words | join(', ') }}
+      in any case), not {{ autoinstall_tmp_noexec | to_json }}.
+    quiet: true
+  when: vm_install_method == 'autoinstall' and autoinstall_storage_layout == 'lvm-split'
+
 # The EFI system partition and /boot take 3 GB; the rest of provision_lvm_reserved_gb leaves room for the partition
 # table and the LUKS and LVM headers. What the volumes don't take stays free in the volume group.
 - name: Check that the lvm-split layout's volumes fit the disk

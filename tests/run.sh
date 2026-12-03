@@ -453,6 +453,11 @@ for bad in '{"var": 6}' '{"root": 10, "opt": 2}' '{"root": 10, "var": 0}' '{"roo
   play_fails 'autoinstall_lvm_volumes must map some of root, var, var_log, var_log_audit, tmp, home, swap' \
     playbooks/provision-vms.yml --limit srv-split -e "{\"autoinstall_lvm_volumes\": $bad}"
 done
+# A switch the template reads with | bool: only true, false and words that filter reads one way only.
+for bad in '"ture"' '"nope"' '2' 'null' '["true"]'; do
+  play_fails 'autoinstall_tmp_noexec must be true or false' \
+    playbooks/provision-vms.yml --limit srv-split -e "{\"autoinstall_tmp_noexec\": $bad}"
+done
 play_fails 'autoinstall_lvm_volumes add up to 26 GB, and with the 4 GB the boot partitions and headers take, that.s 30 GB: more than vm_disk_gb (29)' \
   playbooks/provision-vms.yml --limit srv-split -e vm_disk_gb=29
 play_fails 'add up to 20 GB' playbooks/provision-vms.yml --limit srv-split-root -e vm_disk_gb=23
