@@ -121,8 +121,9 @@ autoinstall_source_id: ubuntu-server   # or ubuntu-server-minimal
 autoinstall_storage_layout: lvm
 # With lvm-split: the size of each volume in whole GB. root (/, at least 5) is required; var (/var), var_log
 # (/var/log), var_log_audit (/var/log/audit), tmp (/tmp), home (/home) and swap (a swap volume) are optional, each
-# at least 1. A folder left out stays on /, and without swap there's no swap at all. Besides the volumes, the disk
-# holds the EFI system partition and /boot (3 GB) and needs a little room for the partition table and LVM (and
+# at least 1. A folder left out lives on the nearest folder above it that has a volume (/ at the latest: with
+# {root: 10, var: 6}, /var/log uses /var's space), and without swap there's no swap at all. Besides the volumes, the
+# disk holds the EFI system partition and /boot (3 GB) and needs a little room for the partition table and LVM (and
 # LUKS) headers, so together they may take at most vm_disk_gb minus 4; what they don't take stays free in the
 # volume group, for growing a volume later (docs/interfaces.md). /var, /home: nodev,nosuid; /var/log,
 # /var/log/audit and /tmp: nodev,nosuid,noexec. Give /var more for Docker or Kubernetes (images, volumes).
