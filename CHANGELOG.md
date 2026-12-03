@@ -33,8 +33,12 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   no IPv4 settings, which NetworkManager takes as DHCP. The first boot now turns IPv4 off on every extra card
   with `mode: none` on the RHEL family; the card stays up, without an address. The same first-boot command, which
   also sets the cards without IPv6 to link-local, now finds each card's settings by its MAC address even when
-  the card isn't connected, and fails visibly (cloud-init reports an error for that boot) instead of silently
-  when it can't. `tests/cloud-image-boot.sh` now boots every image with such a card, on a network with DHCP.
+  the card isn't connected, and fails visibly instead of silently when it can't: cloud-init records an error
+  for that boot, and **provisioning now stops with a message when cloud-init reports an error on a cloud image's
+  first boot** (or left no report of it, `/var/lib/cloud/data/result.json`), naming the errors and the log that
+  names the card (`/var/log/cloud-init-output.log`). The VM is left as it is, and a rerun skips it: fix it by
+  hand, or delete it and run again. `tests/cloud-image-boot.sh` now boots every image with such a card, on a
+  network with DHCP, and checks that the first boot leaves no cloud-init errors.
   New VMs only: a VM created before keeps the address until it is changed by hand. On it, find the card's
   connection (`nmcli -f NAME,DEVICE connection show`), then run
   `sudo nmcli connection modify "<connection>" ipv4.method disabled` and

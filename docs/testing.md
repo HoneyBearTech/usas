@@ -111,7 +111,12 @@ run; your own `~/.ssh` is never touched. The steps:
    address), and that no seed is left. `srv-cloud-rocky` (Rocky Linux 9; the RHEL family's seed is the same
    for each release) has two extra cards, one with `mode: none` and one static: its seed's first-boot command,
    after the touch that disables cloud-init, gets `net0`'s and the static card's MAC addresses, then `no-ipv4`
-   and the `none` card's, and its `network-config` gives the `none` card neither DHCP nor an address.
+   and the `none` card's, and its `network-config` gives the `none` card neither DHCP nor an address. The
+   server container stands in for the new VMs, so cloud-init's report of the first boot
+   (`/var/lib/cloud/data/result.json`) is written into it by hand: with none or an empty one, provisioning stops
+   (VMs 4075 and 4076 for `srv-cloud`); with no errors, `srv-cloud` is provisioned; with an error,
+   `srv-cloud-rocky`'s provisioning stops with a message that lists it and names `cloud-init-output.log`, and a
+   rerun skips the VM.
    **Extra disks and placement** for `srv-disks` (two disks, one `xfs` on the NFS storage, in `k8s_lab_agents`):
    `tests/verify-disks.yml` checks that the create call has only `scsi0` and the agent's tag, and that both disks
    were added, with their serials, in the one config update that detached the installer's CD-ROMs; the mock
@@ -446,7 +451,8 @@ announcements would give it addresses), and the seed on a SCSI CD-ROM (`scsi30`)
   static address and one IPv4 default route, through `net0`, and no IPv6 address but the link-local one and no
   IPv6 default route, though QEMU's network announces a prefix (`fec0::/64`, router `fe80::2`); the second card
   is up with no IPv4 address of any kind and no IPv6 address but the link-local one, checked once it has had
-  20 seconds with a usable link-local address;
+  20 seconds with a usable link-local address; and cloud-init's `result.json` lists no errors, as provisioning
+  requires;
 - before the baseline, the test waits until Ansible can log in (up to 12 tries, 10 seconds apart), and when it had
   to retry it prints the end of the SSH server's log;
 - the baseline runs twice, the second run changing nothing, and `tests/verify-baseline.yml` passes (it also
@@ -457,7 +463,8 @@ announcements would give it addresses), and the seed on a SCSI CD-ROM (`scsi30`)
   no baseline): with `net6_mode: auto` the VM has an address from the announcements and a default route through
   `fe80::2`; with `static` (`fec0::20/64`, gateway `fec0::2`) it has that address only and one default route,
   through `fec0::2`. Each check waits until no address is tentative (duplicate address detection) or dadfailed,
-  and fails if one still is after a minute. The second card is checked on both boots as above.
+  and fails if one still is after a minute. The second card and `result.json` are checked on both boots as
+  above.
 
 `.github/workflows/cloud-images.yml` runs it for every release with a cloud image, one job each, weekly
 (vendors move and replace images, and each distribution's updates change what the baseline meets), by hand, and
