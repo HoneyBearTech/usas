@@ -219,7 +219,7 @@
       ]
     },
     {
-      "description": "Every patch, minor and digest update (also pinning a digest), from any source, merges by itself (squash, once every required check passes), except an action's digest update (below). Majors and updates without a version level never match",
+      "description": "Every patch, minor and digest update (also pinning a digest), from any source, merges by itself (squash, once every required check passes), except a digest update of an action or of a tool image run in the workflows (below). Majors and updates without a version level never match",
       "matchUpdateTypes": [
         "minor",
         "patch",
@@ -263,6 +263,19 @@
       ],
       "matchDepTypes": [
         "action"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "A digest update of a tool image run in the workflows means its exact release tag was moved to other content: so it waits for the maintainer, like an action's",
+      "matchFileNames": [
+        ".github/workflows/**"
+      ],
+      "matchDatasources": [
+        "docker"
       ],
       "matchUpdateTypes": [
         "digest"
