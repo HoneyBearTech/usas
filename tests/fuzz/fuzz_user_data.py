@@ -15,7 +15,8 @@ enrollment script is the same for every input, and every passphrase the role acc
 characters without braces. A cloud image's seed (cloud-user-data.j2 and network-config.j2) is
 valid YAML with the same network, user, keys and sudo, and nothing else an input could add; for each OS family,
 as that family's cloud-init reads it (the RHEL family: auto as dhcp6, and its cards without IPv6 set to link-local
-by one first-boot command, the same for every input, that gets their MAC addresses as arguments).
+by one first-boot command, the same for every input, that gets their MAC addresses as arguments and runs last; the
+extra cards with mode none, after the word no-ipv4, lose IPv4 too, and no other card does).
 """
 
 import ipaddress
@@ -56,7 +57,7 @@ PASSPHRASE_ALPHABET = "aZ09 '\"#:-&*!%@`|>\\{}[],?\n\t\r\x00\x7f\u00e9"
 # Every character the role accepts: printable ASCII but the braces.
 PASSPHRASE_PRINTABLE = "".join(c for c in map(chr, range(0x20, 0x7F)) if c not in "{}")
 ENROLL_SCRIPTS = set()
-LINK_LOCAL_SCRIPTS = set()
+NIC_SCRIPTS = set()
 FAMILIES = ("ubuntu", "debian", "rhel")
 
 
@@ -357,14 +358,19 @@ def one_input(data):
     assert cloud["disable_root"] is True and cloud["ssh_pwauth"] is False
     assert cloud["write_files"] == [{"path": f"/etc/sudoers.d/90-ansible-{user}", "owner": "root:root",
                                      "permissions": "0440", "content": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n"}]
-    # The RHEL family: every card without IPv6 is set to link-local on the first boot, found by its MAC address.
-    off = [nic["mac"].lower() for i, nic in enumerate(nics) if i > 0 or values["net6_mode"] == "none"]
-    if family == "rhel" and off:
-        (sh, dash_c, script, name, *macs), touch = cloud["runcmd"]
-        assert (sh, dash_c, name, macs) == ("sh", "-c", "sh", off), cloud["runcmd"]
-        LINK_LOCAL_SCRIPTS.add(script)
-        assert len(LINK_LOCAL_SCRIPTS) == 1, "the link-local script depends on an input"
-        assert "ipv6.method link-local" in script
+    # The RHEL family: every card without IPv6 is set to link-local on the first boot, found by its MAC address;
+    # an extra card with mode none loses IPv4 too (net0 can't have mode none). The command runs last, so its exit
+    # status is runcmd's.
+    ipv6_only = [nic["mac"].lower() for i, nic in enumerate(nics)
+                 if (i > 0 or values["net6_mode"] == "none") and (i == 0 or nic["mode"] != "none")]
+    no_ipv4 = [nic["mac"].lower() for i, nic in enumerate(nics) if i > 0 and nic["mode"] == "none"]
+    if family == "rhel" and (ipv6_only or no_ipv4):
+        touch, (sh, dash_c, script, name, *macs) = cloud["runcmd"]
+        assert (sh, dash_c, name) == ("sh", "-c", "sh"), cloud["runcmd"]
+        assert macs == ipv6_only + (["no-ipv4", *no_ipv4] if no_ipv4 else []), (macs, nics)
+        NIC_SCRIPTS.add(script)
+        assert len(NIC_SCRIPTS) == 1, "the first-boot network script depends on an input"
+        assert "ipv6.method link-local" in script and "ipv4.method disabled" in script
     else:
         touch, = cloud["runcmd"]
     assert touch == ["touch", "/etc/cloud/cloud-init.disabled"], cloud["runcmd"]

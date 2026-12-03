@@ -1,6 +1,7 @@
 ---
-# After tests/run.sh provisions srv-cloud (VM 4070) from Debian 13's cloud image: what the API was asked, what the
-# seed held (xorriso kept a copy of its files in /srv/seed-copies/, tests/fixtures/xorriso) and what's left.
+# After tests/run.sh provisions srv-cloud (VM 4070) from Debian 13's cloud image and srv-cloud-rocky (VM 4074, three
+# cards) from Rocky Linux 9's: what the API was asked, what the seeds held (xorriso kept a copy of their files in
+# /srv/seed-copies/, tests/fixtures/xorriso) and what's left.
 - name: Verify the VM installed from a cloud image, through the API
   hosts: localhost
   gather_facts: false
@@ -39,6 +40,29 @@
           - vm.config_updates | length == 1
           - vm.config.boot == 'order=scsi0'
           - "'scsi30' not in vm.config"
+
+    - name: Find srv-cloud-rocky's create call
+      ansible.builtin.set_fact:
+        rocky_create: "{{ verify_api.json.data.requests | selectattr('method', 'equalto', 'POST')
+                         | selectattr('path', 'equalto', '/nodes/pve-test/qemu') | map(attribute='form')
+                         | selectattr('vmid', 'equalto', '4074') | list }}"
+
+    - name: Check srv-cloud-rocky's network cards
+      ansible.builtin.assert:
+        that:
+          - rocky_create | length == 1
+          - verify_api.json.data.vms['4074'].installed
+          - rocky_create[0].net0 is match('virtio=BC:24:11:[0-9A-F:]{8},bridge=vmbr0$')
+          - rocky_create[0].net1 is match('virtio=BC:24:11:[0-9A-F:]{8},bridge=vmbr1$')
+          - rocky_create[0].net2 is match('virtio=BC:24:11:[0-9A-F:]{8},bridge=vmbr2$')
+          - "'net3' not in rocky_create[0]"
+
+    # For the seed's checks below.
+    - name: Note srv-cloud-rocky's MAC addresses
+      ansible.builtin.set_fact:
+        rocky_macs: >-
+          {{ ['net0', 'net1', 'net2'] | map('extract', rocky_create[0]) | map('split', ',') | map('first')
+             | map('split', '=') | map('last') | map('lower') | list }}
 
 - name: Verify the cloud-init seed and what's left on the node
   hosts: pve-test
@@ -92,6 +116,38 @@
           # Debian's cloud-init hands this to netplan: no router announcements, no DHCPv6 (net6_mode static).
           - primary['accept-ra'] == false and primary.dhcp6 == false
           - primary.nameservers.addresses == ['10.10.10.1']
+
+    - name: Read srv-cloud-rocky's seed files
+      ansible.builtin.slurp:
+        src: /srv/seed-copies/seed-srv-cloud-rocky/{{ item }}
+      loop: [user-data, network-config]
+      register: verify_rocky_seed
+
+    # The RHEL family: one first-boot command, after cloud-init.disabled's touch (so its exit status is runcmd's),
+    # sets net0 and the static card to link-local IPv6 and the card with mode none to link-local IPv6 and no IPv4.
+    - name: Check srv-cloud-rocky's first-boot command and its network configuration
+      vars:
+        macs: "{{ hostvars['localhost'].rocky_macs }}"
+        user_data: "{{ verify_rocky_seed.results[0].content | b64decode | from_yaml }}"
+        command: "{{ user_data.runcmd[1] }}"
+        network: "{{ verify_rocky_seed.results[1].content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - user_data.runcmd | length == 2
+          - user_data.runcmd[0] == ['touch', '/etc/cloud/cloud-init.disabled']
+          - command[:2] == ['sh', '-c'] and command[3:] == ['sh', macs[0], macs[2], 'no-ipv4', macs[1]]
+          - command[2] is search('ipv6.method link-local') and command[2] is search('ipv4.method disabled')
+          - network.ethernets | list | sort == ['net1', 'net2', 'primary']
+          - network.ethernets.primary.match.macaddress == macs[0]
+          - network.ethernets.primary.addresses == ['127.0.0.1/24']
+          # mode none: no DHCP and no address (NetworkManager's keyfiles, as on AlmaLinux 10, would take that as
+          # DHCP, hence the first-boot command); not needed for the VM to count as online.
+          - >-
+            network.ethernets.net1 == {'match': {'macaddress': macs[1]}, 'dhcp4': false, 'dhcp6': false,
+            'accept-ra': false, 'optional': true}
+          - >-
+            network.ethernets.net2 == {'match': {'macaddress': macs[2]}, 'dhcp4': false, 'dhcp6': false,
+            'accept-ra': false, 'addresses': ['10.20.0.74/24'], 'optional': true}
 
     - name: Look for the seed ISO and its files
       ansible.builtin.find:

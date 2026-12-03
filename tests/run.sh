@@ -497,6 +497,11 @@ no_vms 4070
 step "provision-vms: a VM from a cloud image: its disk imported and grown, a cloud-init seed, powered off once set up"
 play playbooks/provision-vms.yml --limit srv-cloud
 play --idempotent playbooks/provision-vms.yml --limit srv-cloud
+
+step "provision-vms: a RHEL-family VM from a cloud image, whose extra card with mode none loses IPv4 on its first boot"
+play playbooks/build-installer.yml --limit srv-cloud-rocky,pve-test,pve-test-2
+play playbooks/provision-vms.yml --limit srv-cloud-rocky
+play --idempotent playbooks/provision-vms.yml --limit srv-cloud-rocky
 play tests/verify-cloud-image.yml
 
 step "provision-vms: extra disks added after the install, and the tag of a Kubernetes agent"
