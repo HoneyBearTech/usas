@@ -409,6 +409,47 @@
   ansible.builtin.wait_for_connection:
     timeout: 300
 
+# A cloud image's first boot: as its last stage ends, before the seed's power-off, cloud-init writes result.json
+# with every stage's errors (a step of the seed that failed, not its warnings). An error means the seed wasn't fully
+# applied (on the RHEL family, for one, a card's first-boot network settings); no file means cloud-init never
+# finished the seed. Either way provisioning stops here, as a rerun skips the VM and doesn't check it again.
+- name: Read what cloud-init reported about the first boot
+  ansible.builtin.slurp:
+    src: /var/lib/cloud/data/result.json
+  register: provision_cloud_init_result
+  become: true
+  failed_when: false
+  when: provision_cloud
+
+- name: Stop if cloud-init left no report of the first boot
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: VM {{ pve_vmid }} has no readable /var/lib/cloud/data/result.json
+      ({{ provision_cloud_init_result.msg | default('') }}), so cloud-init didn't finish its first boot from the
+      seed. Check the VM's console and /var/log/cloud-init.log on it; then delete the VM in Proxmox
+      (qm destroy {{ pve_vmid }}) and run again, as a rerun skips a VM that exists.
+  when: provision_cloud and 'content' not in provision_cloud_init_result
+
+- name: Stop if cloud-init reported errors on the first boot
+  vars:
+    provision_cloud_init_text: "{{ provision_cloud_init_result.content | b64decode | trim }}"
+    # Anything but a JSON object (an empty or cut-off file) counts as an error too, not a crash of this check.
+    provision_cloud_init_report: >-
+      {{ provision_cloud_init_text | from_json
+         if provision_cloud_init_text[:1] == '{' and provision_cloud_init_text[-1:] == '}' else {} }}
+    provision_cloud_init_errors: >-
+      {{ (provision_cloud_init_report.v1 | default({})).errors
+         | default(['result.json has no v1 errors list: ' ~ provision_cloud_init_text[:200]]) }}
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: cloud-init reported errors on VM {{ pve_vmid }}'s first boot:
+      {{ provision_cloud_init_errors | map('string') | join('; ') }}. The VM may not be set up as its settings say:
+      on the RHEL family, if the first-boot network command failed, a card can keep the IPv6 announcements, and an
+      extra card with mode none an address from DHCP. On the VM, /var/log/cloud-init-output.log names the card
+      and the command's error, and /var/log/cloud-init.log has the rest. Fix the VM by hand, or delete it in
+      Proxmox (qm destroy {{ pve_vmid }}) and run again: a rerun skips a VM that exists, without this check.
+  when: provision_cloud and 'content' in provision_cloud_init_result and provision_cloud_init_errors | length > 0
+
 - name: Finish the disk encryption on the running system
   ansible.builtin.include_tasks: first_boot.yml
   when: vm_disk_encryption | bool
