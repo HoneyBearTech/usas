@@ -30,7 +30,6 @@ with atheris.instrument_imports():
 
 K8S = roles.filter_plugin("kubernetes_node", "kubernetes_node")
 VARS = roles.role_vars("kubernetes_node")
-FIREWALL = roles.role_vars("firewall")
 PORTS = ["8472", "51820"]
 
 
@@ -115,9 +114,8 @@ def one_input(data):
                             else str(ipaddress.IPv6Address(roles.ipv6(fdp))))
         except ValueError:
             return
-        # The role only ever gets sources this pattern accepts (firewall_allow's are checked against it); ipaddress
-        # takes more, such as a zone with a line break, which would split the made-up UFW line in two.
-        if not roles.matches(FIREWALL["firewall_source_pattern"], gone["from"]):
+        # The made-up rule stands for one UFW or firewalld could hold, and neither accepts a zone (%) or a line break.
+        if "%" in gone["from"] or any(c.isspace() for c in gone["from"]):
             return
         text = K8S.k8s_firewalld_rule(gone)
         found = K8S._RICH_RULE.match(text)
