@@ -376,7 +376,7 @@ step "provision-vms: an install that never finishes is cleaned up"
 play_fails 'seed ISO removed' playbooks/provision-vms.yml --limit srv-hang
 play tests/verify-provision.yml
 
-step "provision-vms: disk encryption needs Secure Boot, the lvm layout and a usable passphrase"
+step "provision-vms: disk encryption needs Secure Boot, the lvm or lvm-split layout and a usable passphrase"
 play_fails 'unencrypted), vm_secure_boot true' playbooks/provision-vms.yml --limit srv-luks \
   -e vm_secure_boot=false
 play_fails 'unencrypted), vm_secure_boot true' playbooks/provision-vms.yml --limit srv-luks \

@@ -98,11 +98,11 @@
 {% if encrypt %}
 {#  Disk encryption: the lvm layout with a password puts the volume group on LUKS2 (lvm-split: the dm_crypt step
     above, with the passphrase as its key). The passphrase and the script below are also written (by cloud-init,
-    top-level write_files) to /run in the installer's own RAM, never to the installed disk. curtin in-target binds that /run into the installed system, where the script
-    adds a TPM2 key slot and sets up unlocking with the TPM at boot. The slot isn't bound to any PCR yet: the
-    install itself changes Secure Boot variables (dbx updates, shim's SBAT level), so PCR 7 at the first boot
-    differs from the installer's. tasks/first_boot.yml binds it to PCR 7 once the VM has booted. The
-    passphrase keeps its key slot as the recovery key. #}
+    top-level write_files) to /run in the installer's own RAM, never to the installed disk. curtin in-target
+    binds that /run into the installed system, where the script adds a TPM2 key slot and sets up unlocking with
+    the TPM at boot. The slot isn't bound to any PCR yet: the install itself changes Secure Boot variables (dbx
+    updates, shim's SBAT level), so PCR 7 at the first boot differs from the installer's. tasks/first_boot.yml
+    binds it to PCR 7 once the VM has booted. The passphrase keeps its key slot as the recovery key. #}
 {%   set layout = layout | combine({'password': vm_disk_passphrase | string}) %}
 {%   set enroll_script %}
 #!/bin/sh
