@@ -28,8 +28,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 - **A disk layout with separate volumes** (`autoinstall_storage_layout: lvm-split`, the Ubuntu installer only,
   new VMs only): the EFI system partition and an unencrypted /boot, then one LVM volume group (on LUKS2 with
   `vm_disk_encryption`) with its own volume for /, /var, /var/log, /var/log/audit, /tmp, /home and swap, sized
-  in whole GB by `autoinstall_lvm_volumes` (by default 10, 6, 3, 1, 2, 2 and 2; a folder left out stays on /,
-  no `swap` means no swap at all) and the rest of the group left free for growing a volume later
+  in whole GB by `autoinstall_lvm_volumes` (by default 10, 6, 3, 1, 2, 2 and 2; a folder left out lives on the
+  nearest folder above it that has a volume, no `swap` means no swap at all) and the rest of the group left free
+  for growing a volume later
   (`lvextend --resizefs`, docs/interfaces.md). /tmp, /var/log and /var/log/audit are mounted
   `nodev,nosuid,noexec` and /var and /home `nodev,nosuid`, in the spirit of the CIS benchmarks' partitioning
   (no conformance claim; docs/security.md); `autoinstall_tmp_noexec: false` leaves /tmp without `noexec`.

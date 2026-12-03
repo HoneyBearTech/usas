@@ -334,7 +334,7 @@ still read until 1.0)
 | `net6_mode` | `none` | IPv6 on the first card: `none`, `auto` (from the router's announcements) or `static` ([docs/interfaces.md](docs/interfaces.md#ipv6)). |
 | `net6_address`, `net6_prefix`, `net6_gateway` | `""`, `64`, `""` | The static IPv6 address, its prefix length and the IPv6 gateway. |
 | `autoinstall_storage_layout` | `lvm` | The installer's disk layout: `lvm`, `direct`, `zfs`, or `lvm-split`: separate volumes for /, /var, /var/log, /var/log/audit, /tmp, /home and swap, with restrictive mount options ([docs/interfaces.md](docs/interfaces.md#disk-layouts)). |
-| `autoinstall_lvm_volumes` | `{root: 10, var: 6, var_log: 3, var_log_audit: 1, tmp: 2, home: 2, swap: 2}` | With `lvm-split`: each volume's size in whole GB. `root` is required; a folder left out stays on /. |
+| `autoinstall_lvm_volumes` | `{root: 10, var: 6, var_log: 3, var_log_audit: 1, tmp: 2, home: 2, swap: 2}` | With `lvm-split`: each volume's size in whole GB. `root` is required; a folder left out lives on the nearest folder above it that has a volume (/ at the latest). |
 | `vm_install_timeout` | `3600` | Seconds to wait for the installer to finish. |
 
 **Baseline** (group `servers`, used by `baseline.yml`)

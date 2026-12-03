@@ -413,9 +413,10 @@ its own layout, and the setting doesn't apply to it):
   | `home` | /home | `nodev,nosuid` | 2 |
   | `swap` | a swap volume | | 2 |
 
-  Each size is a whole number of GB, at least 1. A folder left out of the mapping stays on /, and without `swap`
-  the server has no swap at all (the installer's swap file is turned off too): `{root: 20}` alone is a 20 GB
-  root and nothing else. The folders keep the owners and permissions Ubuntu gives them (/tmp `1777`,
+  Each size is a whole number of GB, at least 1. A folder left out of the mapping lives on the nearest folder
+  above it that has a volume, / at the latest: with `{root: 10, var: 6}`, /var/log and /var/log/audit take /var's
+  6 GB, and /tmp and /home take /'s. Without `swap` the server has no swap at all (the installer's swap file is
+  turned off too): `{root: 20}` alone is a 20 GB root and nothing else. The folders keep the owners and permissions Ubuntu gives them (/tmp `1777`,
   /var/log/audit `0700`, both `root`). The volumes may add up to at most `vm_disk_gb` minus 4 (the boot
   partitions, the partition table and the LVM and LUKS headers); what they leave stays free in the volume group.
   Provisioning refuses, before anything is created, a mapping with an unknown key, without `root`, with a size
@@ -423,8 +424,9 @@ its own layout, and the setting doesn't apply to it):
   The default needs 30 GB, so it fits the default 32 GB disk, leaving 3 GB free in the volume group. Give /var
   more for Docker or Kubernetes, whose images and volumes live there.
 
-  To grow a volume later, from the free space in the group (`sudo vgs ubuntu-vg` shows it), on the running
-  server: `sudo lvextend --resizefs -L +5G ubuntu-vg/var` (ext4 grows while mounted). To grow the group itself,
+  To grow a volume later, from the free space in the group, on the running server: check what is free with
+  `sudo vgs ubuntu-vg` (`VFree`; about 3 GB with the defaults on a 32 GB disk), then add at most that, for
+  example `sudo lvextend --resizefs -L +1G ubuntu-vg/var` (ext4 grows while mounted). To grow the group itself,
   make the VM's disk bigger in Proxmox, then grow the last partition and its physical volume:
   `sudo growpart /dev/sda 3` and `sudo pvresize /dev/sda3` (with `vm_disk_encryption`, `sudo cryptsetup resize
   dm_crypt-0` in between, and `pvresize /dev/mapper/dm_crypt-0`). Shrinking an ext4 volume needs it unmounted and
