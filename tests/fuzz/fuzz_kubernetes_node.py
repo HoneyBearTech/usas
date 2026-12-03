@@ -114,6 +114,9 @@ def one_input(data):
                             else str(ipaddress.IPv6Address(roles.ipv6(fdp))))
         except ValueError:
             return
+        # The made-up rule stands for one UFW or firewalld could hold, and neither accepts a zone (%) or a line break.
+        if "%" in gone["from"] or any(c.isspace() for c in gone["from"]):
+            return
         text = K8S.k8s_firewalld_rule(gone)
         found = K8S._RICH_RULE.match(text)
         assert found and found["from"] == gone["from"] and 'family="ipv6"' in text, text
