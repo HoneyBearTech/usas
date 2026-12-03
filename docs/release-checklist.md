@@ -341,14 +341,20 @@ on the real cluster.
 ## The lvm-split disk layout
 
 If the release touches the installer's storage, the `lvm-split` layout or the web UI's Defaults page: a third
-disposable VM, `test-07` (VM ID `9007`, address `192.0.2.16`), with `vm_os: ubuntu-24.04`,
-`autoinstall_storage_layout: lvm-split`, the default volumes (`autoinstall_lvm_volumes` left out) and the
-default 32 GB disk, provisioned with `make site LIMIT=test-07,<node>` (`<node>` is the node `test-07` is on,
+disposable VM, `test-07` (VM ID `9007`, address `192.0.2.16`), with `vm_os: ubuntu-24.04` in its inventory
+entry and `autoinstall_storage_layout: lvm-split` in `host_vars/test-07.yml` next to the inventory (a web UI save
+keeps that file, but drops a host variable it has no field for from the inventory entry), the default volumes
+(`autoinstall_lvm_volumes` left out) and the default 32 GB disk, provisioned with `make site LIMIT=test-07,<node>` (`<node>` is the node `test-07` is on,
 which builds the 24.04 installer ISO: a limit without it leaves that node out of the build, and provisioning
 stops at "... is not on <node>" unless an earlier run built that ISO). CI installs the layout in QEMU from the
 newest release's ISO; this checks the other supported release on Proxmox itself. Check the web UI first: on the
-**Defaults** page, `lvm-split` is in **Disk layout**, and with it chosen, **Volume sizes** `root 20, var 9`
-is refused, naming a server on the default 32 GB disk ("add up to 29 GB ... 33 GB"); put the page back as it was.
+**Defaults** page, `lvm-split` is in **Disk layout**, and with it chosen, **Volume sizes** `root 4` is refused
+("root needs at least 5 GB") and so is `var 6` ("Give root (/) a size"); put the page back as it was.
+
+- [ ] Before `test-07` exists, provisioning refuses volumes that don't fit its disk, before anything is created:
+  `make provision LIMIT=test-07 ARGS="-e vm_disk_gb=29"` stops at "autoinstall_lvm_volumes add up to 26 GB, and
+  with the 4 GB the boot partitions and headers take, that's 30 GB: more than vm_disk_gb (29)", and on the node
+  `qm status 9007` says the VM doesn't exist.
 
 - [ ] The volumes are the default ones, each mounted with its options, and the volume group keeps the rest
   of the disk free (about 3 GB):
