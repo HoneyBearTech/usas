@@ -62,7 +62,7 @@ from .sshkeys import (
     saved_ca,
     vm_alias,
 )
-from .store import MEMBER_GROUPS, SERVER_HOST_VARS, SERVER_TEXT_VARS, Config, Store, write_private
+from .store import Config, Store, write_private
 
 HERE = Path(__file__).parent
 # The page URLs and their titles (the browser tab shows the title before the app has loaded).
@@ -952,76 +952,55 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if not config.secret_is_set("vault_disk_passphrase") and passphrase not in errors:
             errors[passphrase] = "Set a disk passphrase: it unlocks the disk when the TPM doesn't."
 
-    def server_value(config: Config, server: dict[str, Any], name: str) -> tuple[Any, str]:
-        """A variable's value for one server as a run reads it, from what the web UI can see, and where it is set
-        ("" for the Defaults page, the inventory's settings for every server or the role default). Most specific
-        first, as Ansible applies them: host_vars/<server>, the server's own row, its Kubernetes member group's
-        entry for it, that group's vars, its cluster group's vars. group_vars/ files aren't read here."""
-        server_name = str(server.get("name") or "")
-        own = store.host_vars_values(server_name)
-        if name in own:
-            return own[name], f"host_vars/{server_name}"
-        if name in SERVER_HOST_VARS + SERVER_TEXT_VARS and server.get(name) not in (None, ""):
-            return server[name], f"{server_name}'s row on the Servers page"
-        cluster = next((c for c in config.clusters if c.name == server.get("k8s_cluster")), None)
-        kind = next((k for k, role in MEMBER_GROUPS.items() if role == server.get("k8s_role")), None)
-        if cluster is not None and kind is not None:
-            group = f"k8s_{cluster.name}_{kind}"
-            for found in (cluster.member_host_vars.get(server_name) or {}, cluster.member_vars.get(kind) or {}):
-                if name in found:
-                    return found[name], f"the inventory's {group} group"
-            if name in cluster.extra_vars:
-                return cluster.extra_vars[name], f"the inventory's k8s_{cluster.name} group"
-        if name == "vm_disk_gb":  # a server's field, not the Defaults page's
-            value = config.values.get(name)
-            return (disk_gb_default if value in (None, "") else value), ""
-        return setting(config, name), ""
+    # What the role's lvm-split checks read. A server is checked here only when none of them is set anywhere but the
+    # Defaults page (the inventory's all vars) and its own row: Ansible's precedence is left to the run.
+    lvm_split_vars = ("autoinstall_storage_layout", "autoinstall_lvm_volumes", "vm_disk_gb", "vm_install_method")
 
-    def lvm_split_problem(config: Config, server: dict[str, Any]) -> tuple[str, str]:
-        """roles/proxmox_vm/tasks/main.yml's checks of the lvm-split layout's volumes for a server the Ubuntu
-        installer builds with that layout (the volumes as it takes them, their sum on its disk), with the server's
-        own values where it has them: (problem, the variable the Defaults page would change to fix it, if any), or
-        ("", "") when there is none or a value is a template only a run can work out."""
-        values = {name: server_value(config, server, name) for name in (
-            "autoinstall_storage_layout", "vm_install_method", "autoinstall_lvm_volumes", "vm_disk_gb")}
-        if any(templated(value) for value, _ in values.values()):
-            return "", ""
-        (layout, layout_from), (method, method_from) = values["autoinstall_storage_layout"], values["vm_install_method"]
-        if layout != "lvm-split" or method != "autoinstall":
-            return "", ""
-        (volumes, volumes_from), (disk_value, disk_from) = values["autoinstall_lvm_volumes"], values["vm_disk_gb"]
+    def lvm_split_problem(config: Config, server: dict[str, Any]) -> str:
+        """roles/proxmox_vm/tasks/main.yml's checks of the lvm-split layout's volumes (as it takes them, and their sum
+        on the disk), for a server the Ubuntu installer builds with that layout, from the Defaults page's values (or
+        the role defaults, if a value isn't set at all) and the server's row; else "". A server for which any of
+        them is set elsewhere (host_vars/, group_vars/, a group in the inventory) isn't checked here; nor is the
+        sum when the volumes or the disk size are a template, or anything when the layout or the install method
+        is one: the role's checks stop those before anything is created."""
+        layout, method = setting(config, "autoinstall_storage_layout"), server_os(config, server)[1]
+        if templated(layout) or templated(method) or layout != "lvm-split" or method != "autoinstall":
+            return ""
+        if store.set_outside_ui(str(server.get("name") or ""), lvm_split_vars):
+            return ""
         formats = schema.by_name["autoinstall_lvm_volumes"].formats
-        fixed_by = next((name for name, source in (("autoinstall_lvm_volumes", volumes_from),
-                                                     ("autoinstall_storage_layout", layout_from),
-                                                     ("vm_install_method", method_from)) if not source), "")
+        # Only a value not set at all is the role default: an empty or broken one is what the run gets.
+        volumes = config.values.get("autoinstall_lvm_volumes", schema.by_name["autoinstall_lvm_volumes"].default)
+        if templated(volumes):
+            return ""
         try:
             total = lvm_volumes_total(volumes, formats)
         except Invalid as exc:
-            where = f" (set in {volumes_from})" if volumes_from else ""
-            return f"The lvm-split volume sizes{where} would be refused: {exc.message}", fixed_by
+            return f"The lvm-split volume sizes would be refused: {exc.message}"
+        disk_value = server.get("vm_disk_gb")
+        if disk_value in (None, ""):
+            disk_value = config.values.get("vm_disk_gb", disk_gb_default)
+        if templated(disk_value):
+            return ""
         disk = disk_gb(disk_value, formats)
         if disk is None:
-            where = f" (set in {disk_from})" if disk_from else ""
-            return (f"The disk size{where}, {disk_value!r}, isn't a whole number of GB, which the lvm-split layout "
-                    "needs."), fixed_by
+            return f"The disk size, {disk_value!r}, isn't a whole number of GB, which the lvm-split layout needs."
         reserved = formats["provision_lvm_reserved_gb"]
         if total + reserved <= disk:
-            return "", ""
-        where = f" (set in {volumes_from})" if volumes_from else ""
-        return (f"The lvm-split volumes{where} add up to {total} GB, and with the {reserved} GB the boot partitions "
-                f"and headers take, that's {total + reserved} GB: more than the {disk} GB disk. Make the volumes "
-                "smaller or the disk bigger."), fixed_by
+            return ""
+        return (f"The lvm-split volumes add up to {total} GB, and with the {reserved} GB the boot partitions and "
+                f"headers take, that's {total + reserved} GB: more than the {disk} GB disk. Make the volumes smaller "
+                "or the disk bigger.")
 
     def default_lvm_split_problems(config: Config, errors: dict[str, str]) -> None:
-        """lvm_split_problem of every server whose problem the Defaults page can fix (it takes the volume sizes, the
-        layout or the install method from it), on that field; a server whose own settings decide is left to them."""
-        if any(name in errors for name in ("autoinstall_lvm_volumes", "autoinstall_storage_layout",
-                                           "vm_install_method")):
+        """lvm_split_problem of every server, on the volume sizes field."""
+        if "autoinstall_lvm_volumes" in errors or "autoinstall_storage_layout" in errors:
             return
         for srv in config.servers:
-            problem, field_name = lvm_split_problem(config, srv)
-            if problem and field_name:
-                errors.setdefault(field_name, f"{srv['name']}: {problem}")
+            problem = lvm_split_problem(config, srv)
+            if problem:
+                errors["autoinstall_lvm_volumes"] = f"{srv['name']}: {problem}"
+                return
 
     @app.get("/api/defaults")
     async def defaults_data(request: Request):
@@ -1133,7 +1112,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 for p in os_problems(config, row):
                     errors.setdefault(f"servers-{i}-{p.field}", p.message)
                 if f"servers-{i}-vm_disk_gb" not in errors:
-                    problem = lvm_split_problem(config, row)[0]
+                    problem = lvm_split_problem(config, row)
                     if problem:
                         errors[f"servers-{i}-vm_disk_gb"] = problem
             member_problems(row, config, errors)

@@ -697,60 +697,95 @@ def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
         assert written == ({"root": 12, "swap": 1} if isinstance(value, str) else {"root": 12, "home": 3})
 
 
-def test_lvm_split_check_uses_each_servers_own_settings(ui, settings):
-    """A server's own volume sizes, layout, install method and disk (host_vars/<server>, its row, its Kubernetes
-    groups) decide, as they do in a run; a disk size written as text is read as the role reads it."""
+def test_lvm_split_check_leaves_servers_with_settings_elsewhere_to_the_run(ui, settings):
+    """A server whose layout, volume sizes, disk size or install method is also set outside the Defaults page and
+    its row (host_vars/, group_vars/, a group in the inventory, an encrypted file) isn't checked: the role's own
+    check stops a bad size before anything is created, and the web UI doesn't guess which value Ansible uses."""
     configure(ui, servers=2)
-    servers = {"server_count": "2", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
-               "servers-0-pve_vmid": "4000", "servers-1-name": "web-01", "servers-1-ansible_host": "10.0.0.11",
-               "servers-1-pve_vmid": "4001"}
-    folder = settings.inventory_file.parent / "host_vars"
-    folder.mkdir()
+    folder = settings.inventory_file.parent
     big = {**SPLIT, "autoinstall_lvm_volumes": "root 20, var 9"}  # 33 GB with the boot partitions: not on 32
-    # web-00's smaller volumes fit its disk, so only web-01 has the Defaults page's.
-    (folder / "web-00.yml").write_text("autoinstall_lvm_volumes: {root: 10, var: 6}\n")
-    r = post(ui, "/defaults", {"action": "save", **big})
-    assert r.status_code == 422 and r.json()["errors"]["autoinstall_lvm_volumes"].startswith("web-01: ")
-    # web-00's own layout is lvm: then only web-01 is checked, and fits a bigger disk in its row.
-    (folder / "web-00.yml").write_text("autoinstall_storage_layout: lvm\nautoinstall_lvm_volumes: {root: 99}\n")
-    assert post(ui, "/servers", {**servers, "servers-1-vm_disk_gb": "33"}).status_code == 200
-    assert post(ui, "/defaults", {"action": "save", **big}).status_code == 200
-    # A server whose own volumes are bigger than its disk is refused on the Servers page, saying where they're set;
-    # the Defaults page is refused only for what it sets (here the layout, which makes them count).
-    (folder / "web-00.yml").write_text("autoinstall_lvm_volumes: {root: 30}\n")
-    r = post(ui, "/servers", {**servers, "servers-1-vm_disk_gb": "33"})
-    assert r.status_code == 422 and set(r.json()["errors"]) == {"servers-0-vm_disk_gb"}
-    assert r.json()["errors"]["servers-0-vm_disk_gb"] == (
-        "The lvm-split volumes (set in host_vars/web-00) add up to 30 GB, and with the 4 GB the boot partitions and "
-        "headers take, that's 34 GB: more than the 32 GB disk. Make the volumes smaller or the disk bigger.")
-    r = post(ui, "/defaults", {"action": "save", **big})
-    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_storage_layout"}
-    assert r.json()["errors"]["autoinstall_storage_layout"].startswith("web-00: The lvm-split volumes (set in host")
-    # A disk size written as text, as the role takes it, is checked too; one it refuses is named.
-    (folder / "web-00.yml").write_text('vm_disk_gb: "24"\n')
-    r = post(ui, "/defaults", {"action": "save", **SPLIT})
-    assert r.status_code == 422 and "more than the 24 GB disk" in r.json()["errors"]["autoinstall_lvm_volumes"]
-    (folder / "web-00.yml").write_text('vm_disk_gb: "24G"\n')
-    r = post(ui, "/defaults", {"action": "save", **SPLIT})
-    assert r.status_code == 422 and r.json()["errors"]["autoinstall_lvm_volumes"] == (
-        "web-00: The disk size (set in host_vars/web-00), '24G', isn't a whole number of GB, which the lvm-split "
-        "layout needs.")
-    # The server's own install method: a cloud image keeps the vendor's layout.
-    (folder / "web-00.yml").write_text('vm_disk_gb: "24"\nvm_install_method: cloud_image\n')
-    assert post(ui, "/defaults", {"action": "save", **SPLIT}).status_code == 200
-    # A template only a run can work out isn't checked here (web-01's 33 GB disk fits).
-    (folder / "web-00.yml").write_text('vm_disk_gb: "{{ disk_size }}"\n')
-    assert post(ui, "/defaults", {"action": "save", **big}).status_code == 200
-    (folder / "web-00.yml").unlink()
-    # A Kubernetes cluster's group sets the volumes of its members.
+
+    def refused() -> set[str]:
+        """The servers named in the Defaults page's refusal of the big volumes."""
+        r = post(ui, "/defaults", {"action": "save", **big})
+        if r.status_code == 200:
+            return set()
+        assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, r.json()
+        return {r.json()["errors"]["autoinstall_lvm_volumes"].split(":")[0]}
+
+    def write(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    assert refused() == {"web-00"}
+    for path, text in [
+            ("host_vars/web-00.yml", "autoinstall_lvm_volumes: {root: 10}\n"),
+            ("host_vars/web-00", "vm_disk_gb: 64\n"),
+            ("host_vars/web-00/disk/size.yaml", "vm_disk_gb: 64\n"),
+            ("host_vars/web-00/vault.yml", "$ANSIBLE_VAULT;1.1;AES256\n6162\n"),
+            ("group_vars/all/layout.yml", "autoinstall_storage_layout: lvm\n"),
+            ("group_vars/servers.yml", "vm_install_method: cloud_image\n")]:
+        write(folder / path, text)
+        # web-00 is left to the run; web-01 is still checked, unless the file applies to every server.
+        assert refused() == (set() if path.startswith("group_vars") else {"web-01"}), path
+        (folder / path).unlink()
+    # Other variables there, or the same ones for another server or for a group it isn't in, don't matter.
+    write(folder / "host_vars/web-00.yml", "vm_cores: 4\n")
+    write(folder / "host_vars/web-09.yml", "vm_disk_gb: 64\n")
+    write(folder / "group_vars/k8s_other.yml", "vm_disk_gb: 64\n")
+    assert refused() == {"web-00"}
+    # A Kubernetes cluster's vars, its member group's, or the member group's entry for the server.
+    for cluster in ({"vars": {"vm_disk_gb": 64}, "children": {"k8s_lab_servers": {"hosts": {"web-00": {}}}}},
+                    {"children": {"k8s_lab_servers": {"vars": {"autoinstall_lvm_volumes": {"root": 5}},
+                                                      "hosts": {"web-00": {}}}}},
+                    {"children": {"k8s_lab_servers": {"hosts": {"web-00": {"vm_disk_gb": 64}}}}}):
+        inventory = load_yaml(settings.inventory_file.read_text())
+        inventory["all"]["children"]["servers"]["children"] = {"k8s_lab": cluster}
+        write_private(settings.inventory_file, dump_yaml(inventory))
+        assert refused() == {"web-01"}, cluster
+        assert post(ui, "/defaults", {"action": "save", **DEFAULTS}).status_code == 200
+        inventory = load_yaml(settings.inventory_file.read_text())
+        inventory["all"]["children"]["servers"].pop("children", None)
+        write_private(settings.inventory_file, dump_yaml(inventory))
+    # Set by hand in the server's own entry, besides its row's variables.
     inventory = load_yaml(settings.inventory_file.read_text())
-    inventory["all"]["children"]["servers"].setdefault("children", {})["k8s_lab"] = {
-        "vars": {"autoinstall_lvm_volumes": {"root": 30}},
-        "children": {"k8s_lab_servers": {"hosts": {"web-00": {}}}}}
+    inventory["all"]["children"]["servers"]["hosts"]["web-00"]["autoinstall_lvm_volumes"] = {"root": 5}
     write_private(settings.inventory_file, dump_yaml(inventory))
-    r = post(ui, "/defaults", {"action": "save", **SPLIT})
-    assert r.status_code == 422 and r.json()["errors"]["autoinstall_storage_layout"].startswith(
-        "web-00: The lvm-split volumes (set in the inventory's k8s_lab group) add up to 30 GB")
+    assert refused() == {"web-01"}
+
+
+def test_lvm_split_check_with_templates(ui, settings):
+    """A template in the disk size or the volume sizes skips only the sum; the volume rules are still checked
+    whenever the volumes aren't a template. A template layout or install method leaves the server to the run."""
+    configure(ui)
+    rows = {"server_count": "1", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
+            "servers-0-pve_vmid": "4000"}
+
+    def servers_page(**all_vars):
+        inventory = load_yaml(settings.inventory_file.read_text())
+        inventory["all"]["vars"].update({"autoinstall_storage_layout": "lvm-split", **all_vars})
+        write_private(settings.inventory_file, dump_yaml(inventory))
+        r = post(ui, "/servers", rows)
+        return r.json().get("errors", {}).get("servers-0-vm_disk_gb", "") if r.status_code == 422 else ""
+
+    assert "add up to 30 GB" in servers_page(autoinstall_lvm_volumes={"root": 30})
+    assert "root needs at least 5 GB" in servers_page(autoinstall_lvm_volumes={"root": 4})
+    assert servers_page(autoinstall_lvm_volumes="{{ volumes }}") == ""
+    assert servers_page(autoinstall_lvm_volumes={"root": 30, "var": "{{ v }}"}) == ""
+    assert servers_page(autoinstall_lvm_volumes={"root": 30}, autoinstall_storage_layout="{{ layout }}") == ""
+    # vm_disk_gb in all's vars isn't the Defaults page's: the server is left to the run.
+    assert servers_page(autoinstall_lvm_volumes={"root": 30}, vm_disk_gb=40) == ""
+    # A disk size written as a template in the server's own entry skips only the sum (the Defaults page's check
+    # reads the saved servers).
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"].pop("vm_disk_gb", None)
+    inventory["all"]["children"]["servers"]["hosts"]["web-00"]["vm_disk_gb"] = "{{ disk }}"
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 30"}).status_code == 200
+    inventory["all"]["children"]["servers"]["hosts"]["web-00"]["vm_disk_gb"] = 24
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 30"})
+    assert r.status_code == 422 and "more than the 24 GB disk" in r.json()["errors"]["autoinstall_lvm_volumes"]
 
 
 @pytest.mark.parametrize("value", [{"root": "12G"}, {"root": 10, "opt": 2}, {"var": 6}, {"root": 4}, {"root": True},

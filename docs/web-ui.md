@@ -191,10 +191,10 @@ The overview lists the steps and whether each is done.
    volume, / at the latest; empty takes the role's defaults), and **No programs run from /tmp (lvm-split)** (on
    by default; see [interfaces.md](interfaces.md#disk-layouts)). The page refuses sizes the role would refuse,
    and sizes that don't fit the disk of a server the Ubuntu installer builds with `lvm-split` (it names the
-   server); the **Servers** page refuses such a server's disk for the same reason. Both go by each server's own
-   disk size, install method, layout and sizes where its row, `host_vars/<server>` or its Kubernetes cluster's
-   groups set them; values in `group_vars/` files and templates aren't checked here, only by a run. Then **disk
-   encryption** (`vm_disk_encryption`, off by default) with its
+   server); the **Servers** page refuses such a server's disk for the same reason. A server whose sizes, disk,
+   layout or install method are also set outside the web UI (in `host_vars/`, `group_vars/` or a group of the
+   inventory), or are a template, is checked when its VM is built instead. Then **disk encryption**
+   (`vm_disk_encryption`, off by default) with its
    passphrase. Encryption needs **Secure Boot keys** (under Installation, More settings) and the `lvm` or
    `lvm-split` layout, and the Ubuntu installer as every server's install method (a cloud image comes unencrypted); the
    page refuses to save it without them or without a passphrase. The passphrase goes to the
