@@ -109,10 +109,12 @@
         fail_msg: "{{ verify_firewalld.results | map(attribute='stdout') | list }} {{ verify_firewalld_target.stdout }}"
       vars:
         rules: "{{ verify_firewalld.results[0].stdout }}"
+        # Joined from parts, not a regex backreference: in a template, "\\1" reaches regex_replace as a literal \1.
         verify_source_rules: >-
-          {{ want_sources | map('regex_replace', '^(.*)$', 'rule family="ipv4" source address="\\1" port port="' ~ want_port
-             ~ '" protocol="tcp" accept limit value="30/m"') | map('regex_replace', 'ipv4(" source address="[^"]*:)', 'ipv6\\1')
-             | list }}
+          {{ ((['rule family="ipv4" source address="'] | product(want_sources | reject('search', ':')) | list)
+              + (['rule family="ipv6" source address="'] | product(want_sources | select('search', ':')) | list))
+             | map('join') | product(['" port port="' ~ want_port ~ '" protocol="tcp" accept limit value="30/m"'])
+             | map('join') | list }}
       when: ansible_facts.os_family == 'RedHat'
 
     - name: Read the sshd jail
