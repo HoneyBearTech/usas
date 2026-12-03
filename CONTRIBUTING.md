@@ -162,8 +162,9 @@ A check on every pull request fails if a commit lacks the sign-off. To fix it, a
   passed every required CI check; no approving review is required. Pull requests are squash-merged. The
   maintainer's own pull requests are merged after the same checks pass. Renovate's patch, minor and digest
   updates merge on their own once every required check passes (the Python and npm packages, the Actions and the
-  Ansible collections after a 3-day wait); major updates, updates it can't classify and a new `atheris` pin wait
-  for the maintainer ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)).
+  Ansible collections after a 3-day wait); major updates, digest updates of a GitHub Action (its release tag moved
+  to other code), updates it can't classify and a new `atheris` pin wait for the maintainer
+  ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)).
 - Keep each pull request focused on one change, and describe what it does and why.
 - Update `README.md`, `docs/` and the role's `defaults/main.yml` when you change a variable or user-visible
   behaviour (and the web UI's field in `webui/usas_web/schema.py` if it has one), and add a line to

@@ -35,11 +35,11 @@ Automated tools also take part: Renovate proposes updates to the pins in the Pyt
 packages, the Ansible collections, the GitHub Actions and the base images (the hand-set floors in
 `requirements.txt` and `requirements-dev.txt` are never edited by it). Its patch, minor and digest updates merge by
 themselves once every required check passes: those of the Python and npm packages, the GitHub Actions and the Ansible
-collections after a 3-day wait (security fixes and Action digest updates skip it), those of the container images and
+collections after a 3-day wait (security fixes skip it), those of the container images and
 the CI interpreter versions with no wait. An automatic update may bring along other pins its new version requires,
 sometimes a new major. The release workflow and the real-VM tests don't run on these pull requests. Major updates,
-anything Renovate can't classify and a new `atheris` pin wait for the maintainer. CI, CodeQL, secret scanning and
-OpenSSF Scorecard check every change.
+digest updates of a GitHub Action (its release tag moved to other code), anything Renovate can't classify and a new
+`atheris` pin wait for the maintainer. CI, CodeQL, secret scanning and OpenSSF Scorecard check every change.
 
 ## Access to sensitive resources
 

@@ -219,7 +219,7 @@
       ]
     },
     {
-      "description": "Every patch, minor and digest update (also pinning a digest), from any source, merges by itself (squash, once every required check passes). Majors and updates without a version level never match",
+      "description": "Every patch, minor and digest update (also pinning a digest), from any source, merges by itself (squash, once every required check passes), except an action's digest update (below). Majors and updates without a version level never match",
       "matchUpdateTypes": [
         "minor",
         "patch",
@@ -255,6 +255,19 @@
         "patch"
       ],
       "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "A digest update of an action means its exact release tag was moved to other code, a supply-chain warning sign: so it waits for the maintainer",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": false
     },
     {
       "description": "The packages the lock files pin only because something else needs them are indirect dependencies to Renovate, which it turns off by default. Turn them on: every pin in requirements-ci.txt and requirements-webui.txt may move (the .in files and the hand-set floors never change)",

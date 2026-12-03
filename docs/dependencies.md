@@ -107,16 +107,17 @@ stay in the image's build stage.
 
   The rest of `tests/` is not scanned, and the project's own image in `docker-compose.yml` is not updated.
 
-  **What merges by itself.** Every update except a major version: patch, minor and digest updates (also pinning
-  an image by digest) from every source above. That covers the Python and npm packages, the GitHub Actions, the
-  Ansible collections, every container image (the web UI image's Python and Node.js bases, the test images and the
-  tool images in the workflows) and the `python-version` and `node-version` of the CI jobs. Each merges (squash)
-  once every required check passes, including the integration tests that run every playbook.
+  **What merges by itself.** Every update except a major version and a digest update of a GitHub Action: patch,
+  minor and digest updates (also pinning an image by digest) from every source above. That covers the Python and npm
+  packages, the GitHub Actions, the Ansible collections, every container image (the web UI image's Python and
+  Node.js bases, the test images and the tool images in the workflows) and the `python-version` and `node-version`
+  of the CI jobs. Each merges (squash) once every required check passes, including the integration tests that run
+  every playbook.
 
   Patch and minor updates of the Python and npm packages, the Actions and the Ansible collections first wait 3
   days from the release of the updated package, so a bad release has time to be pulled. The wait covers that
   package only. Images and the CI interpreter versions have no wait, because their sources don't reliably say when
-  a version was published, and neither does a digest update of an Action. A security fix skips the wait and merges
+  a version was published. A security fix skips the wait and merges
   the same way, only if it is not a major update. An automatic update may bring along other pins its new version
   requires, sometimes a new major of a dependency: `pip-compile` and `npm` move them in the same lock-file update,
   with no age or update-type check of their own (Dependabot's auto-merge did the same). Related packages (a
@@ -140,7 +141,8 @@ stay in the image's build stage.
   pins stay digests (OpenSSF Scorecard's Pinned-Dependencies check reads the Dockerfile), and `make
   repin-centos` repins them by hand if Renovate is ever stuck.
 
-  **What waits for the maintainer.** Major updates; anything Renovate can't classify as a patch, minor or digest
+  **What waits for the maintainer.** Major updates; a digest update of a GitHub Action (its release tag was moved
+  to other code, a supply-chain warning sign); anything Renovate can't classify as a patch, minor or digest
   update; and a new `atheris` pin. The maintainer also tries runtime-package majors against a disposable VM.
 - **Ansible collections**: Renovate proposes every new version, including new major versions, as its own pull
   request. A minor or patch release merges by itself once the tests pass, after the 3-day wait; a major waits for
