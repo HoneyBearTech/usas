@@ -354,8 +354,8 @@ is refused, naming a server on the default 32 GB disk ("add up to 29 GB ... 33 G
   of the disk free (about 3 GB):
 
   ```bash
-  ssh sysadmin@192.0.2.16 'sudo lvs ubuntu-vg; sudo vgs ubuntu-vg'   # root 10g, var 6g, var_log 3g, var_log_audit 1g, tmp 2g, home 2g, swap 2g
-  ssh sysadmin@192.0.2.16 'findmnt -no TARGET,SOURCE,OPTIONS / /var /var/log /var/log/audit /tmp /home /boot /boot/efi'
+  ssh -t sysadmin@192.0.2.16 'sudo lvs ubuntu-vg; sudo vgs ubuntu-vg'   # root 10g, var 6g, var_log 3g, var_log_audit 1g, tmp 2g, home 2g, swap 2g
+  ssh sysadmin@192.0.2.16 'for p in / /var /var/log /var/log/audit /tmp /home /boot /boot/efi; do findmnt -no TARGET,SOURCE,OPTIONS --mountpoint "$p" || echo "$p: not mounted"; done'
   ssh sysadmin@192.0.2.16 'swapon --show; ls /swap.img'   # the swap volume only; no /swap.img
   ```
 
@@ -369,13 +369,18 @@ is refused, naming a server on the default 32 GB disk ("add up to 29 GB ... 33 G
   ```
 
 - [ ] The baseline with `hardening_auditd_enabled: true` passes, and auditd writes to its own volume:
-  `ssh sysadmin@192.0.2.16 'sudo ls -l /var/log/audit'` lists `audit.log`.
+  `ssh -t sysadmin@192.0.2.16 'sudo ls -l /var/log/audit'` lists `audit.log`.
 - [ ] A volume grows from the free space while mounted, as
-  [interfaces.md](interfaces.md#disk-layouts) describes, and a reboot comes back up with it:
+  [interfaces.md](interfaces.md#disk-layouts) describes, and a reboot comes back up with it (the boot ID
+  changes, so the size after it is the rebooted system's):
 
   ```bash
-  ssh sysadmin@192.0.2.16 'sudo lvextend --resizefs -L +1G ubuntu-vg/var && df -h /var'
-  ssh sysadmin@192.0.2.16 sudo systemctl reboot; sleep 60; ssh sysadmin@192.0.2.16 'findmnt -no SIZE /var'
+  ssh -t sysadmin@192.0.2.16 'sudo lvextend --resizefs -L +1G ubuntu-vg/var && df -h /var'   # about 1G more
+  before="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)"
+  ssh -t sysadmin@192.0.2.16 'sudo systemctl reboot'; sleep 60
+  after="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)"
+  [ -n "$after" ] && [ "$after" != "$before" ] && echo rebooted   # rebooted
+  ssh sysadmin@192.0.2.16 'df -h /var'   # the size lvextend gave it
   ```
 
 ## Several nodes
