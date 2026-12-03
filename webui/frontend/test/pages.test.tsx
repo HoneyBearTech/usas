@@ -372,6 +372,40 @@ describe("the defaults page", () => {
   });
 });
 
+describe("the defaults page's disk layout", () => {
+  it("offers lvm-split with its volume sizes and the /tmp switch, and shows the server's refusal by the sizes", async () => {
+    const api = new FakeApi({
+      "POST /api/defaults": (c) => c.body.autoinstall_lvm_volumes === "root 30"
+        ? reply(422, { errors: { autoinstall_lvm_volumes: "web-00: The lvm-split volumes add up to 30 GB." } })
+        : { message: "Saved the defaults." },
+    });
+    renderAt("/defaults");
+    await loaded();
+    const group = screen.getAllByRole("group").find((g) => g.querySelector("legend")?.textContent === "Installation") as HTMLElement;
+    const layout = within(group).getByLabelText("Disk layout") as HTMLSelectElement;
+    expect([...layout.options].map((o) => o.value)).toEqual(expect.arrayContaining(["lvm", "lvm-split", "direct", "zfs"]));
+    const sizes = within(group).getByLabelText("Volume sizes (lvm-split)") as HTMLInputElement;
+    expect(sizes.value).toBe("root 10, var 6, var_log 3, var_log_audit 1, tmp 2, home 2, swap 2");
+    const noexec = within(group).getByLabelText("No programs run from /tmp (lvm-split)") as HTMLInputElement;
+    expect(noexec.checked).toBe(true);
+    await userEvent.selectOptions(layout, "lvm-split");
+    await userEvent.clear(sizes);
+    await userEvent.type(sizes, "root 30");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findAllByText(/add up to 30 GB/);
+    expect(sizes.getAttribute("aria-invalid")).toBe("true");
+    expect(sizes.getAttribute("aria-describedby")).toContain("f-autoinstall_lvm_volumes-error");
+    await userEvent.clear(sizes);
+    await userEvent.type(sizes, "root 20");
+    await userEvent.click(noexec);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved the defaults.");
+    const body = api.posts("/api/defaults")[1].body;
+    expect(body).toMatchObject({ autoinstall_storage_layout: "lvm-split", autoinstall_lvm_volumes: "root 20" });
+    expect(body.autoinstall_tmp_noexec).toBeUndefined();
+  });
+});
+
 describe("the hardening page", () => {
   it("groups SSH, the firewall, Fail2Ban, the extras, notifications and the relay, and saves", async () => {
     const api = new FakeApi({ "POST /api/hardening": () => ({ message: "Saved the hardening settings." }) });

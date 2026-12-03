@@ -41,7 +41,7 @@ from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
 from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
-from .schema import Field, Invalid, Schema, display_value, parse_value, token_vault_name
+from .schema import Field, Invalid, Schema, display_value, lvm_volumes_total, parse_value, token_vault_name
 from .sshkeys import (
     KeyProblem,
     Keys,
@@ -195,6 +195,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     # What an x86-64-v3 release needs of the node's CPU (roles/proxmox_vm/tasks/cpu_check.yml).
     x86_64_v3_ids = tuple(str(i) for i in schema.roles.var("os_catalog_x86_64_v3_ids"))
     x86_64_v3_flags = tuple(str(f) for f in schema.roles.var("provision_x86_64_v3_flags"))
+    # A server's disk size unless it sets its own (roles/proxmox_vm/defaults/main.yml), for the lvm-split check.
+    disk_gb_default = int(schema.roles.default_for("vm_disk_gb", "proxmox_vm"))
     store = Store(settings, schema)
     auth = Auth(settings)
     passkeys = Passkeys(settings)
@@ -933,12 +935,37 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         needs = []
         if not setting(config, "vm_secure_boot"):
             needs.append("Secure Boot keys (under Installation, More settings)")
-        if setting(config, "autoinstall_storage_layout") != "lvm":
-            needs.append("the lvm disk layout")
+        if setting(config, "autoinstall_storage_layout") not in ("lvm", "lvm-split"):
+            needs.append("the lvm or lvm-split disk layout")
         if needs:
             errors["vm_disk_encryption"] = "Encrypting the root disk needs " + " and ".join(needs) + "."
         if not config.secret_is_set("vault_disk_passphrase") and passphrase not in errors:
             errors[passphrase] = "Set a disk passphrase: it unlocks the disk when the TPM doesn't."
+
+    def lvm_split_problem(config: Config, server: dict[str, Any]) -> str:
+        """roles/proxmox_vm/tasks/main.yml's check that the lvm-split layout's volumes fit a server's disk, for a
+        server the Ubuntu installer builds with that layout; else ""."""
+        if (setting(config, "autoinstall_storage_layout") != "lvm-split"
+                or server_os(config, server)[1] != "autoinstall"):
+            return ""
+        total = lvm_volumes_total(setting(config, "autoinstall_lvm_volumes"))
+        disk = server.get("vm_disk_gb") or disk_gb_default
+        reserved = schema.roles.var("provision_lvm_reserved_gb")
+        if total is None or not isinstance(disk, int) or total + reserved <= disk:
+            return ""
+        return (f"The lvm-split volumes add up to {total} GB, and with the {reserved} GB the boot partitions and "
+                f"headers take, that's {total + reserved} GB: more than the {disk} GB disk. Make the volumes smaller "
+                "or the disk bigger.")
+
+    def default_lvm_split_problems(config: Config, errors: dict[str, str]) -> None:
+        """lvm_split_problem of every server, on the volume sizes field."""
+        if "autoinstall_lvm_volumes" in errors or "autoinstall_storage_layout" in errors:
+            return
+        for srv in config.servers:
+            problem = lvm_split_problem(config, srv)
+            if problem:
+                errors["autoinstall_lvm_volumes"] = f"{srv['name']}: {problem}"
+                return
 
     @app.get("/api/defaults")
     async def defaults_data(request: Request):
@@ -967,6 +994,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         problems = apply_section("defaults", form, config, KEY_FIELDS if preview else ())
         if not preview:
             disk_encryption_problems(config, problems.errors)
+            default_lvm_split_problems(config, problems.errors)
             default_os_problems(config, problems.errors)
             default_net6_problems(config, problems.errors)
         if problems:
@@ -1048,6 +1076,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if f"servers-{i}-vm_os" not in errors and f"servers-{i}-vm_install_method" not in errors:
                 for p in os_problems(config, row):
                     errors.setdefault(f"servers-{i}-{p.field}", p.message)
+                if f"servers-{i}-vm_disk_gb" not in errors:
+                    problem = lvm_split_problem(config, row)
+                    if problem:
+                        errors[f"servers-{i}-vm_disk_gb"] = problem
             member_problems(row, config, errors)
         return rows, errors
 

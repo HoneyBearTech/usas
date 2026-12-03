@@ -596,9 +596,105 @@ def test_disk_encryption_needs_secure_boot_lvm_and_a_passphrase(ui):
     assert r.status_code == 422
     errors = r.json()["errors"]
     assert errors["vm_disk_encryption"] == ("Encrypting the root disk needs Secure Boot keys (under Installation, "
-                                            "More settings) and the lvm disk layout.")
+                                            "More settings) and the lvm or lvm-split disk layout.")
     assert "Set a disk passphrase" in errors["vm_disk_passphrase"]
     assert "vm_disk_encryption" not in ui.app_state.store.load().values  # nothing was saved
+
+
+SPLIT = {**DEFAULTS, "autoinstall_storage_layout": "lvm-split"}
+
+
+def test_lvm_split_layout_and_its_volume_sizes(ui, settings):
+    data = get(ui, "/api/defaults").json()
+    fields = {f["name"]: f for f in data["fields"]}
+    # The layouts and the sizes' default come from the role.
+    assert fields["autoinstall_storage_layout"]["choices"] == ["lvm", "lvm-split", "direct", "zfs"]
+    assert fields["autoinstall_lvm_volumes"]["default"] == ("root 10, var 6, var_log 3, var_log_audit 1, tmp 2, "
+                                                            "home 2, swap 2")
+    assert data["values"]["autoinstall_lvm_volumes"] == fields["autoinstall_lvm_volumes"]["default"]
+    assert fields["autoinstall_tmp_noexec"]["kind"] == "bool" and data["values"]["autoinstall_tmp_noexec"] is True
+    # Saved in the role's order, as whole numbers, with /tmp noexec off.
+    form = {**SPLIT, "autoinstall_lvm_volumes": "swap 1,\n var 8, root 12", "autoinstall_tmp_noexec": ""}
+    r = post(ui, "/defaults", {"action": "save", **form})
+    assert r.status_code == 200, r.json()
+    inventory = load_yaml(settings.inventory_file.read_text())["all"]["vars"]
+    assert inventory["autoinstall_storage_layout"] == "lvm-split"
+    assert list(inventory["autoinstall_lvm_volumes"].items()) == [("root", 12), ("var", 8), ("swap", 1)]
+    assert inventory["autoinstall_tmp_noexec"] is False
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == "root 12, var 8, swap 1"
+    # Left empty, the role's defaults apply and the inventory doesn't set them.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": ""}).status_code == 200
+    assert "autoinstall_lvm_volumes" not in settings.inventory_file.read_text()
+    assert "autoinstall_tmp_noexec" not in settings.inventory_file.read_text()
+
+
+@pytest.mark.parametrize(("sizes", "message"), [
+    ("var 6", "Give root (/) a size"),
+    ("root 4", "root needs at least 5 GB"),
+    ("root 10, opt 2", "the folders are root, var, var_log, var_log_audit, tmp, home, swap"),
+    ("root 10, var 0", "whole number of GB, at least 1"),
+    ("root 10, var 1.5", "whole number of GB, at least 1"),
+    ("root 10G", "whole number of GB, at least 1"),
+    ("root 10, root 12", "give root once"),
+    ("root=10", "write a folder and its size in GB"),
+    ("root 10 var 6", "write a folder and its size in GB"),
+    ("root {{x}}", "whole number of GB, at least 1"),
+])
+def test_lvm_split_sizes_the_role_would_refuse_are_refused(ui, sizes, message):
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": sizes})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
+    assert message in r.json()["errors"]["autoinstall_lvm_volumes"]
+    assert "autoinstall_lvm_volumes" not in ui.app_state.store.load().values
+
+
+def test_lvm_split_volumes_must_fit_each_servers_disk(ui):
+    configure(ui, servers=2)  # web-00 and web-01, on the default 32 GB disk
+    servers = {"server_count": "2", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
+               "servers-0-pve_vmid": "4000", "servers-1-name": "web-01", "servers-1-ansible_host": "10.0.0.11",
+               "servers-1-pve_vmid": "4001"}
+    # 26 GB of volumes and 4 for the boot partitions and headers fit 32 GB; 29 GB don't.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT}).status_code == 200
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 20, var 9"})
+    assert r.status_code == 422 and r.json()["errors"] == {"autoinstall_lvm_volumes": (
+        "web-00: The lvm-split volumes add up to 29 GB, and with the 4 GB the boot partitions and headers take, "
+        "that's 33 GB: more than the 32 GB disk. Make the volumes smaller or the disk bigger.")}
+    # Not with a bigger disk on each server; a server built from a cloud image keeps the vendor's layout.
+    rows = {**servers, "servers-0-vm_disk_gb": "33", "servers-1-vm_install_method": "cloud_image"}
+    assert post(ui, "/servers", rows).status_code == 200
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 20, var 9"}).status_code \
+        == 200
+    # The Servers page checks a server's disk against the saved sizes; the lvm layout needs no check.
+    r = post(ui, "/servers", {**servers, "servers-0-vm_disk_gb": "32"})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"servers-0-vm_disk_gb", "servers-1-vm_disk_gb"}
+    assert "add up to 29 GB" in r.json()["errors"]["servers-0-vm_disk_gb"]
+    assert post(ui, "/defaults", {"action": "save", **DEFAULTS}).status_code == 200
+    assert post(ui, "/servers", {**servers, "servers-0-vm_disk_gb": "8"}).status_code == 200
+
+
+def test_disk_encryption_with_the_lvm_split_layout(ui):
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION, "autoinstall_storage_layout": "lvm-split"})
+    assert r.status_code == 200, r.json()
+    assert ui.app_state.store.load().values["autoinstall_storage_layout"] == "lvm-split"
+
+
+def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
+    """Sizes edited by hand in the inventory (as text, as a mapping of strings, or as something else) are shown as
+    they are, and saved again in the field's format if they parse."""
+    configure(ui)
+    for value, shown in (("root 12, swap 1", "root 12, swap 1"), ({"root": "12", "home": 3}, "root 12, home 3"),
+                         ({"root": "12G"}, "root 12G"), (["root"], "['root']"), (12, "12")):
+        inventory = load_yaml(settings.inventory_file.read_text())
+        inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
+        write_private(settings.inventory_file, dump_yaml(inventory))
+        data = get(ui, "/api/defaults").json()
+        assert data["values"]["autoinstall_lvm_volumes"] == shown
+        r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+        if isinstance(value, list | int) or value == {"root": "12G"}:
+            assert r.status_code == 422 and "autoinstall_lvm_volumes" in r.json()["errors"], shown
+            continue
+        assert r.status_code == 200, shown
+        written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
+        assert written == ({"root": 12, "swap": 1} if isinstance(value, str) else {"root": 12, "home": 3})
 
 
 @pytest.mark.parametrize("passphrase", ["too short", "has {{ braces }} in it", "tab\there is not ok",

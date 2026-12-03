@@ -282,7 +282,7 @@ def main() -> None:
         "admin_extra_ssh_keys": "", "authorize_ui_key": "on", "admin_user": "sysadmin",
         "admin_password": "admin password {{ not a template }}", "timezone": "America/Chicago",
         "net_gateway": "10.10.10.1", "net_prefix": "24", "net_dns": "10.10.10.1", "net_search": "example.lan",
-        "autoinstall_storage_layout": "lvm",
+        "autoinstall_storage_layout": "lvm", "autoinstall_tmp_noexec": "on",
     }
     status, data = ui.post("/defaults", {"action": "preview", **defaults})
     found = data.get("keys", {})

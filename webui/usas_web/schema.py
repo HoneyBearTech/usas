@@ -106,6 +106,11 @@ DISK_FORMATS = ("data_disks_keys", "data_disks_fs", "data_disks_size_pattern", "
                 "data_disks_storage_pattern", "data_disks_mount_pattern", "data_disks_mount_reserved", "data_disks_max")
 # The size the role takes at most, checked inline in roles/data_disks/tasks/check.yml.
 DISK_SIZE_MAX = 65536
+# The lvm-split layout's volumes and sizes (roles/proxmox_vm/vars/main.yml), for the volume sizes field.
+LVM_FORMATS = ("provision_lvm_volumes", "provision_lvm_size_pattern", "provision_lvm_root_min_gb",
+               "provision_lvm_reserved_gb")
+# The fields whose ui_pattern names a format parsed by parse_value (with the role's formats) rather than a pattern.
+PARSED_FORMATS = ("ufw_rule", "network_cards", "data_disks", "lvm_volumes")
 
 # Formats the roles check inline in their assert tasks rather than in vars/main.yml (kept in step with
 # roles/*/tasks/main.yml; tests/test_schema.py reads those tasks to check).
@@ -306,8 +311,12 @@ SECTIONS: dict[str, tuple[Spec, ...]] = {
         S("net6_prefix", "IPv6 prefix length", "int", "proxmox_vm", pattern_var="provision_ipv6_prefix_pattern",
           minimum=IPV6_PREFIX_RANGE[0], maximum=IPV6_PREFIX_RANGE[1]),
         S("net6_gateway", "IPv6 gateway", "text", "proxmox_vm", pattern_var="provision_ipv6_pattern"),
-        S("autoinstall_storage_layout", "Disk layout", "choice", "proxmox_vm", ui_choices=("lvm", "direct", "zfs"),
+        S("autoinstall_storage_layout", "Disk layout", "choice", "proxmox_vm",
+          choices_var="provision_storage_layouts",
           help="For the Ubuntu installer; cloud images come with their own layout."),
+        S("autoinstall_lvm_volumes", "Volume sizes (lvm-split)", "text", "proxmox_vm", ui_pattern="lvm_volumes",
+          help="Comma-separated, each a folder and its size in GB, like root 20, var 10, swap 2."),
+        S("autoinstall_tmp_noexec", "No programs run from /tmp (lvm-split)", "bool", "proxmox_vm"),
         S("vm_secure_boot", "Secure Boot keys", "bool", "proxmox_vm", advanced=True),
         S("vm_disk_encryption", "Encrypt the root disk", "bool", "proxmox_vm",
           help="Only for VMs created from now on; existing VMs are left as they are."),
@@ -547,10 +556,10 @@ class Schema:
         else:
             choices = spec.ui_choices
         for p in patterns:
-            if p not in ("ufw_rule", "network_cards", "data_disks"):
+            if p not in PARSED_FORMATS:
                 re.compile(p)
-        names = {"network_cards": NIC_FORMATS, "data_disks": DISK_FORMATS, "ufw_rule": UFW_FORMATS}.get(
-            spec.ui_pattern or "", ())
+        names = {"network_cards": NIC_FORMATS, "data_disks": DISK_FORMATS, "ufw_rule": UFW_FORMATS,
+                 "lvm_volumes": LVM_FORMATS}.get(spec.ui_pattern or "", ())
         formats = {name: self.roles.var(name) for name in names}
         return Field(spec=spec, default=default, help=help_text, pattern=pattern, choices=choices, patterns=patterns,
                      formats=formats, choice_labels=labels)
@@ -570,6 +579,8 @@ class Schema:
                 used.update(DISK_FORMATS)
             if s.ui_pattern == "ufw_rule":
                 used.update(UFW_FORMATS)
+            if s.ui_pattern == "lvm_volumes":
+                used.update(LVM_FORMATS)
         return used
 
 
@@ -590,7 +601,7 @@ class Invalid(Problem, ValueError):
 
 def _check(patterns: tuple[str, ...], value: str, what: str) -> None:
     for pattern in patterns:
-        if pattern in ("ufw_rule", "network_cards", "data_disks"):
+        if pattern in PARSED_FORMATS:
             pass  # parsed with the role's formats by parse_value
         elif not re.match(pattern, value):
             raise Invalid(f"{what} isn't in the accepted format.")
@@ -723,6 +734,45 @@ def format_disk(disk: dict[str, Any]) -> str:
     return " ".join(words)
 
 
+def parse_lvm_volumes(text: str, formats: dict[str, Any]) -> dict[str, int]:
+    """'root 10, var 6, swap 2' -> an autoinstall_lvm_volumes mapping, in the role's order, each name and size checked
+    against the proxmox_vm role's own formats."""
+    names = list(formats["provision_lvm_volumes"])
+    volumes: dict[str, int] = {}
+    for item in split_list(text):
+        words = item.split()
+        if len(words) != 2:
+            raise Invalid(f"'{item}': write a folder and its size in GB, like var 6.")
+        name, size = words
+        if name not in names:
+            raise Invalid(f"'{item}': the folders are {', '.join(names)}.")
+        if name in volumes:
+            raise Invalid(f"'{item}': give {name} once.")
+        if not re.match(formats["provision_lvm_size_pattern"], size):
+            raise Invalid(f"'{item}': the size is a whole number of GB, at least 1.")
+        volumes[name] = int(size)
+    if "root" not in volumes:
+        raise Invalid("Give root (/) a size, like root 10.")
+    if volumes["root"] < formats["provision_lvm_root_min_gb"]:
+        raise Invalid(f"root needs at least {formats['provision_lvm_root_min_gb']} GB.")
+    return {name: volumes[name] for name in names if name in volumes}
+
+
+def format_lvm_volumes(volumes: Any) -> str:
+    """The volume sizes as the field shows them; a hand-edited value it can't read is shown as written."""
+    if not isinstance(volumes, dict):
+        return str(volumes)
+    return ", ".join(f"{name} {size}" for name, size in volumes.items())
+
+
+def lvm_volumes_total(volumes: Any) -> int | None:
+    """The sum of the volume sizes, or None if they aren't whole numbers (the role refuses those)."""
+    if not isinstance(volumes, dict) or not all(re.match(DIGITS, str(v)) and not isinstance(v, bool)
+                                                for v in volumes.values()):
+        return None
+    return sum(int(v) for v in volumes.values())
+
+
 def format_ufw_rule(rule: dict[str, Any]) -> str:
     text = f"{rule.get('port')}/{rule.get('proto', 'tcp')}"
     if rule.get("from") and rule.get("from") != "any":
@@ -788,6 +838,8 @@ def parse_value(f: Field, raw: Any) -> Any:
         if (f.minimum is not None and number < f.minimum) or (f.maximum is not None and number > f.maximum):
             raise Invalid(f"{f.label} must be between {f.minimum} and {f.maximum}.")
         return number
+    if f.pattern == "lvm_volumes":
+        return parse_lvm_volumes(text, f.formats)
     if f.kind == "choice":
         if text not in (f.choices or ()):
             raise Invalid(f"{f.label} must be one of: {', '.join(f.choices or ())}.")
@@ -805,6 +857,8 @@ def display_value(f: Field, value: Any) -> Any:
         return value
     if isinstance(value, bool):  # as YAML writes it
         return "true" if value else "false"
+    if f.pattern == "lvm_volumes":
+        return format_lvm_volumes(value)
     if f.kind == "list":
         if f.pattern == "ufw_rule":
             return "\n".join(format_ufw_rule(r) for r in value or [])
