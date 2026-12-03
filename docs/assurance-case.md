@@ -235,7 +235,7 @@ this kind:
 | **Incorrect default permissions** (CWE-276) | Explicit file modes everywhere (`0600` seed files, `0440` sudoers validated with `visudo`, `0644` configuration); ansible-lint's `risky-file-permissions` rule. |
 | **Improper restriction of authentication attempts** (CWE-307) | SSH key-only, `MaxAuthTries 4`, UFW rate limit and Fail2Ban with incremental bans. An encrypted VM's console prompt allows three passphrases per boot (`tries=5` in its crypttab, `roles/proxmox_vm/templates/user-data.j2`), each slowed by LUKS2's Argon2id key derivation; more takes a reset. |
 | **Improper privilege management** (CWE-269) | Least-privilege API token with privilege separation; no root SSH on servers. Passwordless sudo for the admin user is a documented default that can be turned off. |
-| **Use of components with known vulnerabilities** (CWE-1104) | Renovate for the Python and npm packages, Actions and base images (Dependabot alerts stay on); dependency review and osv-scanner on pull requests; the baseline upgrades packages and turns on unattended security upgrades on every server. |
+| **Use of components with known vulnerabilities** (CWE-1104) | Renovate for the Python and npm packages, Actions, Ansible collections and base images (Dependabot alerts stay on), its patch, minor and digest updates merging by themselves after the required checks (majors wait; [dependencies.md](dependencies.md#tracking-dependencies) lists the other exceptions); dependency review and osv-scanner on pull requests; the baseline upgrades packages and turns on unattended security upgrades on every server. |
 | **Weak password hashing** (CWE-916) | SHA-512 crypt with a random salt (key-stretched) for the admin password; SSH doesn't accept passwords at all. |
 | **Destructive operations without confirmation** (lockouts, wiped disks) | Existing VMs are skipped; an extra disk is formatted only when `blkid -p` finds nothing on it, and taken as the disk's own only when blkid reports exactly its type and label, read one field per newline (`roles/data_disks/filter_plugins/data_disks.py`, fuzzed in `tests/fuzz/fuzz_data_disks.py`); the firewall opens SSH before enabling; a new SSH port is verified before the old one closes; the warning in the README and docs; `LIMIT=` and `--check --diff` for trying changes on one host. |
 | **CI/CD weaknesses** (untrusted input in workflows, excessive token permissions) | `pull_request` only (no `pull_request_target`), read-only top-level permissions, actions pinned by commit SHA, untrusted event data only through `env:`; CodeQL analyses the workflows and actionlint lints them. |
@@ -263,7 +263,7 @@ this kind:
 | **Open redirect** (CWE-601) | The sign-in page returns only to the UI's own pages. |
 | **Sensitive data in responses or logs** (CWE-200, CWE-532) | Saved secrets are never sent back (the API says only whether one is saved); run logs mask the Vault's values; pages and API answers are `Cache-Control: no-store`. The status API's answer is built from fixed fields (counts, the playbook's key from the fixed table, a result word, times), never from inventory text; a test seeds distinctive names, addresses and secrets and checks none is in it. The log records the status token's use, never the token. |
 | **Memory-safety weaknesses** (CWE-787, CWE-125, CWE-416) | Not applicable: the project is YAML and Jinja run by Ansible (Python), the web UI's server is Python and its app TypeScript run by the browser, all memory-safe runtimes. |
-| **Supply chain of the app's npm packages** (CWE-1357, CWE-506) | Exact versions with integrity hashes in `package-lock.json`, `npm ci` with install scripts off, versions at least two weeks old when added; only the built files reach the image; OSV, dependency review and Renovate watch the lock file ([dependencies.md](dependencies.md)). |
+| **Supply chain of the app's npm packages** (CWE-1357, CWE-506) | Exact versions with integrity hashes in `package-lock.json`, `npm ci` with install scripts off, the first versions at least two weeks old when added, later patch and minor updates from Renovate merging 3 days after their release; only the built files reach the image; OSV, dependency review and Renovate watch the lock file ([dependencies.md](dependencies.md)). |
 
 ## 5. Verification evidence
 
@@ -287,8 +287,10 @@ this kind:
   are also scanned with Trivy and fail on fixable high or critical vulnerabilities.
 - **Secret scanning**: gitleaks over the whole history on every change, plus GitHub secret scanning with
   push protection.
-- **Dependency checks**: dependency review on pull requests and Dependabot alerts on `main`, with Renovate proposing the updates
-  ([dependencies.md](dependencies.md)).
+- **Dependency checks**: dependency review on pull requests and Dependabot alerts on `main`, with Renovate proposing
+  the updates, those of the Ansible collections among them. Its patch, minor and digest updates merge by themselves
+  after the required checks; majors wait ([dependencies.md](dependencies.md#tracking-dependencies) lists the other
+  exceptions).
 - **Fuzzing on every pull request** (and ten minutes per target weekly): Atheris targets render the real
   templates and Jinja expressions from the roles with arbitrary inputs and check that nothing an accepted
   value contains can add or change a setting, that the status API's header parser accepts nothing but a

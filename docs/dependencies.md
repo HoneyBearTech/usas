@@ -78,13 +78,13 @@ notes list the exact ansible-core and collection versions the release's checks r
 (`scripts/tested-versions.sh`, run by the release workflow), and the script fails if an installed collection
 differs from its pin, so a release can't list versions it didn't test with.
 
-The web UI's app is built from npm packages. `npm ci` installs exactly what `package-lock.json` lists and
-refuses a package whose contents don't match its recorded hash; no package runs an install script
-(`webui/frontend/.npmrc` sets `ignore-scripts`, and nothing in the tree needs one). Versions were chosen
-at least two weeks after their release. Only the build output reaches the container image: one script
-with React in it, one stylesheet and the font files, with the licences of React, its scheduler and the
-fonts in `/usr/share/licenses/ubuntu-server-auto-setup/third-party/`. Node, npm and the development tools
-stay in the image's build stage.
+The web UI's app is built from npm packages. `npm ci` installs exactly what `package-lock.json` lists and refuses a
+package whose contents don't match its recorded hash; no package runs an install script (`webui/frontend/.npmrc`
+sets `ignore-scripts`, and nothing in the tree needs one). The first versions were chosen at least two weeks after
+their release; later patch and minor updates from Renovate merge 3 days after their release (see below). Only the
+build output reaches the container image: one script with React in it, one stylesheet and the font files, with the
+licences of React, its scheduler and the fonts in `/usr/share/licenses/ubuntu-server-auto-setup/third-party/`. Node,
+npm and the development tools stay in the image's build stage.
 
 ## Tracking dependencies
 
@@ -101,38 +101,59 @@ stay in the image's build stage.
   | `requirements-fuzz.txt` | pip_requirements | The hash-pinned `atheris`. Renovate may propose a new pin, but the hashes must be rewritten, so the maintainer reviews it; `requirements-fuzz.in`'s floor moves by hand |
   | `webui/frontend/package.json` and its lock file | npm | `react`, `react-dom` and their type packages move together; the development tools' minor and patch updates come as one pull request; `@types/node` majors are left to the maintainer |
   | `.github/workflows/*.yml` | GitHub Actions | Minor and patch updates of the actions grouped; the three `github/codeql-action` actions always move together; `python-version` and `node-version` of the jobs follow the same limits as the images |
-  | The digest-pinned images in `docker run` commands in `checks.yml` and `release.yml` (actionlint, hadolint, osv-scanner, Trivy, gitleaks) | regex custom manager | Tag and digest move together |
+  | The digest-pinned images in `docker run` commands in `checks.yml` and `release.yml` (actionlint, hadolint, osv-scanner, Trivy, gitleaks) | regex custom manager | Tag and digest move together; a digest update on its own waits for the maintainer |
   | `Dockerfile`, `tests/images/pve-node/Dockerfile`, `tests/images/ubuntu-target/Dockerfile` | Dockerfile | Python stays below 3.15 (ansible-core 2.20 supports 3.12 to 3.14), Node.js on long-term-support releases (even numbers); the test target image's stages keep their release and only their digests move |
-  | `requirements.yml` | Ansible Galaxy | Proposes each new collection version as its own pull request that moves the exact pin; the pull request runs the full tests and waits for the maintainer to merge it |
+  | `requirements.yml` | Ansible Galaxy | Proposes each new collection version as its own pull request that moves the exact pin; the pull request runs the full tests, and a minor or patch release then merges by itself (a major waits for the maintainer) |
 
   The rest of `tests/` is not scanned, and the project's own image in `docker-compose.yml` is not updated.
 
-  **What merges by itself.** Patch and minor updates of the Python and npm packages and the GitHub Actions
-  merge (squash) once every required check passes, including the integration tests that run every playbook,
-  after a 3-day wait from the release of the updated package, so a bad release has time to be pulled. The
-  wait covers that package only. Major updates Renovate proposes wait for the maintainer, but an automatic
-  patch or minor update may bring along other pins its new version requires, sometimes a new major of a
-  dependency: `pip-compile` and `npm` move them in the same lock-file update, with no age or update-type check
-  of their own (Dependabot's auto-merge did the same). Every required check, including the integration tests
-  and the image smoke test, still gates the merge. A security fix skips the wait and merges the same way, as Dependabot's did, only if it is a
-  patch or minor update. Related packages (a monorepo's) arrive in one pull request. The CentOS Stream digests of the test target
-  image (`tests/images/ubuntu-target/Dockerfile`) merge the same way with no wait, because quay.io deletes the
-  old digest within days and the integration tests break on CentOS Stream until the new one is in. As a
-  fallback for the days that pull request hasn't merged, the CentOS Stream integration jobs run
+  **What merges by itself.** Patch, minor and digest updates (and pinning an image by digest) merge by themselves,
+  with the exceptions below. That covers the Python and npm packages, the GitHub Actions, the Ansible collections,
+  the container images (the web UI image's Python and Node.js bases, the test images and the tool images in the
+  workflows) and the `python-version` and `node-version` of the CI jobs. The exceptions are a digest update of a
+  GitHub Action or of a tool image run in the workflows, and what else waits for the maintainer (below). Each
+  automatic update merges (squash) once every required check passes; the playbook integration tests run among them
+  when the change touches what they cover.
+
+  Patch and minor updates of the Python and npm packages, the Actions and the Ansible collections first wait 3
+  days from the release of the updated package, so a bad release has time to be pulled. The wait covers that
+  package only. Images and the CI interpreter versions have no wait, because their sources don't reliably say when
+  a version was published. A security fix skips the wait and merges
+  the same way, only if it is not a major update. An automatic update may bring along other pins its new version
+  requires, sometimes a new major of a dependency: `pip-compile` and `npm` move them in the same lock-file update,
+  with no age or update-type check of their own (Dependabot's auto-merge did the same). Related packages (a
+  monorepo's) arrive in one pull request.
+
+  What this leaves to the checks, and what they don't cover:
+
+  - No person looks at an automatic update before it reaches `main`: one that passes the tests but behaves
+    differently on a real Proxmox VE server gets in, until the release checks find it.
+  - The release workflow doesn't run on these pull requests, and the real-VM tests (installer ISO, cloud images) run
+    only when a pull request touches what they cover, and weekly. An update that breaks only them may be found by
+    the weekly run or the release check.
+  - Images, including the web UI image's bases and new versions of the scanner tools run in CI, can merge on the day
+    they are published: a bad image that still passes the checks gets in.
+  - The web UI image's own Python and Node.js bases follow the same rules: a minor move the holds allow (Python
+    below 3.15, even Node.js releases only) merges with no wait.
+  - A newer minor Python for the CI jobs (below 3.15) counts as a minor update and merges if every check passes.
+
+  The CentOS Stream digests of the test target image (`tests/images/ubuntu-target/Dockerfile`) can't wait long:
+  quay.io deletes the old digest within days and the integration tests break on CentOS Stream until the new one is
+  in. As a fallback for the days that pull request hasn't merged, the CentOS Stream integration jobs run
   [`tests/repin-centos-stream.sh`](../tests/repin-centos-stream.sh) first: a digest quay.io no longer serves is
   replaced, for that run only and with a warning on the run, by the digest the tag points at now. The committed
   pins stay digests (OpenSSF Scorecard's Pinned-Dependencies check reads the Dockerfile), and `make
   repin-centos` repins them by hand if Renovate is ever stuck.
 
-  **What waits for the maintainer.** Major updates; every other image update (all the other images, their
-  digests and tags, including the web UI image's Python and Node.js base images and the tool images in the
-  workflows); the `python-version` and `node-version` of the CI jobs; and anything Renovate can't classify as
-  a patch or minor update, and a new `atheris` pin. The maintainer also tries runtime-package majors against a disposable VM.
+  **What waits for the maintainer.** Major updates; a digest update of a GitHub Action or of a tool image run in the
+  workflows (both are pinned to an exact release tag, so it means the tag was moved to other content, a supply-chain
+  warning sign); anything Renovate can't classify as a patch, minor or digest update; and a new `atheris` pin. The
+  maintainer also tries runtime-package majors against a disposable VM.
 - **Ansible collections**: Renovate proposes every new version, including new major versions, as its own pull
-  request, and nothing merges by itself. The maintainer reads the collection's changelog before merging, and
-  checks the collections' security advisories at least monthly and before every release: neither the scanners in
-  CI nor Renovate's alerts know Galaxy collections, so a collection security fix is only visible as one of
-  these pull requests.
+  request. A minor or patch release merges by itself once the tests pass, after the 3-day wait; a major waits for
+  the maintainer, who reads the collection's changelog before merging. The maintainer checks the collections'
+  security advisories at least monthly and before every release: neither the scanners in CI nor Renovate's alerts
+  know Galaxy collections, so a collection security fix arrives only as one of these ordinary updates.
 - **Every pull request** runs **dependency review**, which fails when the change adds or updates a
   dependency with a known vulnerability of moderate or higher severity, or with a license outside the
   allowlist.

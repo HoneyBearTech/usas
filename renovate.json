@@ -219,52 +219,68 @@
       ]
     },
     {
-      "description": "Patch and minor updates of the Python and npm packages and the GitHub Actions merge by themselves (squash, once every required check passes) after a 3-day wait. Security fixes skip the wait (Renovate's vulnerabilityAlerts default) and merge the same way only if they are patch or minor. Majors and updates without a version level never match",
+      "description": "Every patch, minor and digest update (also pinning a digest), from any source, merges by itself (squash, once every required check passes), except a digest update of an action or of a tool image run in the workflows (below). Majors and updates without a version level never match",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pinDigest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "A 3-day wait after a release for the Python and npm packages and the Ansible collections, whose sources say when a version was published. Security fixes skip the wait (Renovate's vulnerabilityAlerts default). Images and the CI interpreter versions have no wait: their sources don't reliably give a date",
       "matchManagers": [
         "pip_requirements",
         "pip-compile",
         "npm",
-        "github-actions"
+        "ansible-galaxy"
       ],
       "matchUpdateTypes": [
         "minor",
         "patch"
       ],
-      "automerge": true,
       "minimumReleaseAge": "3 days"
     },
     {
-      "description": "Never by themselves: Docker image updates of any kind, including docker:// and container images named in workflows",
-      "matchDatasources": [
-        "docker"
-      ],
-      "automerge": false
-    },
-    {
-      "description": "The CI jobs' interpreter versions (python-version, node-version) wait for the maintainer: they move the interpreter the checks run on",
+      "description": "The same 3-day wait for the GitHub Actions themselves (not the CI jobs' python-version and node-version, and not docker:// images)",
       "matchManagers": [
         "github-actions"
       ],
-      "matchDepNames": [
-        "python",
-        "node"
+      "matchDepTypes": [
+        "action"
       ],
-      "automerge": false
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "The one image exception: the CentOS Stream digests of the test target image merge by themselves with no wait, because quay.io deletes the digest a tag left within days and the integration tests break while the update waits. Digest updates only; a move to another tag still waits for the maintainer",
-      "matchFileNames": [
-        "tests/images/ubuntu-target/Dockerfile"
+      "description": "A digest update of an action means its exact release tag was moved to other code, a supply-chain warning sign: so it waits for the maintainer",
+      "matchManagers": [
+        "github-actions"
       ],
-      "matchPackageNames": [
-        "centos/centos",
-        "quay.io/centos/centos"
+      "matchDepTypes": [
+        "action"
       ],
       "matchUpdateTypes": [
         "digest"
       ],
-      "automerge": true,
-      "minimumReleaseAge": null
+      "automerge": false
+    },
+    {
+      "description": "A digest update of a tool image run in the workflows means its exact release tag was moved to other content: so it waits for the maintainer, like an action's",
+      "matchFileNames": [
+        ".github/workflows/**"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": false
     },
     {
       "description": "The packages the lock files pin only because something else needs them are indirect dependencies to Renovate, which it turns off by default. Turn them on: every pin in requirements-ci.txt and requirements-webui.txt may move (the .in files and the hand-set floors never change)",

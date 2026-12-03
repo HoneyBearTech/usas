@@ -61,14 +61,14 @@ together is in [docs/architecture.md](docs/architecture.md).
 | gitleaks | no secrets in the change or anywhere in the history | `gitleaks git .` | every pull request and push to `main` (required) |
 | ruff | the web UI's Python: style, bugs and bandit's security rules, as configured in `ruff.toml` | `ruff check` (part of `make lint`) | every pull request and push to `main` (required, in "Lint + syntax check") |
 | hadolint | the Dockerfile | `docker run --rm -i hadolint/hadolint < Dockerfile` | every pull request and push to `main` (required, in "Lint + syntax check") |
-| CodeQL | the GitHub Actions workflows, the Python code and the web UI app's TypeScript (CodeQL has no Ansible analysis) | n/a | every pull request, `main` and weekly |
+| CodeQL | the GitHub Actions workflows, the Python code and the web UI app's TypeScript (CodeQL has no Ansible analysis) | n/a | every pull request, `main` and weekly (required) |
 | TypeScript | the web UI app and its tests, strict type check | `npm run check` in `webui/frontend` (part of `make webui-test`) | every pull request and push to `main` (required, in "Web UI tests") |
 | osv-scanner | known vulnerabilities in every requirements file and the app's `package-lock.json`, including the lower bounds and what they pull in | `docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner scan source -r /src` | every pull request and push to `main` (required) |
-| Dependency review | new or changed dependencies with known vulnerabilities or disallowed licenses | n/a | every pull request |
+| Dependency review | new or changed dependencies with known vulnerabilities or disallowed licenses | n/a | every pull request (required) |
 | DCO | every commit is signed off | `git log` | every pull request (required) |
 | Integration tests | every playbook end to end: the installer ISO is remastered, VMs are created and installed through a mock Proxmox API (including a failed install that must clean up), and the baseline is applied to an Ubuntu 26.04 container and checked (SSH settings, firewall rules, Fail2Ban jail, sudo, refused password and root logins, key sync, port change). Every playbook must change nothing on a second run, and at least 80% of role tasks must run | `make test` (needs Docker) | every pull request and push to `main` (required) |
 | Web UI tests | the server: sign-in, guards, the API behind every page and form and its validation against the roles' patterns, the inventory and Vault it writes, runs, the page shell; the app: every page against a stand-in API, axe-core and structural accessibility checks, the contrast of every colour pair; at least 80% statement coverage each; and the app in Chromium by keyboard only, with axe-core in every theme | `make webui-test`, `make webui-browser` | every pull request and push to `main` (required) |
-| Image smoke test | the container image, driven like a browser against the mock Proxmox API, with a real playbook run; then `start.ps1` | `make smoke` (needs Docker) | every pull request and push to `main`, and before a release image is pushed |
+| Image smoke test | the container image, driven like a browser against the mock Proxmox API, with a real playbook run; then `start.ps1` | `make smoke` (needs Docker) | every pull request and push to `main` (required), and before a release image is pushed |
 | Fuzzing | the templates and expressions that turn inventory values into files and commands, with arbitrary inputs (Atheris) | `make fuzz` (Linux x86-64) | every pull request and push to `main`, longer weekly |
 | Real installer ISO | The real Ubuntu 26.04 ISO the OS catalog pins, checked against the catalog's checksum and Ubuntu's real signature on `SHA256SUMS` with the shipped key, and the remastering, including identical BIOS and UEFI boot records | `tests/real-iso.sh` (downloads about 3 GB) | weekly, and on pull requests that change the installer roles or the OS catalog |
 | OS catalog | `tools/update_os_catalog.py` offline (unit tests), and every pinned image against the real vendors (signature, checksum, still downloadable) | `make catalog-test`, `make catalog-check` | unit tests on every pull request; the check on pull requests that change the catalog, and weekly (it opens an issue) |
@@ -160,10 +160,11 @@ A check on every pull request fails if a commit lacks the sign-off. To fix it, a
 
 - `main` is protected: changes land only through a pull request that is up to date with `main` and has
   passed every required CI check; no approving review is required. Pull requests are squash-merged. The
-  maintainer's own pull requests are merged after the same checks pass. Renovate's patch and minor updates of
-  the packages and Actions, and the CentOS Stream digests of the test image, merge on their own once every
-  required check passes (after a 3-day wait, except the digests); the other updates wait for the maintainer
-  ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)).
+  maintainer's own pull requests are merged after the same checks pass. Renovate's patch, minor and digest updates
+  merge on their own once every required check passes (the Python and npm packages, the Actions and the Ansible
+  collections after a 3-day wait); major updates, a digest update of a GitHub Action or of a tool image run in the
+  workflows (its release tag moved to other content), updates it can't classify and a new `atheris` pin wait for the
+  maintainer ([docs/dependencies.md](docs/dependencies.md#tracking-dependencies)).
 - Keep each pull request focused on one change, and describe what it does and why.
 - Update `README.md`, `docs/` and the role's `defaults/main.yml` when you change a variable or user-visible
   behaviour (and the web UI's field in `webui/usas_web/schema.py` if it has one), and add a line to
