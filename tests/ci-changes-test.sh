@@ -2,8 +2,9 @@
 # Tests tests/ci-changes.sh, which picks the integration suites a CI run needs: each case makes a throwaway git
 # repository with copies of the two test images, a pull request's change on a branch and the pull request merged
 # into its base (the shape of CI's checkout), then runs the script there and checks its answers. Also checks that
-# the script's systems are exactly the release stages of tests/images/ubuntu-target/Dockerfile. Needs git. Run
-# in CI's lint job; see docs/testing.md.
+# the script's systems are exactly the release stages of tests/images/ubuntu-target/Dockerfile, and that the script
+# fails, with no answers, when git diff fails. Needs bash 4 or newer and git. Run in CI's lint job; see
+# docs/testing.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -75,6 +76,34 @@ check() {
     cat "$TMP/log-$name" >&2
     diff <(echo "$want") "$out" >&2 || true
     fail "$name: wrong answers"
+    return
+  fi
+  echo "ok: $name"
+}
+
+# Commits and merges like check, then runs the script with the extra environment given (VAR=value ...) and
+# checks that it fails, gives no answers and says why.
+check_fails() {
+  local name="$1"; shift
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q -m change
+  git -C "$REPO" switch -q main
+  git -C "$REPO" merge -q --no-ff --no-edit pr
+  local out="$TMP/out-$name"
+  : >"$out"
+  if (cd "$REPO" && env EVENT=pull_request GITHUB_OUTPUT="$out" "$@" bash "$SCRIPT" >"$TMP/log-$name" 2>&1); then
+    cat "$TMP/log-$name" >&2
+    fail "$name: the script didn't fail"
+    return
+  fi
+  if [ -s "$out" ]; then
+    cat "$out" >&2
+    fail "$name: the script failed but gave answers"
+    return
+  fi
+  if ! grep -q "git diff failed" "$TMP/log-$name"; then
+    cat "$TMP/log-$name" >&2
+    fail "$name: the log doesn't say git diff failed"
     return
   fi
   echo "ok: $name"
@@ -186,6 +215,23 @@ check push "$(expect_all)" push
 start manual-run
 bump debian-12
 check manual-run "$(expect_all)" workflow_dispatch
+
+start bad-diff-base
+bump debian-12
+check_fails bad-diff-base DIFF_BASE=nope
+
+# A git that fails only the -U0 diff of an image, after the list of files succeeded.
+mkdir "$TMP/failing-git"
+real_git="$(command -v git)"
+cat >"$TMP/failing-git/git" <<EOF
+#!/bin/sh
+for arg in "\$@"; do [ "\$arg" = -U0 ] && exit 128; done
+exec "$real_git" "\$@"
+EOF
+chmod +x "$TMP/failing-git/git"
+start image-diff-fails
+bump debian-12
+check_fails image-diff-fails PATH="$TMP/failing-git:$PATH"
 
 # The systems the script knows are the release stages of the real image (each FROM pinned to a digest), so a
 # new system's image update can't be narrowed to a list that lacks it.

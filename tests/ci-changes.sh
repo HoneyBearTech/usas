@@ -7,7 +7,8 @@
 # lines), and every changed line of tests/images/pve-node/Dockerfile is a FROM line. Then a changed system runs
 # only its own updates, baseline and Kubernetes jobs, a changed ubuntu-26.04 (the default system, which many
 # tests use) runs everything, and a changed mock Proxmox node runs the playbooks job and its task coverage.
-# Anything it doesn't recognise runs everything.
+# Anything it doesn't recognise runs everything. A git command that fails fails the script, and so the changes
+# job and the "Integration tests" check.
 #
 # Keep the lists below in step with the supported systems: the stages of tests/images/ubuntu-target/Dockerfile,
 # and the releases tests/updates.sh, tests/baseline.sh and tests/kubernetes.sh test in CI. A new test that builds
@@ -21,6 +22,7 @@
 #   DIFF_HEAD      the change (default HEAD)
 # Run it in the repository. Answers: playbooks, updates, baseline and kubernetes (true or false: does the suite
 # run), and updates_os, baseline_os and kubernetes_os (the JSON list of systems each of those jobs runs on).
+# Needs bash 4 or newer (mapfile) and git.
 set -euo pipefail
 
 # The systems: the stages of tests/images/ubuntu-target/Dockerfile named after a release.
@@ -84,11 +86,21 @@ json() {
   echo "[$list]"
 }
 
+# git diff with the arguments given (DIFF_BASE, DIFF_HEAD and any path). A failure stops the script (non-zero
+# exit, no answers), so the changes job fails rather than skip suites it couldn't check.
+git_diff() {
+  if ! git diff --no-renames --no-color --no-ext-diff "$@"; then
+    echo "Can't compare $DIFF_BASE with $DIFF_HEAD: git diff failed, so nothing is decided." >&2
+    exit 1
+  fi
+}
+
 # The changed lines of one file, each with its + or -; nothing for a change with no lines (a mode change, a
 # binary file).
 changed_lines() {
-  git diff --no-renames --no-color --no-ext-diff -U0 "$DIFF_BASE" "$DIFF_HEAD" -- "$1" |
-    awk '/^diff / { hunk = 0; next } /^@@/ { hunk = 1; next } hunk && /^[-+]/ { print }'
+  local diff
+  diff="$(git_diff -U0 "$DIFF_BASE" "$DIFF_HEAD" -- "$1")" || exit 1
+  awk '/^diff / { hunk = 0; next } /^@@/ { hunk = 1; next } hunk && /^[-+]/ { print }' <<<"$diff"
 }
 
 if [ "$EVENT" != pull_request ]; then
@@ -97,7 +109,9 @@ if [ "$EVENT" != pull_request ]; then
 fi
 
 # Any file not listed here runs every suite. --no-renames: a file moved onto the list still counts where it was.
-mapfile -t files < <(git diff --no-renames --name-only "$DIFF_BASE" "$DIFF_HEAD")
+names="$(git_diff --name-only "$DIFF_BASE" "$DIFF_HEAD")" || exit 1
+files=()
+if [ -n "$names" ]; then mapfile -t files <<<"$names"; fi
 all=false
 images=()
 for file in "${files[@]}"; do
@@ -125,7 +139,9 @@ playbooks=false
 removed=()
 added=()
 for file in "${images[@]}"; do
-  mapfile -t lines < <(changed_lines "$file")
+  text="$(changed_lines "$file")" || exit 1
+  lines=()
+  if [ -n "$text" ]; then mapfile -t lines <<<"$text"; fi
   if [ "${#lines[@]}" -eq 0 ]; then
     echo "Needs the integration suites: $file (changed, but no line of it)"
     everything
