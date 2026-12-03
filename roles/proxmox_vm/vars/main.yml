@@ -41,6 +41,22 @@ pve_api_dropped_pattern: >-
 provision_x86_64_v2_cpu_types: [kvm64, qemu64, x86-64-v2, x86-64-v2-AES]
 provision_x86_64_v3_flags: [avx2, bmi2, fma, movbe]
 provision_cpuinfo_file: /proc/cpuinfo
+# The installer's disk layouts (autoinstall_storage_layout), and lvm-split's volumes (autoinstall_lvm_volumes): each
+# one's mount point and mount options, in the order they are mounted. A volume's size is whole GB, root's at least
+# provision_lvm_root_min_gb; provision_lvm_reserved_gb of the disk go to the EFI system partition (1 GB), /boot
+# (2 GB) and the headers. The web UI and tests/fuzz/ read them from here.
+provision_storage_layouts: [lvm, lvm-split, direct, zfs]
+provision_lvm_volumes:
+  root: {path: /, options: ""}
+  var: {path: /var, options: "nodev,nosuid"}
+  var_log: {path: /var/log, options: "nodev,nosuid,noexec"}
+  var_log_audit: {path: /var/log/audit, options: "nodev,nosuid,noexec"}
+  tmp: {path: /tmp, options: "nodev,nosuid,noexec"}
+  home: {path: /home, options: "nodev,nosuid"}
+  swap: {path: "", options: ""}
+provision_lvm_size_pattern: '^[1-9][0-9]{0,4}\Z'
+provision_lvm_root_min_gb: 5
+provision_lvm_reserved_gb: 4
 # Files in which Ubuntu's installer keeps its configuration on the installed system (root-only).
 provision_installer_config_copies:
   - /var/log/installer/autoinstall-user-data

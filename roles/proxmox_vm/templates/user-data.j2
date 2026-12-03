@@ -7,6 +7,7 @@
 {% set encrypt = vm_disk_encryption | bool %}
 {% set layout = {'name': autoinstall_storage_layout, 'sizing-policy': 'all'}
      if autoinstall_storage_layout == 'lvm' else {'name': autoinstall_storage_layout} %}
+{% set split = autoinstall_storage_layout == 'lvm-split' %}
 {# One entry per network card, matched by its MAC address (provision_nics, built in tasks/main.yml): net0 is
    "primary", the others are named like their Proxmox cards. DHCP identifies the card by its MAC address, so an
    address reserved for it is the one the installer and the installed system both get. Only net0 may take the
@@ -47,11 +48,57 @@
 {%   endif %}
 {%   set net.ethernets = net.ethernets | combine({('primary' if loop.first else nic.key): eth}) %}
 {% endfor %}
+{% if split %}
+{#  lvm-split: the installer's full storage description (curtin's actions) instead of a ready-made layout. The
+    EFI system partition and /boot as the lvm layout makes them, then one LVM volume group (on LUKS2 with
+    encryption) on the rest of the disk, with a volume of autoinstall_lvm_volumes' size (whole GB) for each folder
+    it names, in provision_lvm_volumes' order. What the volumes don't use stays free in the volume group. Swap is
+    the swap volume or none: no swap file on /. #}
+{%   set store = namespace(actions=[
+       {'type': 'disk', 'id': 'disk-0', 'match': {'size': 'largest'}, 'ptable': 'gpt', 'wipe': 'superblock-recursive',
+        'preserve': false, 'grub_device': false},
+       {'type': 'partition', 'id': 'partition-0', 'device': 'disk-0', 'number': 1, 'size': '1G', 'flag': 'boot',
+        'grub_device': true, 'wipe': 'superblock', 'preserve': false},
+       {'type': 'format', 'id': 'format-efi', 'volume': 'partition-0', 'fstype': 'fat32', 'preserve': false},
+       {'type': 'partition', 'id': 'partition-1', 'device': 'disk-0', 'number': 2, 'size': '2G', 'wipe': 'superblock',
+        'preserve': false},
+       {'type': 'format', 'id': 'format-boot', 'volume': 'partition-1', 'fstype': 'ext4', 'preserve': false},
+       {'type': 'partition', 'id': 'partition-2', 'device': 'disk-0', 'number': 3, 'size': -1, 'wipe': 'superblock',
+        'preserve': false}], mounts=[]) %}
+{%   if encrypt %}
+{%     set store.actions = store.actions + [{'type': 'dm_crypt', 'id': 'dm_crypt-0', 'volume': 'partition-2',
+                                            'key': vm_disk_passphrase | string, 'preserve': false}] %}
+{%   endif %}
+{%   set store.actions = store.actions + [{'type': 'lvm_volgroup', 'id': 'lvm_volgroup-0', 'name': 'ubuntu-vg',
+                                          'devices': ['dm_crypt-0' if encrypt else 'partition-2'], 'preserve': false}] %}
+{%   for name, volume in provision_lvm_volumes.items() if name in autoinstall_lvm_volumes %}
+{%     set options = volume.options | regex_replace(',noexec$', '')
+                      if name == 'tmp' and not autoinstall_tmp_noexec | bool else volume.options %}
+{%     set store.actions = store.actions + [
+         {'type': 'lvm_partition', 'id': 'lv-' ~ name, 'volgroup': 'lvm_volgroup-0', 'name': name,
+          'size': (autoinstall_lvm_volumes[name] | int) ~ 'G', 'wipe': 'superblock', 'preserve': false},
+         {'type': 'format', 'id': 'format-' ~ name, 'volume': 'lv-' ~ name,
+          'fstype': 'swap' if name == 'swap' else 'ext4', 'preserve': false}] %}
+{%     set mount = {'type': 'mount', 'id': 'mount-' ~ name, 'device': 'format-' ~ name, 'path': volume.path} %}
+{%     set mount = mount | combine({'options': options}) if options else mount %}
+{%     set store.mounts = store.mounts + [mount] %}
+{%     if name == 'root' %}
+{%       set store.mounts = store.mounts + [
+           {'type': 'mount', 'id': 'mount-boot', 'device': 'format-boot', 'path': '/boot'},
+           {'type': 'mount', 'id': 'mount-efi', 'device': 'format-efi', 'path': '/boot/efi'}] %}
+{%     endif %}
+{%   endfor %}
+{%   set storage = {'config': store.actions + store.mounts, 'swap': {'size': 0}} %}
+{#   A new file system's top folder is root's, 0755: /tmp (if the copy of the system didn't already) and
+     /var/log/audit get the permissions they'd have on /. #}
+{%   set split_commands = (['chmod 1777 /target/tmp'] if 'tmp' in autoinstall_lvm_volumes else [])
+       + (['chmod 0700 /target/var/log/audit'] if 'var_log_audit' in autoinstall_lvm_volumes else []) %}
+{% endif %}
 {% set packages = (autoinstall_packages + ['qemu-guest-agent']) | unique if net_mode == 'dhcp' else autoinstall_packages %}
 {% if encrypt %}
-{#  Disk encryption: the lvm layout with a password puts the volume group on LUKS2. The passphrase and the
-    script below are also written (by cloud-init, top-level write_files) to /run in the installer's own RAM,
-    never to the installed disk. curtin in-target binds that /run into the installed system, where the script
+{#  Disk encryption: the lvm layout with a password puts the volume group on LUKS2 (lvm-split: the dm_crypt step
+    above, with the passphrase as its key). The passphrase and the script below are also written (by cloud-init,
+    top-level write_files) to /run in the installer's own RAM, never to the installed disk. curtin in-target binds that /run into the installed system, where the script
     adds a TPM2 key slot and sets up unlocking with the TPM at boot. The slot isn't bound to any PCR yet: the
     install itself changes Secure Boot variables (dbx updates, shim's SBAT level), so PCR 7 at the first boot
     differs from the installer's. tasks/first_boot.yml binds it to PCR 7 once the VM has booted. The
@@ -97,7 +144,7 @@ dracut --regenerate-all --force
      'source': {'id': autoinstall_source_id},
      'refresh-installer': {'update': false},
      'network': {'version': 2, 'ethernets': net.ethernets},
-     'storage': {'layout': layout},
+     'storage': storage if split else {'layout': layout},
      'identity': {'hostname': inventory_hostname_short, 'realname': admin_realname,
                   'username': admin_user, 'password': provision_password_hash},
      'ssh': {'install-server': true, 'allow-pw': false, 'authorized-keys': provision_ssh_keys},
@@ -106,6 +153,7 @@ dracut --regenerate-all --force
      'late-commands': [
        "echo '" ~ admin_user ~ " ALL=(ALL:ALL) NOPASSWD: ALL' > " ~ sudoers,
        'chmod 0440 ' ~ sudoers]
+       + (split_commands if split else [])
        + (['curtin in-target -- sh /run/usas/enroll-tpm2.sh', 'rm -rf /run/usas'] if encrypt else []),
      'shutdown': 'poweroff'} %}
 {% set user_data = {'autoinstall': autoinstall} %}

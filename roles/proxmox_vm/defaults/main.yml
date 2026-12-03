@@ -53,8 +53,8 @@ vm_extra_disks: []
 # shim, GRUB and kernel). New VMs only; set false for a VM that must boot unsigned kernels or modules.
 vm_secure_boot: true
 # Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases
-# the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm layout.
-# It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.
+# the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm or lvm-split
+# layout. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.
 vm_disk_encryption: false
 # The LUKS passphrase, set it to "{{ vault_disk_passphrase }}". It stays enrolled as the recovery key for
 # the console. 12 to 512 printable ASCII characters, no braces.
@@ -116,7 +116,20 @@ vm_extra_nics: []
 autoinstall_locale: en_US.UTF-8
 autoinstall_keyboard_layout: us
 autoinstall_source_id: ubuntu-server   # or ubuntu-server-minimal
-autoinstall_storage_layout: lvm        # lvm, direct or zfs
+# The installer's disk layout: lvm (one volume group, all of it for /), direct (no LVM), zfs, or lvm-split (separate
+# volumes for the folders in autoinstall_lvm_volumes, the rest of the volume group left free). New VMs only.
+autoinstall_storage_layout: lvm
+# With lvm-split: the size of each volume in whole GB. root (/, at least 5) is required; var (/var), var_log
+# (/var/log), var_log_audit (/var/log/audit), tmp (/tmp), home (/home) and swap (a swap volume) are optional, each
+# at least 1. A folder left out stays on /, and without swap there's no swap at all. Besides the volumes, the disk
+# holds the EFI system partition and /boot (3 GB) and needs a little room for the partition table and LVM (and
+# LUKS) headers, so together they may take at most vm_disk_gb minus 4; what they don't take stays free in the
+# volume group, for growing a volume later (docs/interfaces.md). /var, /home: nodev,nosuid; /var/log,
+# /var/log/audit and /tmp: nodev,nosuid,noexec. Give /var more for Docker or Kubernetes (images, volumes).
+autoinstall_lvm_volumes: {root: 10, var: 6, var_log: 3, var_log_audit: 1, tmp: 2, home: 2, swap: 2}
+# With lvm-split and a tmp volume: mount /tmp noexec, so no program can be run from it. Set false for software that
+# unpacks programs to /tmp and runs them there.
+autoinstall_tmp_noexec: true
 autoinstall_updates: security          # security or all
 autoinstall_packages:
   - qemu-guest-agent

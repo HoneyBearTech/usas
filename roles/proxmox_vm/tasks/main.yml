@@ -206,18 +206,61 @@
       {{ (pve_tags + (['usas-k8s-' ~ provision_k8s_match[0] ~ '-' ~ provision_k8s_match[1] | regex_replace('s$', '')]
          if provision_k8s_match else []) + ([pve_node | lower] if pve_tag_node | bool and pve_node | length > 0 else [])) | unique }}
 
+# The layout's name and, for lvm-split, the volumes' names and sizes go into the installer's storage description.
+- name: Check the disk layout
+  ansible.builtin.assert:
+    that:
+      - autoinstall_storage_layout is string and autoinstall_storage_layout in provision_storage_layouts
+    fail_msg: >-
+      {{ inventory_hostname }}: autoinstall_storage_layout must be one of {{ provision_storage_layouts | join(', ') }}.
+    quiet: true
+
+- name: Check the lvm-split layout's volumes
+  ansible.builtin.assert:
+    that:
+      - autoinstall_lvm_volumes is mapping
+      - autoinstall_lvm_volumes.keys() | list | difference(provision_lvm_volumes.keys() | list) | length == 0
+      - "'root' in autoinstall_lvm_volumes"
+      - autoinstall_lvm_volumes.values() | reject('integer') | reject('string') | list | length == 0
+      - autoinstall_lvm_volumes.values() | map('string') | reject('match', provision_lvm_size_pattern) | list | length == 0
+      - autoinstall_lvm_volumes.root | int >= provision_lvm_root_min_gb
+    fail_msg: >-
+      {{ inventory_hostname }}: autoinstall_lvm_volumes must map some of {{ provision_lvm_volumes.keys() | join(', ') }}
+      to sizes in whole GB, at least 1 each; root is required, at least {{ provision_lvm_root_min_gb }}. Not
+      {{ autoinstall_lvm_volumes | to_json }}.
+    quiet: true
+  when: vm_install_method == 'autoinstall' and autoinstall_storage_layout == 'lvm-split'
+
+# The EFI system partition and /boot take 3 GB; the rest of provision_lvm_reserved_gb leaves room for the partition
+# table and the LUKS and LVM headers. What the volumes don't take stays free in the volume group.
+- name: Check that the lvm-split layout's volumes fit the disk
+  vars:
+    provision_lvm_total: "{{ autoinstall_lvm_volumes.values() | map('int') | sum }}"
+  ansible.builtin.assert:
+    that:
+      - vm_disk_gb | string is match('^[1-9][0-9]{0,5}\Z')
+      - provision_lvm_total | int + provision_lvm_reserved_gb <= vm_disk_gb | int
+    fail_msg: >-
+      {{ inventory_hostname }}: autoinstall_lvm_volumes add up to {{ provision_lvm_total }} GB, and with the
+      {{ provision_lvm_reserved_gb }} GB the boot partitions and headers take, that's
+      {{ provision_lvm_total | int + provision_lvm_reserved_gb }} GB: more than vm_disk_gb ({{ vm_disk_gb }}). Make
+      the volumes smaller or vm_disk_gb bigger.
+    quiet: true
+  when: vm_install_method == 'autoinstall' and autoinstall_storage_layout == 'lvm-split'
+
 # The TPM only releases the disk key while PCR 7 (Secure Boot state) matches, so encryption without Secure
-# Boot would bind it to nothing. Subiquity encrypts only the lvm layout, and a cloud image comes unencrypted.
+# Boot would bind it to nothing. The installer encrypts the lvm and lvm-split layouts only, and a cloud image comes
+# unencrypted.
 - name: Check the disk encryption settings
   ansible.builtin.assert:
     that:
       - vm_install_method == 'autoinstall'
       - vm_secure_boot | bool
-      - autoinstall_storage_layout == 'lvm'
+      - autoinstall_storage_layout in ['lvm', 'lvm-split']
     fail_msg: >-
       {{ inventory_hostname }}: vm_disk_encryption needs vm_install_method autoinstall (the Ubuntu installer encrypts
       the disk; a cloud image comes unencrypted), vm_secure_boot true (OVMF with pre-enrolled keys, which the TPM
-      binds the key to) and autoinstall_storage_layout lvm.
+      binds the key to) and autoinstall_storage_layout lvm or lvm-split.
     quiet: true
   when: vm_disk_encryption | bool
 

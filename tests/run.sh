@@ -445,6 +445,38 @@ install_items+=" /etc/crypttab "
 EOF
 diff -u "$TEST_TMP/enroll.expected" "$TEST_TMP/enroll.out"
 
+step "provision-vms: the lvm-split layout's volumes must be known folders of whole GB that fit the disk"
+play_fails 'autoinstall_storage_layout must be one of lvm, lvm-split, direct, zfs' playbooks/provision-vms.yml \
+  --limit srv-split -e autoinstall_storage_layout=lvm_split
+for bad in '{"var": 6}' '{"root": 10, "opt": 2}' '{"root": 10, "var": 0}' '{"root": 10, "var": 1.5}' '{"root": 4}' \
+    '{"root": "10G"}' '{"root": "10; reboot"}' '{"root": true}' '"root 10"' '[10]'; do
+  play_fails 'autoinstall_lvm_volumes must map some of root, var, var_log, var_log_audit, tmp, home, swap' \
+    playbooks/provision-vms.yml --limit srv-split -e "{\"autoinstall_lvm_volumes\": $bad}"
+done
+play_fails 'autoinstall_lvm_volumes add up to 26 GB, and with the 4 GB the boot partitions and headers take, that.s 30 GB: more than vm_disk_gb (29)' \
+  playbooks/provision-vms.yml --limit srv-split -e vm_disk_gb=29
+play_fails 'add up to 20 GB' playbooks/provision-vms.yml --limit srv-split-root -e vm_disk_gb=23
+play_fails 'unencrypted), vm_secure_boot true' playbooks/provision-vms.yml --limit srv-split-luks -e vm_secure_boot=false
+no_vms 4078 4079 4080
+
+step "provision-vms: the lvm-split layout, with and without encryption and with only a root volume"
+play playbooks/provision-vms.yml --limit srv-split,srv-split-root
+# The encrypted one's first boot, against the same stand-ins as srv-luks's.
+docker exec "$SRV" sh -c 'printf "#!/bin/sh\necho /dev/sda3\n" >/usr/local/sbin/blkid
+  printf "#!/bin/sh\necho \"\$*\" >>/tmp/cryptenroll.calls\n" >/usr/local/sbin/systemd-cryptenroll
+  chmod 755 /usr/local/sbin/blkid /usr/local/sbin/systemd-cryptenroll'
+play playbooks/provision-vms.yml --limit srv-split-luks
+[ "$(docker exec "$SRV" cat /tmp/cryptenroll.calls)" = \
+  "--unlock-tpm2-device=auto --tpm2-device=auto --tpm2-pcrs=7 --wipe-slot=tpm2 /dev/sda3" ] \
+  || { echo "ERROR: systemd-cryptenroll wasn't run as expected" >&2; docker exec "$SRV" cat /tmp/cryptenroll.calls; exit 1; }
+docker exec "$SRV" sh -c '! test -e /var/log/installer/autoinstall-user-data' \
+  || { echo "ERROR: the installer's copy of its configuration is still there" >&2; exit 1; }
+docker exec "$SRV" sh -c 'rm /usr/local/sbin/blkid /usr/local/sbin/systemd-cryptenroll /tmp/cryptenroll.calls
+  echo "password: \"\$6\$test\$hash\"" >/var/log/installer/autoinstall-user-data
+  chmod 0600 /var/log/installer/autoinstall-user-data'
+play --idempotent playbooks/provision-vms.yml --limit srv-split,srv-split-luks,srv-split-root
+play tests/verify-disk-layout.yml
+
 step "ISO storage the cluster shares (NFS): built once, by one node, and the VMs' CD-ROMs use it"
 # Every server on 26.04 here, so one ISO is built.
 SHARED=(-e pve_iso_storage=synology-nfs -e installer_work_dir=/var/tmp/usas-shared -e vm_os=ubuntu-26.04)
