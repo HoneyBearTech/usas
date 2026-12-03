@@ -9,6 +9,7 @@ token name); the UI checks them so that only plain values reach the inventory.
 """
 
 import datetime
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -761,10 +762,14 @@ def parse_lvm_volumes(text: str, formats: dict[str, Any]) -> dict[str, int]:
 
 
 def format_lvm_volumes(volumes: Any) -> str:
-    """The volume sizes as the field shows them; a hand-edited value it can't read is shown as written."""
-    if not isinstance(volumes, dict):
-        return str(volumes)
-    return ", ".join(f"{name} {size}" for name, size in volumes.items())
+    """The volume sizes as the field shows them; a hand-edited value it can't read is shown as written, so saving
+    the page refuses it. An empty one (text, a mapping or null) is shown as written too, not as an empty field,
+    which means the role's defaults."""
+    if isinstance(volumes, dict) and volumes:
+        return ", ".join(f"{name} {size}" for name, size in volumes.items())
+    if isinstance(volumes, str) and volumes.strip():
+        return volumes
+    return json.dumps(volumes, default=str)
 
 
 def lvm_volumes_total(volumes: Any, formats: dict[str, Any]) -> int:
@@ -885,14 +890,14 @@ def parse_value(f: Field, raw: Any) -> Any:
 
 def display_value(f: Field, value: Any) -> Any:
     """The value as the form shows it."""
+    if f.pattern == "lvm_volumes":
+        return format_lvm_volumes(value)
     if value is None:
         return ""
     if isinstance(value, str):  # as submitted
         return value
     if isinstance(value, bool):  # as YAML writes it
         return "true" if value else "false"
-    if f.pattern == "lvm_volumes":
-        return format_lvm_volumes(value)
     if f.kind == "list":
         if f.pattern == "ufw_rule":
             return "\n".join(format_ufw_rule(r) for r in value or [])

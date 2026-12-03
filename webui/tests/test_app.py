@@ -682,7 +682,7 @@ def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
     they are, and saved again in the field's format if they parse."""
     configure(ui)
     for value, shown in (("root 12, swap 1", "root 12, swap 1"), ({"root": "12", "home": 3}, "root 12, home 3"),
-                         ({"root": "12G"}, "root 12G"), (["root"], "['root']"), (12, "12")):
+                         ({"root": "12G"}, "root 12G"), (["root"], '["root"]'), (12, "12")):
         inventory = load_yaml(settings.inventory_file.read_text())
         inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
         write_private(settings.inventory_file, dump_yaml(inventory))
@@ -786,6 +786,29 @@ def test_lvm_split_check_with_templates(ui, settings):
     write_private(settings.inventory_file, dump_yaml(inventory))
     r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 30"})
     assert r.status_code == 422 and "more than the 24 GB disk" in r.json()["errors"]["autoinstall_lvm_volumes"]
+
+
+@pytest.mark.parametrize(("value", "shown"), [("", '""'), ("  ", '"  "'), (None, "null"), ({}, "{}"), ([], "[]"),
+                                              (False, "false")])
+def test_lvm_split_volumes_set_empty_by_hand_are_refused(ui, settings, value, shown):
+    """Only volume sizes not set at all are the role's defaults: an empty or other value the role would refuse,
+    set by hand, is shown as written and refused on save (on the field on the Defaults page), never checked as
+    if it were the defaults."""
+    configure(ui)
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
+    rows = {"server_count": "1", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
+            "servers-0-pve_vmid": "4000"}
+    r = post(ui, "/servers", rows)
+    assert r.status_code == 422
+    assert r.json()["errors"]["servers-0-vm_disk_gb"].startswith("The lvm-split volume sizes would be refused: ")
+    # Cleared on the page, the field takes the role's defaults.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": ""}).status_code == 200
+    assert "autoinstall_lvm_volumes" not in load_yaml(settings.inventory_file.read_text())["all"]["vars"]
 
 
 @pytest.mark.parametrize("value", [{"root": "12G"}, {"root": 10, "opt": 2}, {"var": 6}, {"root": 4}, {"root": True},
