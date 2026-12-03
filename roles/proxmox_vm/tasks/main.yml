@@ -249,7 +249,7 @@
     provision_lvm_total: "{{ autoinstall_lvm_volumes.values() | map('int') | sum }}"
   ansible.builtin.assert:
     that:
-      - vm_disk_gb | string is match(provision_disk_gb_pattern)
+      - vm_disk_gb | string is match('^[1-9][0-9]{0,5}\Z')
       - provision_lvm_total | int + provision_lvm_reserved_gb <= vm_disk_gb | int
     fail_msg: >-
       {{ inventory_hostname }}: autoinstall_lvm_volumes add up to {{ provision_lvm_total }} GB, and with the

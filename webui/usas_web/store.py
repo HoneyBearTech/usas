@@ -107,17 +107,6 @@ def load_yaml(text: str) -> Any:
     return yaml.load(text, Loader=_Loader)  # noqa: S506 (a SafeLoader subclass)
 
 
-def _vars_files(folder: Path, name: str) -> list[Path]:
-    """The files Ansible reads for a host or group in a host_vars/ or group_vars/ folder: <name> with no extension,
-    .yml, .yaml or .json, or every such file in the folder <name>, at any depth (hidden ones left out)."""
-    suffixes = ("", ".yml", ".yaml", ".json")
-    found = [folder / f"{name}{suffix}" for suffix in suffixes if (folder / f"{name}{suffix}").is_file()]
-    if (folder / name).is_dir():
-        found += sorted(p for p in (folder / name).rglob("*") if p.is_file() and p.suffix in suffixes
-                        and not any(part.startswith(".") for part in p.relative_to(folder).parts))
-    return found
-
-
 def write_private(path: Path, content: str | bytes) -> None:
     """Writes a file readable by the owner only, replacing the old one in one step."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -426,74 +415,6 @@ class Store:
             if isinstance(data, dict):
                 found.update(str(k) for k in data)
         return found
-
-    def set_outside_ui(self, host: str, names: tuple[str, ...]) -> bool:
-        """Whether something the web UI doesn't edit sets, or may set, one of names for host: the vars of a group it
-        is in (all's too, for a variable the Defaults page has no field for), or an entry for it under a group other
-        than the servers' (and, in that one, anything but a server's row variables), in the inventory; or a file in
-        host_vars/ or group_vars/ next to the inventory or the playbooks, for it or a group it is in. A file that
-        can't be read counts as setting them, except the web UI's own Vault file (only its vault_ names). Which
-        value Ansible would use isn't worked out."""
-        wanted = set(names)
-        try:
-            inventory = load_yaml(self.settings.inventory_file.read_text(encoding="utf-8")) or {}
-        except FileNotFoundError:
-            inventory = {}
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
-            return True
-        if not host or "/" in host or host.startswith(".") or not isinstance(inventory, dict):
-            return True
-        groups: dict[str, dict[str, Any]] = {}
-        own_entry = False
-
-        def walk(name: str, body: Any) -> None:
-            nonlocal own_entry
-            group = groups.setdefault(name, {"hosts": set(), "children": set(), "vars": set()})
-            if not isinstance(body, dict):
-                return
-            if isinstance(body.get("vars"), dict):  # all's are the Defaults page's, if it has a field for them
-                group["vars"].update(str(k) for k in body["vars"]
-                                     if name != "all" or str(k) not in self.schema.by_name)
-            for member, entry in (body.get("hosts") or {}).items() if isinstance(body.get("hosts"), dict) else ():
-                group["hosts"].add(str(member))
-                if str(member) == host and isinstance(entry, dict):
-                    row = set(SERVER_HOST_VARS + SERVER_TEXT_VARS) if name in SERVER_GROUPS else set()
-                    own_entry = own_entry or bool((set(map(str, entry)) - row) & wanted)
-            for child, child_body in (body.get("children") or {}).items() if isinstance(body.get("children"),
-                                                                                        dict) else ():
-                group["children"].add(str(child))
-                walk(str(child), child_body)
-
-        for name, body in inventory.items():
-            walk(str(name), body)
-        if own_entry:
-            return True
-
-        def holds(name: str, seen: frozenset[str] = frozenset()) -> bool:
-            group = groups.get(name)
-            if name == "all" or (group and host in group["hosts"]):
-                return True
-            return bool(group) and any(holds(c, seen | {name}) for c in group["children"] if c not in seen)
-
-        mine = {name for name in groups if holds(name)} | {"all"}
-        if any(groups[name]["vars"] & wanted for name in mine if name in groups):
-            return True
-        folders = (self.settings.inventory_file.parent, self.settings.project_dir / "playbooks")
-        paths = [p for folder in folders for kind, members in (("host_vars", {host}), ("group_vars", mine))
-                 for name in sorted(members) for p in _vars_files(folder / kind, name)]
-        for path in paths:
-            if path.resolve() == self.settings.vault_file.resolve():
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-                data = load_yaml(text)
-            except (OSError, UnicodeDecodeError, yaml.YAMLError):
-                return True  # unreadable: it may set them
-            if text.lstrip().startswith("$ANSIBLE_VAULT"):
-                return True  # encrypted: it may set them
-            if isinstance(data, dict) and {str(k) for k in data} & wanted:
-                return True
-        return False
 
     def save(self, config: Config) -> None:
         """Writes the whole inventory and the Vault from config."""

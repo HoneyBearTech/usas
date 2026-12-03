@@ -276,8 +276,9 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
 - The API token, the admin password and the other secrets (the mail relay password, the webhook URL and the
   disk passphrase) are stored only in the Ansible Vault file; once saved they are never sent back to the
   browser; run logs mask them. The Defaults page refuses disk encryption without Secure Boot, the `lvm` or
-  `lvm-split` layout and a passphrase that matches the role's pattern, as the role would; it and the Servers
-  page refuse `lvm-split` volume sizes that don't fit a server's disk. The SSH private key never leaves the data volume.
+  `lvm-split` layout and a passphrase that matches the role's pattern, as the role would, and `lvm-split` volume
+  sizes in a format the role refuses (the playbooks refuse sizes that don't fit a server's disk before the VM is
+  created). The SSH private key never leaves the data volume.
 - Every value the UI writes into the inventory is validated against the roles' own allowlist patterns (or
   a stricter format of the UI's) and tagged `!unsafe`, so no value can become an Ansible template (text that
   would load as a number, boolean or null, which can't hold a template, is written as a plain quoted string, so

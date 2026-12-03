@@ -41,17 +41,7 @@ from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
 from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
-from .schema import (
-    Field,
-    Invalid,
-    Schema,
-    disk_gb,
-    display_value,
-    lvm_volumes_total,
-    parse_value,
-    templated,
-    token_vault_name,
-)
+from .schema import Field, Invalid, Schema, display_value, parse_value, token_vault_name
 from .sshkeys import (
     KeyProblem,
     Keys,
@@ -205,8 +195,6 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     # What an x86-64-v3 release needs of the node's CPU (roles/proxmox_vm/tasks/cpu_check.yml).
     x86_64_v3_ids = tuple(str(i) for i in schema.roles.var("os_catalog_x86_64_v3_ids"))
     x86_64_v3_flags = tuple(str(f) for f in schema.roles.var("provision_x86_64_v3_flags"))
-    # A server's disk size unless it or the inventory sets one (roles/proxmox_vm/defaults/main.yml).
-    disk_gb_default = schema.roles.default_for("vm_disk_gb", "proxmox_vm")
     store = Store(settings, schema)
     auth = Auth(settings)
     passkeys = Passkeys(settings)
@@ -952,56 +940,6 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if not config.secret_is_set("vault_disk_passphrase") and passphrase not in errors:
             errors[passphrase] = "Set a disk passphrase: it unlocks the disk when the TPM doesn't."
 
-    # What the role's lvm-split checks read. A server is checked here only when none of them is set anywhere but the
-    # Defaults page (the inventory's all vars) and its own row: Ansible's precedence is left to the run.
-    lvm_split_vars = ("autoinstall_storage_layout", "autoinstall_lvm_volumes", "vm_disk_gb", "vm_install_method")
-
-    def lvm_split_problem(config: Config, server: dict[str, Any]) -> str:
-        """roles/proxmox_vm/tasks/main.yml's checks of the lvm-split layout's volumes (as it takes them, and their sum
-        on the disk), for a server the Ubuntu installer builds with that layout, from the Defaults page's values (or
-        the role defaults, if a value isn't set at all) and the server's row; else "". A server for which any of
-        them is set elsewhere (host_vars/, group_vars/, a group in the inventory) isn't checked here; nor is the
-        sum when the volumes or the disk size are a template, or anything when the layout or the install method
-        is one: the role's checks stop those before anything is created."""
-        layout, method = setting(config, "autoinstall_storage_layout"), server_os(config, server)[1]
-        if templated(layout) or templated(method) or layout != "lvm-split" or method != "autoinstall":
-            return ""
-        if store.set_outside_ui(str(server.get("name") or ""), lvm_split_vars):
-            return ""
-        formats = schema.by_name["autoinstall_lvm_volumes"].formats
-        # Only a value not set at all is the role default: an empty or broken one is what the run gets.
-        volumes = config.values.get("autoinstall_lvm_volumes", schema.by_name["autoinstall_lvm_volumes"].default)
-        if templated(volumes):
-            return ""
-        try:
-            total = lvm_volumes_total(volumes, formats)
-        except Invalid as exc:
-            return f"The lvm-split volume sizes would be refused: {exc.message}"
-        disk_value = server.get("vm_disk_gb")
-        if disk_value in (None, ""):
-            disk_value = config.values.get("vm_disk_gb", disk_gb_default)
-        if templated(disk_value):
-            return ""
-        disk = disk_gb(disk_value, formats)
-        if disk is None:
-            return f"The disk size, {disk_value!r}, isn't a whole number of GB, which the lvm-split layout needs."
-        reserved = formats["provision_lvm_reserved_gb"]
-        if total + reserved <= disk:
-            return ""
-        return (f"The lvm-split volumes add up to {total} GB, and with the {reserved} GB the boot partitions and "
-                f"headers take, that's {total + reserved} GB: more than the {disk} GB disk. Make the volumes smaller "
-                "or the disk bigger.")
-
-    def default_lvm_split_problems(config: Config, errors: dict[str, str]) -> None:
-        """lvm_split_problem of every server, on the volume sizes field."""
-        if "autoinstall_lvm_volumes" in errors or "autoinstall_storage_layout" in errors:
-            return
-        for srv in config.servers:
-            problem = lvm_split_problem(config, srv)
-            if problem:
-                errors["autoinstall_lvm_volumes"] = f"{srv['name']}: {problem}"
-                return
-
     @app.get("/api/defaults")
     async def defaults_data(request: Request):
         require_login(request)
@@ -1029,7 +967,6 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         problems = apply_section("defaults", form, config, KEY_FIELDS if preview else ())
         if not preview:
             disk_encryption_problems(config, problems.errors)
-            default_lvm_split_problems(config, problems.errors)
             default_os_problems(config, problems.errors)
             default_net6_problems(config, problems.errors)
         if problems:
@@ -1111,10 +1048,6 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if f"servers-{i}-vm_os" not in errors and f"servers-{i}-vm_install_method" not in errors:
                 for p in os_problems(config, row):
                     errors.setdefault(f"servers-{i}-{p.field}", p.message)
-                if f"servers-{i}-vm_disk_gb" not in errors:
-                    problem = lvm_split_problem(config, row)
-                    if problem:
-                        errors[f"servers-{i}-vm_disk_gb"] = problem
             member_problems(row, config, errors)
         return rows, errors
 
