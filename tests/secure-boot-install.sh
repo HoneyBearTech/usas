@@ -501,18 +501,21 @@ EOF
     exit 1
   fi
   echo "the passphrase unlocks its key slot, and a wrong one doesn't"
-  # grep exits 1 when no file matches, 0 when some do (listed), and 2 when it couldn't search (ssh exits 255 when
-  # it couldn't connect): only 1 passes.
-  local found=0
-  ssh_vm 'sudo grep -rlF -f - / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=run' \
-    <"$W/passphrase" 2>"$C/passphrase-search.err" || found=$?
-  case "$found" in
-    1) echo "no file holds the passphrase" ;;
-    0) echo "ERROR: the files above hold the disk passphrase" >&2; exit 1 ;;
-    *) echo "ERROR: the search for the passphrase failed (exit status $found):" >&2
-       head -20 "$C/passphrase-search.err" >&2
-       exit 1 ;;
-  esac
+  # grep exits 1 when no file matches, 0 when some do (it lists them) and 2 when it couldn't search. The root
+  # shell on the VM turns that into its last line, so only a search that ran to the end, as root, and found
+  # nothing says "clean"; a failed ssh, sudo or redirection here fails too.
+  local scan="" scan_status=0
+  scan="$(ssh_vm 'sudo sh -c "grep -rlF -f - / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=run
+    case \$? in 1) echo passphrase-scan: clean ;; 0) echo passphrase-scan: found ;; *) echo passphrase-scan: error ;; esac"' \
+    <"$W/passphrase" 2>"$C/passphrase-search.err")" || scan_status=$?
+  if [ "$scan_status" -eq 0 ] && [ "$(printf '%s\n' "$scan" | tail -n 1)" = "passphrase-scan: clean" ]; then
+    echo "no file holds the passphrase"
+  else
+    printf '%s\n' "$scan" >&2
+    head -20 "$C/passphrase-search.err" >&2
+    echo "ERROR: the disk passphrase is in the files above, or the search for it failed (ssh exit status $scan_status)" >&2
+    exit 1
+  fi
 
   check_layout
 
