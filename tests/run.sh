@@ -495,8 +495,35 @@ play_fails "AlmaLinux-10-GenericCloud-" playbooks/provision-vms.yml --limit srv-
 no_vms 4070
 
 step "provision-vms: a VM from a cloud image: its disk imported and grown, a cloud-init seed, powered off once set up"
+# The server container stands in for every new VM, so cloud-init's report of the first boot is written into it by
+# hand: none (cloud-init didn't finish the seed), then one without errors, then one with an error (a step of the
+# seed failed). Each stops provisioning but the one without errors; the failing cases are VMs of their own (4075 and
+# 4076 are srv-cloud again under other VM IDs, as provisioning checks only a new VM).
+cloud_result() {
+  docker exec -i "$SRV" sh -c 'mkdir -p /var/lib/cloud/data && cat >/var/lib/cloud/data/result.json' \
+    <<<"{\"v1\": {\"datasource\": \"DataSourceNoCloud [seed=/dev/sr0]\", \"errors\": [$1]}}"
+}
+docker exec "$SRV" rm -f /var/lib/cloud/data/result.json
+play_fails "VM 4075 has no readable /var/lib/cloud/data/result.json" playbooks/provision-vms.yml --limit srv-cloud \
+  -e pve_vmid=4075
+# An empty report (not JSON) is an error too, not a crash of the check (VM 4076).
+docker exec "$SRV" sh -c 'mkdir -p /var/lib/cloud/data && : >/var/lib/cloud/data/result.json'
+play_fails "cloud-init reported errors on VM 4076's first boot: result.json has no v1 errors list" \
+  playbooks/provision-vms.yml --limit srv-cloud -e pve_vmid=4076
+cloud_result ""
 play playbooks/provision-vms.yml --limit srv-cloud
 play --idempotent playbooks/provision-vms.yml --limit srv-cloud
+
+step "provision-vms: a RHEL-family VM from a cloud image, whose extra card with mode none loses IPv4 on its first boot"
+play playbooks/build-installer.yml --limit srv-cloud-rocky,pve-test,pve-test-2
+# The first-boot network command failed: the error cloud-init records for it.
+cloud_result "\"('scripts_user', RuntimeError('Runparts: 1 failures (runcmd) in 1 attempted commands'))\""
+play_fails "cloud-init reported errors on VM 4074's first boot: ('scripts_user', RuntimeError('Runparts: 1 failures" \
+  playbooks/provision-vms.yml --limit srv-cloud-rocky
+grep -q 'cloud-init-output.log names the card' "$last_log"
+docker exec "$SRV" rm -f /var/lib/cloud/data/result.json
+# As the message says, a rerun skips the VM that now exists.
+play --idempotent playbooks/provision-vms.yml --limit srv-cloud-rocky
 play tests/verify-cloud-image.yml
 
 step "provision-vms: extra disks added after the install, and the tag of a Kubernetes agent"

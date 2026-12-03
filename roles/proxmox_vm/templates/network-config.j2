@@ -7,7 +7,10 @@
    family's cloud-init writes NetworkManager's settings, which take IPv6's method from the kind of address instead:
    auto becomes dhcp6 (NetworkManager's "auto": the router's announcements, and DHCPv6 only if they ask for it),
    static its address; none can't be said here at all (NetworkManager would still take the announcements), so
-   cloud-user-data.j2 sets those cards to link-local on the first boot. #}
+   cloud-user-data.j2 sets those cards to link-local on the first boot.
+   An extra card with mode none gets neither DHCP nor an address here. Netplan and the RHEL family's older ifcfg
+   files leave it without IPv4; NetworkManager's own settings files (AlmaLinux 10's cloud-init) would mean DHCP,
+   so cloud-user-data.j2 also turns its IPv4 off on the first boot. #}
 {% set rhel = os_catalog_selected.family == 'rhel' %}
 {% set net = namespace(ethernets={}) %}
 {% for nic in provision_nics %}

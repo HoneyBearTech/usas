@@ -64,7 +64,7 @@ example shows a typical value.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `vm_os` | `ubuntu-26.04` | The server's operating system: an id from the [OS catalog](#the-os-catalog): `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-12`, `debian-13`, `centos-stream-9`, `centos-stream-10`, `rocky-9`, `rocky-10`, `alma-9`, `alma-10`. A release past its `eol` still installs, with a warning. Until 1.0, a server whose inventory sets `ubuntu_release` gets `ubuntu-<that release>`. |
-| `vm_install_method` | `autoinstall` | How it's installed: `autoinstall`, Ubuntu's installer ISO (Ubuntu only; the disk layouts and disk encryption need it), or `cloud_image` (every family): the vendor's cloud image, copied into the VM's disk, grown to `vm_disk_gb` and set up by cloud-init on its first boot, in about a minute. A cloud image needs Import content on `pve_iso_storage` (Datacenter → Storage → Content: Import, Proxmox VE 8.2 or later), a `vm_disk_gb` at least the image's own size, and no `vm_disk_encryption`. Rocky Linux 10 and CentOS Stream 10 need an x86-64-v3 CPU: `vm_cpu_type` `host` (or `x86-64-v3`) on a node whose CPU has AVX2 (Intel Haswell, AMD Excavator and later); they're refused otherwise, before the VM is created. AlmaLinux 10's image runs on older CPUs. |
+| `vm_install_method` | `autoinstall` | How it's installed: `autoinstall`, Ubuntu's installer ISO (Ubuntu only; the disk layouts and disk encryption need it), or `cloud_image` (every family): the vendor's cloud image, copied into the VM's disk, grown to `vm_disk_gb` and set up by cloud-init on its first boot, in about a minute. Provisioning then reads cloud-init's report of that boot (`/var/lib/cloud/data/result.json`) and stops with a message if it lists an error or is missing; the VM is left as it is. A cloud image needs Import content on `pve_iso_storage` (Datacenter → Storage → Content: Import, Proxmox VE 8.2 or later), a `vm_disk_gb` at least the image's own size, and no `vm_disk_encryption`. Rocky Linux 10 and CentOS Stream 10 need an x86-64-v3 CPU: `vm_cpu_type` `host` (or `x86-64-v3`) on a node whose CPU has AVX2 (Intel Haswell, AMD Excavator and later); they're refused otherwise, before the VM is created. AlmaLinux 10's image runs on older CPUs. |
 | `vm_os_image_url`, `vm_os_image_sha256`, `vm_os_family` | `""` | An image the catalog doesn't have (`cloud_image` only): an `https://` URL of a `.qcow2`, `.img` or `.raw` image (no query string), its SHA-256 in lowercase hexadecimal, and its family (`ubuntu`, `debian` or `rhel`; not needed when `vm_os` is in the catalog). The image is checked against that checksum only, so take both from a source you trust. |
 
 Every server's settings are checked before anything is created or downloaded: `vm_os` must be in the catalog
@@ -322,7 +322,7 @@ Each item of `vm_extra_nics` is a mapping with these keys:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `mode` | `static` | `static`, `dhcp`, or `none` (the card is attached and up, without an address). |
+| `mode` | `static` | `static`, `dhcp`, or `none` (the card is attached and up, without an IPv4 address, even where its network has a DHCP server; IPv6 only link-local). |
 | `bridge` | `pve_bridge` | The Proxmox bridge (letters, digits, `.`, `_` or `-`, at most 15). |
 | `vlan` | none | VLAN tag, 1-4094. |
 | `model` | `vm_nic_model` | The card's model. |
@@ -333,7 +333,9 @@ Each item of `vm_extra_nics` is a mapping with these keys:
 
 A `dhcp` card in `vm_extra_nics` takes neither the default route nor DNS servers from DHCP, and extra cards
 are `optional`, so booting doesn't wait for them. There must be exactly one IPv4 default route: a check stops
-provisioning otherwise. The extra cards have no IPv6 address but the link-local one ([IPv6](#ipv6)).
+provisioning otherwise. The extra cards have no IPv6 address but the link-local one ([IPv6](#ipv6)). A card that
+should get its address from DHCP needs `mode: dhcp`; with `none` it gets none, on every supported system (on the
+RHEL family from a cloud image, the first boot turns its IPv4 off, below).
 
 #### IPv6
 
@@ -373,7 +375,15 @@ How the installed system is told, per family (checked on the real images by `tes
   NetworkManager's `auto` method (the announcements, and DHCPv6 only if they ask for it), and `static` as the
   address. A card with no IPv6 address in the configuration would still take the announcements, so the first
   boot's user-data sets every card without IPv6 (`none`, and every extra card) to NetworkManager's
-  `link-local` method with `nmcli`, finding each by its MAC address.
+  `link-local` method with `nmcli`. The same command turns IPv4 off (`ipv4.method disabled`) on every extra
+  card with `mode: none`: where cloud-init writes keyfiles (AlmaLinux 10), a card with neither DHCP nor an
+  address gets no IPv4 settings, which NetworkManager takes as DHCP. It finds each card's saved settings by
+  the card's MAC address, connected or not, and if it can't find or change them it fails, so cloud-init records
+  an error for that first boot (in `/var/lib/cloud/data/result.json`, `/var/log/cloud-init.log` and
+  `/var/log/cloud-init-output.log`, which names the card, and on the VM's console during that boot).
+  Provisioning reads `result.json` once the VM is up and stops with a message that lists the errors and points
+  to those logs. A rerun skips the VM, as it exists: fix it by hand, or delete it in Proxmox and run again. The
+  settings apply from the next boot, the first one after the setup.
 
 The firewall's rules aren't bound to an interface: SSH and every `firewall_allow` rule are open on every card,
 VLANs included. To allow SSH from one network only, set `firewall_ssh_sources`, and use `from` in `firewall_allow`.

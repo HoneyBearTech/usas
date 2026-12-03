@@ -2,19 +2,24 @@
 # One release's real cloud image, end to end, the way the playbooks install it on Proxmox VE and then harden it:
 #   - downloads the image the OS catalog pins (or takes it from the cache) and checks the catalog's checksum,
 #   - renders the proxmox_vm role's own seed (cloud-user-data.j2, network-config.j2, meta-data.j2) for a static
-#     address and no IPv6 (net6_mode none), packs it as the CIDATA ISO the role attaches (a SCSI CD-ROM, scsi30),
+#     address and no IPv6 (net6_mode none) on net0, and an extra card with mode none (net1, on a QEMU network of its
+#     own, whose DHCP and router announcements would give it addresses), packs it as the CIDATA ISO the role
+#     attaches (a SCSI CD-ROM, scsi30),
 #   - boots the image on a copy of its disk in a VM set up as Proxmox sets up the role's VMs (q35, OVMF with
 #     Secure Boot and Microsoft's keys, VirtIO SCSI and network, the seed on a SCSI CD-ROM) and waits for the
 #     seed's poweroff, then boots it again without the seed, as provisioning does,
 #   - checks what the first boot left: Secure Boot on, cloud-init disabled, the host name, the admin user's sudoers
-#     file, the static IPv4 address, and no IPv6 address but the link-local one though QEMU's network announces an
-#     IPv6 prefix (fec0::/64, its router fe80::2 and fec0::2),
+#     file, the static IPv4 address and the one IPv4 default route, through net0, and no IPv6 address but the
+#     link-local one though QEMU's network announces an IPv6 prefix (fec0::/64, its router fe80::2 and fec0::2); and
+#     that net1 is up with no IPv4 address and no IPv6 address but the link-local one; and that cloud-init's
+#     result.json reports no errors (provisioning stops on one),
 #   - runs playbooks/baseline.yml twice (the second run must change nothing) and tests/verify-baseline.yml,
 #     moves SSH to port 2222 and checks again; on the RHEL family it also checks SELinux is enforcing and allows
 #     the new port,
 #   - boots the image twice more, briefly (the seed's boot and the next one, no baseline), each on a disk and seed
 #     of its own: with net6_mode auto (an address from QEMU's announcements and a default route through its
-#     router) and with static (fec0::20/64 through fec0::2, and nothing from the announcements).
+#     router) and with static (fec0::20/64 through fec0::2, and nothing from the announcements), net1 and
+#     result.json checked as above on each.
 # That is what the containers of tests/run.sh and tests/baseline.sh can't show: a real cloud-init first boot, a
 # real kernel and firewall, Secure Boot with the vendor's shim, and SELinux enforcing.
 # Needs Linux with KVM, qemu-system-x86, qemu-utils, ovmf, xorriso, curl, openssh-client, python3 with
@@ -40,6 +45,9 @@ OVMF_VARS="${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.ms.fd}"
 # reaches srv-01 on 127.0.0.1:2201 (and 2222 once the baseline moves SSH there).
 VM_MAC=BC:24:11:00:00:98
 VM_ADDRESS=10.0.2.20
+# The extra card, net1, with mode none: on a QEMU user network of its own (10.0.3.0/24 and fec0:3::/64), so an
+# address it wrongly takes can't disturb net0's SSH connection or be mistaken for one of net0's.
+EXTRA_MAC=BC:24:11:00:00:99
 FIRST_BOOT_TIMEOUT="${FIRST_BOOT_TIMEOUT:-900}"
 qemu_pid=""
 mock_pid=""
@@ -156,9 +164,9 @@ cat >"$W/render.yml" <<EOF
         - {src: network-config.j2, dest: network-config}
         - {src: meta-data.j2, dest: meta-data}
 EOF
-# make_seed <dir> <net6_mode>: in <dir>, the seed ISO for the static IPv4 address and that IPv6 mode (static:
-# fec0::20/64 through QEMU's router, fec0::2), a disk on the image (grown as provisioning grows it, vm_disk_gb) and
-# the firmware's variables.
+# make_seed <dir> <net6_mode>: in <dir>, the seed ISO for net0's static IPv4 address and that IPv6 mode (static:
+# fec0::20/64 through QEMU's router, fec0::2) and net1 with mode none (as the role describes an extra card: no IPv6),
+# a disk on the image (grown as provisioning grows it, vm_disk_gb) and the firmware's variables.
 make_seed() {
   local dir="$1" mode="$2" address="" prefix="" gateway=""
   if [ "$mode" = static ]; then address=fec0::20; prefix=64; gateway=fec0::2; fi
@@ -171,7 +179,9 @@ make_seed() {
  "provision_ssh_keys": ["$(cat "$W/id_ed25519.pub")"],
  "provision_nics": [{"key": "net0", "mode": "static", "mac": "$VM_MAC", "mtu": "", "address": "$VM_ADDRESS",
                      "prefix": 24, "gateway": "10.0.2.2", "ipv6_mode": "$mode", "ipv6_address": "$address",
-                     "ipv6_prefix": "$prefix", "ipv6_gateway": "$gateway"}]}
+                     "ipv6_prefix": "$prefix", "ipv6_gateway": "$gateway"},
+                    {"key": "net1", "mode": "none", "mac": "$EXTRA_MAC", "mtu": "", "address": "", "prefix": "",
+                     "gateway": "", "ipv6_mode": "none", "ipv6_address": "", "ipv6_prefix": "", "ipv6_gateway": ""}]}
 EOF
   ansible-playbook -i localhost, -c local "$W/render.yml" -e "@$dir/vars.json" | sed -n '/PLAY RECAP/,$p'
   xorriso -as mkisofs -quiet -output "$dir/seed.iso" -volid CIDATA -joliet -rock \
@@ -197,6 +207,7 @@ start_vm() {
     -device scsi-hd,drive=drive-scsi0,bus=scsihw0.0,bootindex=1 \
     -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:2201-$VM_ADDRESS:22,hostfwd=tcp:127.0.0.1:2222-$VM_ADDRESS:2222" \
     -device "virtio-net-pci,netdev=net0,mac=$VM_MAC" \
+    -netdev user,id=net1,net=10.0.3.0/24,ipv6-net=fec0:3::/64 -device "virtio-net-pci,netdev=net1,mac=$EXTRA_MAC" \
     -device virtio-serial-pci,id=qga0 -chardev "socket,path=$W/qga.sock,server=on,wait=off,id=qga" \
     -device virtserialport,bus=qga0.0,chardev=qga,name=org.qemu.guest_agent.0 \
     -display none -serial "file:$W/serial-$name.log" "$@" &
@@ -251,6 +262,42 @@ ipv6_state() {
   done
   grep -v -e ' scope link ' -e '^1: lo ' <<<"$out" || true
 }
+# check_extra_card: net1 (mode none), found by its MAC address, is up, with no IPv4 address of any kind and no IPv6
+# address but the link-local one. Read once it is up with a link-local address that is no longer tentative and
+# QEMU's DHCP and router announcements have had 20 s to give it more; fails if it isn't up so within a minute.
+check_extra_card() {
+  local out waited=0
+  while :; do
+    # shellcheck disable=SC2016 # expanded on the VM
+    out="$(on_vm 'for d in /sys/class/net/*; do if [ "$(cat "$d/address")" = '"${EXTRA_MAC,,}"' ]; then
+      ip -o link show dev "${d##*/}"; ip -o address show dev "${d##*/}"; fi; done')"
+    if grep -q ' state UP ' <<<"$out" && grep -q ' inet6 fe80::[0-9a-f:]*/64 scope link' <<<"$out" \
+       && ! grep -Eq 'tentative|dadfailed' <<<"$out" && (( waited >= 20 )); then break; fi
+    if (( waited >= 60 )); then
+      printf '%s\n' "$out" >&2
+      echo "ERROR: after a minute net1 (mode none) isn't up with a usable link-local IPv6 address" >&2; return 1
+    fi
+    sleep 2; waited=$(( waited + 2 ))
+  done
+  if grep -q ' inet ' <<<"$out" || grep ' inet6 ' <<<"$out" | grep -vq ' scope link '; then
+    printf '%s\n' "$out" >&2
+    echo "ERROR: net1 (mode none) has an IPv4 address or an IPv6 address but the link-local one" >&2; return 1
+  fi
+}
+# check_cloud_init_result: the seed's boot left /var/lib/cloud/data/result.json, cloud-init's report of it, with no
+# errors, as provisioning requires (roles/proxmox_vm/tasks/provision.yml). On an error, shows the end of
+# cloud-init-output.log, which has the output of the seed's commands.
+check_cloud_init_result() {
+  local result
+  if ! result="$(on_vm 'sudo -n cat /var/lib/cloud/data/result.json')"; then
+    echo "ERROR: cloud-init left no /var/lib/cloud/data/result.json: it didn't finish the seed's boot" >&2; return 1
+  fi
+  if ! python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["v1"]["errors"] != [])' <<<"$result" 2>/dev/null; then
+    printf '%s\n' "$result" >&2
+    on_vm 'sudo -n tail -n 30 /var/log/cloud-init-output.log' >&2 || true
+    echo "ERROR: cloud-init reported errors on the seed's boot (or result.json has no v1 errors list)" >&2; return 1
+  fi
+}
 
 step "First boot with the seed: cloud-init sets the server up and powers it off"
 first_boot first
@@ -261,11 +308,16 @@ next_boot second
 step "What the first boot left"
 on_vm 'test -e /etc/cloud/cloud-init.disabled && sudo -n test -e /etc/sudoers.d/90-ansible-sysadmin && hostname' \
   | grep -qx srv-01 || { echo "ERROR: cloud-init didn't set up the server as the seed says" >&2; exit 1; }
-# The address and default route from network-config, not a lease (cloud-init skips all of it if it can't read it).
+check_cloud_init_result || exit 1
+# net1 has mode none: no address, though QEMU's network would lease it one.
+check_extra_card || exit 1
+# The address and the one default route from network-config, not a lease (cloud-init skips all of it if it can't
+# read it).
 net="$(on_vm 'ip -4 -o address show scope global; ip -4 route show default')"
 if ! grep -q " inet $VM_ADDRESS/24 " <<<"$net" || ! grep -q '^default via 10.0.2.2 ' <<<"$net" \
-  || grep -q dynamic <<<"$net"; then
-  printf '%s\n' "$net" >&2; echo "ERROR: the VM doesn't have network-config's static address" >&2; exit 1
+  || [ "$(grep -c '^default' <<<"$net")" != 1 ] || grep -q dynamic <<<"$net"; then
+  printf '%s\n' "$net" >&2
+  echo "ERROR: the VM doesn't have just network-config's static address and default route" >&2; exit 1
 fi
 # net6_mode none: QEMU's router announces fec0::/64, and the VM takes neither an address nor a route from it.
 net6="$(ipv6_state)" || exit 1
@@ -329,6 +381,8 @@ vm_dir="$W/ipv6-auto"
 make_seed "$vm_dir" auto
 first_boot ipv6-auto-first
 next_boot ipv6-auto
+check_cloud_init_result || exit 1
+check_extra_card || exit 1
 net6="$(ipv6_state ' inet6 fec0::[0-9a-f:]+/64 .*dynamic')" || exit 1
 printf '%s\n' "$net6"
 if ! grep -Eq ' inet6 fec0::[0-9a-f:]+/64 .*dynamic' <<<"$net6" || grep -Eq 'tentative|dadfailed' <<<"$net6" \
@@ -342,6 +396,8 @@ vm_dir="$W/ipv6-static"
 make_seed "$vm_dir" static
 first_boot ipv6-static-first
 next_boot ipv6-static
+check_cloud_init_result || exit 1
+check_extra_card || exit 1
 net6="$(ipv6_state ' inet6 fec0::20/64 ')" || exit 1
 printf '%s\n' "$net6"
 if [ "$(grep -c ' inet6 ' <<<"$net6")" != 1 ] || ! grep -q ' inet6 fec0::20/64 ' <<<"$net6" \

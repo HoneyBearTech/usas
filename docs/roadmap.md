@@ -55,8 +55,8 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
 - Done: optional IPv6 on a VM's first network card (`net6_mode`: `none`, `auto` or `static`), IPv6 sources in
   the firewall, and UFW filtering IPv6 ([interfaces.md](interfaces.md#ipv6)). Still open: more disk layouts; IPv6 on
   extra network cards; IPv6-only VMs; k3s with IPv6.
-- On AlmaLinux 10 (NetworkManager keyfiles), an extra network card with IPv4 `mode: none` still gets an address by
-  DHCP; Rocky Linux 9 doesn't. Found during the IPv6 work, not yet fixed.
+- Done: an extra network card with `mode: none` gets no IPv4 address on AlmaLinux 10 either, and provisioning stops
+  when cloud-init reports an error on a cloud image's first boot ([interfaces.md](interfaces.md#networks)).
 - Done: extra data disks, formatted and mounted by label while blank, and spread groups that keep a set of
   VMs on different nodes ([interfaces.md](interfaces.md#disks-and-placement)).
 - Done (0.8.0): Kubernetes (k3s) clusters on Proxmox: the VMs' disks, placement and tags first (done), then a node profile
