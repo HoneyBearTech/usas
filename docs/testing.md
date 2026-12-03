@@ -108,7 +108,10 @@ run; your own `~/.ssh` is never touched. The steps:
    imports the image (`import-from`) and attaches only the seed, that the disk was grown to `vm_disk_gb`, that
    the seed was detached after the first boot, and the seed's `user-data` (the admin user, keys, the sudoers
    file, cloud-init disabled afterwards, power-off), `meta-data` and `network-config` (matched by MAC
-   address), and that no seed is left.
+   address), and that no seed is left. `srv-cloud-rocky` (Rocky Linux 9; the RHEL family's seed is the same
+   for each release) has two extra cards, one with `mode: none` and one static: its seed's first-boot command,
+   after the touch that disables cloud-init, gets `net0`'s and the static card's MAC addresses, then `no-ipv4`
+   and the `none` card's, and its `network-config` gives the `none` card neither DHCP nor an address.
    **Extra disks and placement** for `srv-disks` (two disks, one `xfs` on the NFS storage, in `k8s_lab_agents`):
    `tests/verify-disks.yml` checks that the create call has only `scsi0` and the agent's tag, and that both disks
    were added, with their serials, in the one config update that detached the installer's CD-ROMs; the mock
@@ -431,15 +434,19 @@ It needs about 3 GB for the ISO and up to 8 GB for the VM's disk, and takes 20 t
 The containers stand in for a freshly installed server; `tests/cloud-image-boot.sh` starts from the real thing.
 For one release (an OS catalog id) it downloads the cloud image the catalog pins and checks the catalog's
 checksum, renders the proxmox_vm role's seed (`cloud-user-data.j2`, `network-config.j2`, `meta-data.j2`) for a
-static address and `net6_mode: none`, and boots the image in a VM set up as Proxmox sets up the role's VMs: q35, OVMF with Secure Boot
-and Microsoft's keys enrolled, a VirtIO SCSI disk backed by the image and grown to 32 GB, a VirtIO network card
-with the MAC address `network-config` matches, and the seed on a SCSI CD-ROM (`scsi30`). Then:
+static address and `net6_mode: none` on `net0` and an extra card with `mode: none`, and boots the image in a VM
+set up as Proxmox sets up the role's VMs: q35, OVMF with Secure Boot and Microsoft's keys enrolled, a VirtIO SCSI
+disk backed by the image and grown to 32 GB, two VirtIO network cards with the MAC addresses `network-config`
+matches (the second on a QEMU network of its own, `10.0.3.0/24` and `fec0:3::/64`, whose DHCP and router
+announcements would give it addresses), and the seed on a SCSI CD-ROM (`scsi30`). Then:
 
 - cloud-init sets the server up from the seed and powers it off, within 15 minutes;
 - booted again without the seed, as provisioning does, it has Secure Boot on (the vendor's shim, boot loader and
-  kernel verified by the firmware), cloud-init disabled, its host name, the admin user's sudoers file, and no
-  IPv6 address but the link-local one and no IPv6 default route, though QEMU's network announces a prefix
-  (`fec0::/64`, router `fe80::2`);
+  kernel verified by the firmware), cloud-init disabled, its host name, the admin user's sudoers file, the
+  static address and one IPv4 default route, through `net0`, and no IPv6 address but the link-local one and no
+  IPv6 default route, though QEMU's network announces a prefix (`fec0::/64`, router `fe80::2`); the second card
+  is up with no IPv4 address of any kind and no IPv6 address but the link-local one, checked once it has had
+  20 seconds with a usable link-local address;
 - before the baseline, the test waits until Ansible can log in (up to 12 tries, 10 seconds apart), and when it had
   to retry it prints the end of the SSH server's log;
 - the baseline runs twice, the second run changing nothing, and `tests/verify-baseline.yml` passes (it also
@@ -450,7 +457,7 @@ with the MAC address `network-config` matches, and the seed on a SCSI CD-ROM (`s
   no baseline): with `net6_mode: auto` the VM has an address from the announcements and a default route through
   `fe80::2`; with `static` (`fec0::20/64`, gateway `fec0::2`) it has that address only and one default route,
   through `fec0::2`. Each check waits until no address is tentative (duplicate address detection) or dadfailed,
-  and fails if one still is after a minute.
+  and fails if one still is after a minute. The second card is checked on both boots as above.
 
 `.github/workflows/cloud-images.yml` runs it for every release with a cloud image, one job each, weekly
 (vendors move and replace images, and each distribution's updates change what the baseline meets), by hand, and
@@ -493,7 +500,7 @@ filters and tests, and checks a property for every input the role would accept:
 
 | Target | What it renders | Property |
 | --- | --- | --- |
-| `fuzz_user_data.py` | `roles/proxmox_vm/templates/user-data.j2` and `meta-data.j2`, and a cloud image's `cloud-user-data.j2` and `network-config.j2` | the YAML parses and every field holds exactly the given value; the two root shell commands split into exactly the expected words; exactly one IPv4 default route, and IPv6 only on `net0` and as `net6_mode` says (`accept-ra` only with `auto`, the address and the `::/0` route only with `static`), with every accepted IPv6 value and DNS server a real address; each OS family's `network-config` as that family needs it, and on the RHEL family one first-boot command, the same for every input, that sets the cards without IPv6 to link-local; with disk encryption, the passphrase is exactly the layout's password and the key file's content and nowhere else, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII characters without braces |
+| `fuzz_user_data.py` | `roles/proxmox_vm/templates/user-data.j2` and `meta-data.j2`, and a cloud image's `cloud-user-data.j2` and `network-config.j2` | the YAML parses and every field holds exactly the given value; the two root shell commands split into exactly the expected words; exactly one IPv4 default route, and IPv6 only on `net0` and as `net6_mode` says (`accept-ra` only with `auto`, the address and the `::/0` route only with `static`), with every accepted IPv6 value and DNS server a real address; each OS family's `network-config` as that family needs it, and on the RHEL family one first-boot command, the same for every input and run last (so its exit status is runcmd's), that sets the cards without IPv6 to link-local and turns IPv4 off on exactly the extra cards with `mode: none` (their MAC addresses after the word `no-ipv4`); with disk encryption, the passphrase is exactly the layout's password and the key file's content and nowhere else, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII characters without braces |
 | `fuzz_ssh_keys.py` | the authorized-keys expression in `proxmox_vm`, `common` and `proxmox_node_user` | all three roles agree; every entry is one trimmed line of the input that starts with a key type |
 | `fuzz_node_user.py` | `pve_ssh_user_pattern`, and the expression in `os_catalog` that reads the ISO folder from the file `prepare-node.yml` writes | the user pattern accepts exactly what `common_username_pattern` does; the folder taken is the storage's entry, an absolute path without control characters, or nothing |
 | `fuzz_checksums.py` | the checksum expression in `installer_iso` | the result is empty or a checksum from a line naming exactly the ISO |

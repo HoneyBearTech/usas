@@ -322,7 +322,7 @@ Each item of `vm_extra_nics` is a mapping with these keys:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `mode` | `static` | `static`, `dhcp`, or `none` (the card is attached and up, without an address). |
+| `mode` | `static` | `static`, `dhcp`, or `none` (the card is attached and up, without an IPv4 address, even where its network has a DHCP server; IPv6 only link-local). |
 | `bridge` | `pve_bridge` | The Proxmox bridge (letters, digits, `.`, `_` or `-`, at most 15). |
 | `vlan` | none | VLAN tag, 1-4094. |
 | `model` | `vm_nic_model` | The card's model. |
@@ -333,7 +333,9 @@ Each item of `vm_extra_nics` is a mapping with these keys:
 
 A `dhcp` card in `vm_extra_nics` takes neither the default route nor DNS servers from DHCP, and extra cards
 are `optional`, so booting doesn't wait for them. There must be exactly one IPv4 default route: a check stops
-provisioning otherwise. The extra cards have no IPv6 address but the link-local one ([IPv6](#ipv6)).
+provisioning otherwise. The extra cards have no IPv6 address but the link-local one ([IPv6](#ipv6)). A card that
+should get its address from DHCP needs `mode: dhcp`; with `none` it gets none, on every supported system (on the
+RHEL family from a cloud image, the first boot turns its IPv4 off, below).
 
 #### IPv6
 
@@ -373,7 +375,14 @@ How the installed system is told, per family (checked on the real images by `tes
   NetworkManager's `auto` method (the announcements, and DHCPv6 only if they ask for it), and `static` as the
   address. A card with no IPv6 address in the configuration would still take the announcements, so the first
   boot's user-data sets every card without IPv6 (`none`, and every extra card) to NetworkManager's
-  `link-local` method with `nmcli`, finding each by its MAC address.
+  `link-local` method with `nmcli`. The same command turns IPv4 off (`ipv4.method disabled`) on every extra
+  card with `mode: none`: where cloud-init writes keyfiles (AlmaLinux 10), a card with neither DHCP nor an
+  address gets no IPv4 settings, which NetworkManager takes as DHCP. It finds each card's saved settings by
+  the card's MAC address, connected or not, and if it can't find or change them it fails, so cloud-init records
+  an error for that first boot: on the VM's console during that boot, and afterwards in
+  `/var/lib/cloud/data/result.json`, `/var/log/cloud-init.log` and `/var/log/cloud-init-output.log` (which names
+  the card). Provisioning doesn't check for it and carries on. The settings apply from the next boot, the first
+  one after the setup.
 
 The firewall's rules aren't bound to an interface: SSH and every `firewall_allow` rule are open on every card,
 VLANs included. To allow SSH from one network only, set `firewall_ssh_sources`, and use `from` in `firewall_allow`.

@@ -26,6 +26,21 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   Every source is checked before the firewall changes. On UFW, an IPv6 source on a server whose kernel has IPv6
   turned off is refused with a plain message.
 
+### Fixed
+
+- **An extra card with `mode: none` got an IPv4 address by DHCP on AlmaLinux 10** (VMs from its cloud image):
+  cloud-init writes NetworkManager's own settings files there, and a card with neither DHCP nor an address gets
+  no IPv4 settings, which NetworkManager takes as DHCP. The first boot now turns IPv4 off on every extra card
+  with `mode: none` on the RHEL family; the card stays up, without an address. The same first-boot command, which
+  also sets the cards without IPv6 to link-local, now finds each card's settings by its MAC address even when
+  the card isn't connected, and fails visibly (cloud-init reports an error for that boot) instead of silently
+  when it can't. `tests/cloud-image-boot.sh` now boots every image with such a card, on a network with DHCP.
+  New VMs only: a VM created before keeps the address until it is changed by hand. On it, find the card's
+  connection (`nmcli -f NAME,DEVICE connection show`), then run
+  `sudo nmcli connection modify "<connection>" ipv4.method disabled` and
+  `sudo nmcli connection up "<connection>"` (or reboot the VM; the address it has stays until then). A card that
+  is meant to get its address from DHCP needs `mode: dhcp`; with `none` it gets no address on new VMs.
+
 ### Changed
 
 - **UFW filters IPv6:** the baseline sets `IPV6=yes` in `/etc/default/ufw` (and reloads UFW) before it adds the
