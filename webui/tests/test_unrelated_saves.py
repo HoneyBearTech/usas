@@ -604,3 +604,61 @@ def test_editing_other_keys_doesnt_remove_the_ui_key_the_keys_held(ui, settings,
     assert saved["admin_extra_ssh_keys"] == [key, OTHER_KEY]
     assert saved["webui_authorize_ui_key"] == switch
 
+
+# --- Leftover rules on a server whose rules didn't change ---------------------------------------------------------
+
+
+def without_rules_for_every_server(data) -> None:
+    for name in ("firewall_allow", "ufw_allow", "webui_firewall_allow", "webui_ufw_allow"):
+        data["all"]["vars"].pop(name, None)
+
+
+@needs_ansible
+@pytest.mark.parametrize("own", [None, [{"port": "9999", "proto": "tcp"}]], ids=["leftover", "own-ufw-allow"])
+def test_changing_one_servers_rules_doesnt_turn_on_anothers(ui, settings, tmp_path, own):
+    configure(ui, servers=2)  # each has 443/tcp of its own
+
+    def edit(data):
+        without_rules_for_every_server(data)
+        if own:
+            data["all"]["children"]["servers"]["hosts"]["web-01"]["ufw_allow"] = own
+
+    hand_edit_inventory(settings, edit)
+    before = read(settings, tmp_path, "web-01", RULES)
+    assert before == (own or [])
+    text = settings.inventory_file.read_text()
+    r = post(ui, "/servers", servers_form(ui, **{"servers-0-firewall_ports": "8080/tcp"}))
+    assert r.status_code == 422, r.json()
+    message = r.json()["errors"]["servers-1-firewall_ports"]
+    assert "web-01" in message and "443/tcp" in message
+    assert settings.inventory_file.read_text() == text
+    # Its rules cleared in the same save, it counts as changed: it gets the rules shown, none of its own.
+    r = post(ui, "/servers", servers_form(ui, **{"servers-0-firewall_ports": "8080/tcp",
+                                                 "servers-1-firewall_ports": ""}))
+    assert r.status_code == 200, r.json()
+    assert read(settings, tmp_path, "web-00", RULES) == [{"port": "8080", "proto": "tcp"}]
+    assert read(settings, tmp_path, "web-01", RULES) == []
+
+
+@needs_ansible
+def test_changing_the_rules_for_every_server_doesnt_turn_on_a_servers_leftover(ui, settings, tmp_path):
+    configure(ui)  # web-00 has 443/tcp of its own
+
+    def edit(data):
+        without_rules_for_every_server(data)
+        data["all"]["vars"]["firewall_allow"] = [{"port": "22", "proto": "tcp"}]  # set by hand: 443 is left over
+
+    hand_edit_inventory(settings, edit)
+    assert read(settings, tmp_path, "web-00", RULES) == [{"port": "22", "proto": "tcp"}]
+    form = browser_defaults_of(ui, "hardening")
+    r = post(ui, "/hardening", {**form, "firewall_allow": "80/tcp"})
+    assert r.status_code == 422
+    assert "web-00" in r.json()["errors"]["firewall_allow"] and "443/tcp" in r.json()["errors"]["firewall_allow"]
+    assert read(settings, tmp_path, "web-00", RULES) == [{"port": "22", "proto": "tcp"}]
+    # Its leftover cleared on the Servers page first (nothing changes for it), the rules apply.
+    r = post(ui, "/servers", servers_form(ui, **{"servers-0-firewall_ports": ""}))
+    assert r.status_code == 200, r.json()
+    assert read(settings, tmp_path, "web-00", RULES) == [{"port": "22", "proto": "tcp"}]
+    r = post(ui, "/hardening", {**browser_defaults_of(ui, "hardening"), "firewall_allow": "80/tcp"})
+    assert r.status_code == 200, r.json()
+    assert read(settings, tmp_path, "web-00", RULES) == [{"port": "80", "proto": "tcp"}]

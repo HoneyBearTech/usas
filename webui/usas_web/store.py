@@ -120,6 +120,40 @@ def host_rules_name(stored: dict[str, Any], host: dict[str, Any]) -> str:
                 "webui_firewall_allow_host")
 
 
+def _servers_group_vars(children: dict[str, Any]) -> dict[str, Any]:
+    """The servers' group's own vars (under its name before 0.7.0 too, which the new one's override)."""
+    found: dict[str, Any] = {}
+    for group in reversed(SERVER_GROUPS):
+        body = children.get(group)
+        if isinstance(body, dict) and isinstance(body.get("vars"), dict):
+            found.update(body["vars"])
+    return found
+
+
+def firewall_read(levels: list[dict[str, Any]]) -> tuple[str, Any]:
+    """What roles/firewall reads as a server's rules, from the levels of the inventory that set its variables (its
+    own, its group's, all's: the first that sets one wins). ("every", own): all's rules for every server, plus the
+    server's own that the UI's template adds (none for rules set by hand in all). ("own", rules): rules the host or
+    its group set, which hide all's. A template set by hand counts as it is written."""
+    def find(name: str) -> tuple[Any, int]:
+        return next(((level[name], i) for i, level in enumerate(levels) if name in level), (MISSING, -1))
+
+    every = len(levels) - 1
+    value, at = find("firewall_allow")
+    if value is MISSING:
+        value, at = find("ufw_allow")  # roles/firewall/defaults: firewall_allow: "{{ ufw_allow }}"
+    if value is MISSING:
+        return ("every", [])
+    match = (UI_FIREWALL_ALLOW.match(value) if isinstance(value, str) and not isinstance(value, ReadUnsafe | Unsafe)
+             else None)
+    if not match:
+        return ("every", []) if at == every else ("own", value)
+    common, common_at = find(f"webui_{match.group(1)}_allow")
+    own, _ = find(f"webui_{match.group(1)}_allow_host")
+    own = [] if own is MISSING else own
+    return ("every", own) if common_at in (every, -1) else ("own", [common, own])
+
+
 def shown_text(value: Any) -> str:
     """An address as the pages show one read from the inventory: text as it is (in its form), nothing for null,
     anything else as text. A save that gets the same text back writes the value as it was read."""
@@ -669,6 +703,15 @@ class Store:
 
     def save(self, config: Config) -> None:
         """Writes the whole inventory and the Vault from config."""
+        header = (
+            "# Written by the ubuntu-server-auto-setup web UI. Changes made here by hand are kept only if\n"
+            "# the UI can read them back; secrets are in group_vars/all/vault.yml (Ansible Vault).\n"
+        )
+        write_private(self.settings.inventory_file, header + dump_yaml(self.inventory(config)))
+        self.write_secrets(config.secrets)
+
+    def inventory(self, config: Config) -> dict[str, Any]:
+        """The inventory a save writes from config."""
         s = self.settings
         all_vars: dict[str, Any] = {}
         old_name = {new: old for old, new in OLD_NAMES.items()}
@@ -804,14 +847,30 @@ class Store:
         for name, value in config.stored.items():
             if name not in all_vars and name not in managed:
                 all_vars[name] = value
-        inventory = {"all": {"vars": all_vars, "children": children,
-                             **{k: v for k, v in config.stored_top.items() if k not in ("vars", "children")}}}
-        header = (
-            "# Written by the ubuntu-server-auto-setup web UI. Changes made here by hand are kept only if\n"
-            "# the UI can read them back; secrets are in group_vars/all/vault.yml (Ansible Vault).\n"
-        )
-        write_private(s.inventory_file, header + dump_yaml(inventory))
-        self.write_secrets(config.secrets)
+        return {"all": {"vars": all_vars, "children": children,
+                        **{k: v for k, v in config.stored_top.items() if k not in ("vars", "children")}}}
+
+    def rules_turned_on(self, config: Config) -> dict[str, Any]:
+        """The servers whose own rules a save would change what the playbooks read for, though they weren't changed
+        on the page (a server's own rules left over, which nothing read, turned on by the UI's template; its own
+        firewall_allow or ufw_allow hidden by all's), with what each reads before and after (firewall_read). Rules for
+        every server changed on the Hardening page apply to every server that read all's before: that isn't
+        counted."""
+        before_group = _servers_group_vars(config.stored_children)
+        after = self.inventory(config)["all"]
+        after_group = _servers_group_vars(after["children"])
+        after_hosts = after["children"]["servers"]["hosts"]
+        found: dict[str, Any] = {}
+        for srv in config.servers:
+            name = str(srv["name"])
+            stored = config.stored_hosts.get(name)
+            if stored is None or self._host_rules_changed(config, srv):
+                continue  # new, or its rules changed on the page: they are what the user saved
+            was = firewall_read([stored, before_group, config.stored])
+            now = firewall_read([after_hosts.get(name) or {}, after_group, after["vars"]])
+            if was != now:
+                found[name] = (was, now)
+        return found
 
     @staticmethod
     def _host_rules_changed(config: Config, srv: dict[str, Any]) -> bool:

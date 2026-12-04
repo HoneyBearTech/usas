@@ -183,11 +183,12 @@ def test_firewall_rules_set_by_hand_never_take_a_servers_leftover_rules(ui, sett
     hand_edit(settings, firewall_allow=[{"port": "22", "proto": "tcp"}])
     save_every_page(ui)
     assert ansible_var(settings, tmp_path, "web-00", "firewall_allow") == [{"port": "22", "proto": "tcp"}]
-    # Changed on the Hardening page, the rules are the UI's: every server's plus each server's own.
-    save_untouched(ui, "hardening", firewall_allow="80/tcp")
-    assert all_vars(settings)["firewall_allow"] == COMBINED
-    assert ansible_var(settings, tmp_path, "web-00", "firewall_allow") == [
-        {"port": "80", "proto": "tcp"}, {"port": "443", "proto": "tcp"}]
+    # Changed on the Hardening page, the rules would be the UI's, with web-00's own left over: refused (see
+    # test_unrelated_saves), and nothing changes.
+    r = post(ui, "/hardening", {**browser_form(get(ui, "/api/hardening").json()), "action": "save",
+                                "firewall_allow": "80/tcp"})
+    assert r.status_code == 422 and "web-00" in r.json()["errors"]["firewall_allow"]
+    assert ansible_var(settings, tmp_path, "web-00", "firewall_allow") == [{"port": "22", "proto": "tcp"}]
 
 
 def test_an_unsafe_copy_of_the_ui_template_is_text_not_the_uis_rules(ui, settings):

@@ -210,6 +210,18 @@ def value_json(f: Field, value: Any) -> str | bool:
     return "" if shown is None else str(shown)
 
 
+def firewall_text(read: tuple[str, Any]) -> str:
+    """What roles/firewall reads for a server (store.firewall_read), as the pages name it."""
+    kind, rules = read
+    if isinstance(rules, list) and not templated(rules):
+        listed = ", ".join(vmplan.rule_text(r) if isinstance(r, dict) else written_text(r) for r in rules) or "none"
+    else:
+        listed = f"{written_text(rules)}, set by hand"
+    if kind == "every":
+        return "the rules for every server" + (f" and its own ({listed})" if rules else " alone")
+    return f"its own rules ({listed}) instead of those for every server"
+
+
 def written_text(value: Any) -> str:
     """A value set by hand as the page names it: text as it is, anything else as YAML's flow form writes it."""
     if isinstance(value, str):
@@ -1189,6 +1201,12 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         known = isinstance(allow, list) and isinstance(admin, str) and not templated(allow) and not templated(admin)
         if "ssh_allow_users" not in problems.errors and known and allow and admin not in allow:
             problems.errors["ssh_allow_users"] = f"Add the admin user ({admin}), or Ansible would be locked out."
+        if not problems and (turned_on := store.rules_turned_on(config)):
+            problems.errors["firewall_allow"] = (
+                "Saving these rules would also change what the firewall opens on a server whose own rules you "
+                "didn't change: " + "; ".join(f"{name} reads {firewall_text(was)} now, and would read "
+                                             f"{firewall_text(now)}" for name, (was, now) in turned_on.items())
+                + ". Clear or change that server's own rules on the Servers page first, then save these.")
         if problems:
             return reply(422, errors=problems.errors)
         store.save(config)
@@ -1506,6 +1524,18 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                                if old in config.stored_hosts}
         for cluster in config.clusters:
             cluster.member_host_vars = {renamed[h]: v for h, v in cluster.member_host_vars.items() if h in renamed}
+        # A save may start the UI's template (rules changed for one server, where all has none): it must not turn
+        # on another server's rules left over, or hide its own set by hand, unless that server's rules changed too.
+        turned_on = store.rules_turned_on(config)
+        if turned_on:
+            row = {str(r["name"]): i for i, r in enumerate(parsed)}
+            return reply(422, errors={
+                f"servers-{row[name]}-firewall_ports": (
+                    f"This save would change what the firewall opens on {name}, whose rules you didn't change: it "
+                    f"reads {firewall_text(was)} now, and would read {firewall_text(now)}. Clear or change its "
+                    "rules here in the same save (it then gets the rules shown), or leave the other servers' rules "
+                    "as they were.")
+                for name, (was, now) in turned_on.items()})
         store.save(config)
         return reply(message=f"Saved {len(config.servers)} server(s).")
 
