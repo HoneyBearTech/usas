@@ -533,7 +533,7 @@ def test_hand_written_lists_are_kept_and_the_ui_key_added_where_it_can_be(store,
     assert config.values["firewall_allow"] == "{{ my_rules }}" and config.authorize_ui_key == "off"
     store.save(config)
     assert "AAAAUIKEY" not in settings.inventory_file.read_text()  # read as off; a template can't take it anyway
-    config.authorize_ui_key = True
+    config.authorize_ui_key, config.ui_switch_changed = True, True  # On chosen on the Defaults page
     config.values["admin_extra_ssh_keys"] = [Plain("{{ more_keys }}"), "ssh-ed25519 AAAAUIKEY ubuntu-server"]
     store.save(config)
     keys = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["admin_extra_ssh_keys"]

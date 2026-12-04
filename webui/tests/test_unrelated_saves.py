@@ -790,3 +790,30 @@ def test_the_servers_note_says_how_to_change_the_rules_set_by_hand(ui, settings)
     note = get(ui, "/api/servers").json()["notes"][0]["firewall_ports"]
     assert "clear them here" in note and "once the rules for every server are saved" not in note
 
+
+# --- The UI's own key and extra keys set as a template --------------------------------------------------------
+
+
+def test_replacing_keys_set_as_a_template_doesnt_add_the_ui_key(ui, settings, monkeypatch):
+    configure(ui)
+    assert post(ui, "/ssh", {"action": "generate"}).status_code == 200
+    hand_edit(settings, admin_extra_ssh_keys=Plain("{{ team_keys }}"), webui_authorize_ui_key=True)
+    form = {**browser_defaults(ui), "admin_extra_ssh_keys": OTHER_KEY}  # the box as shown
+    r = post(ui, "/defaults", {**form, "action": "preview"})
+    assert not any(k["source"] == "ui" for k in r.json()["keys"]["keys"])
+    assert post(ui, "/defaults", {**form, "action": "save"}).status_code == 200
+    assert all_vars(settings)["admin_extra_ssh_keys"] == [OTHER_KEY]
+    assert "authorize_ui_key" not in form  # shown unticked: a template counts as without the UI's key
+
+
+def test_the_overview_counts_the_ui_key_only_when_the_servers_get_it(ui, settings):
+    configure(ui)
+    assert post(ui, "/ssh", {"action": "generate"}).status_code == 200
+    hand_edit(settings, github_user="", admin_extra_ssh_keys=[], webui_authorize_ui_key=True)
+
+    def keys_step():
+        return next(s for s in get(ui, "/api/overview").json()["steps"] if s["href"] == "/defaults")["done"]
+
+    assert keys_step() is False  # the switch is on, but the keys lack the UI's key
+    hand_edit(settings, admin_extra_ssh_keys=[ui.get("/api/ssh").json()["public_key"]])
+    assert keys_step() is True

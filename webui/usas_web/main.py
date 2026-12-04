@@ -45,7 +45,6 @@ from .readings import (
     readable_int,
     switch_reading,
     templated,
-    ui_switch,
     ui_switch_text,
 )
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
@@ -920,7 +919,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             ("Each Proxmox node's SSH address and trusted host key", nodes_ready(config), "/ssh"),
             ("Admin password, gateway and SSH keys for the servers",
              bool(config.secret_is_set("vault_admin_password") and gateway_set(config)
-                  and (v.get("github_user") or v.get("admin_extra_ssh_keys") or ui_switch(config.authorize_ui_key))),
+                  and (v.get("github_user") or v.get("admin_extra_ssh_keys") or store.ui_key_installed(config))),
              "/defaults"),
             ("At least one server", bool(config.servers), "/servers"),
         ]

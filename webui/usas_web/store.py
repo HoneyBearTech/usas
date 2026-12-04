@@ -536,13 +536,15 @@ class Store:
             config.values["firewall_allow"] = rules
         config.authorize_ui_key = all_vars.get("webui_authorize_ui_key", True)
         keys = config.values.get("admin_extra_ssh_keys")
+        # The UI's own key as read: one made or uploaded later is a new key (Store.ui_key_kept). Extra keys set as a
+        # template count as without it.
+        ui_key = config.ui_key_read = self.ui_public_key()
         if keys is None or isinstance(keys, list):
-            # The UI's own key is added by a save that changes the keys or the switch (if authorized), so the
+            # The UI's own key is in or out of the keys as read until the switch changes (Store.ui_key_kept), so the
             # field shows only the others.
-            ui_key = self.ui_public_key()
             config.values["admin_extra_ssh_keys"] = [k for k in keys or []
                                                      if not (ui_key and isinstance(k, str) and k.strip() == ui_key)]
-            config.shown_keys, config.ui_key_read = list(config.values["admin_extra_ssh_keys"]), ui_key
+            config.shown_keys = list(config.values["admin_extra_ssh_keys"])
         nodes = ((children.get("proxmox_nodes") or {}).get("hosts") or {})
         for name, node in nodes.items():
             config.node_addresses[str(name)] = shown_text((node or {}).get("ansible_host", ""))
@@ -707,10 +709,11 @@ class Store:
     def ui_switch_shown(self, config: Config) -> Any:
         """The Defaults page's "Also authorize this UI's SSH key" for the inventory as read: whether the UI's key is
         in admin_extra_ssh_keys, where that tells (the switch true or false, a key, the keys a list, null or not
-        set), so ticking it or not is a change the keys follow; else the switch as written."""
+        set; set as a template, it counts as without it), so ticking it or not is a change the keys follow; else
+        the switch as written."""
         switch, ui_key = config.authorize_ui_key, self.ui_public_key()
         keys = config.stored.get("admin_extra_ssh_keys", MISSING)
-        if not isinstance(switch, bool) or not ui_key or not (keys in (MISSING, None) or isinstance(keys, list)):
+        if not isinstance(switch, bool) or not ui_key:
             return switch
         return isinstance(keys, list) and any(isinstance(k, str) and k.strip() == ui_key for k in keys)
 
