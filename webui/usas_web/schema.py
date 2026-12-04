@@ -907,6 +907,8 @@ def display_value(f: Field, value: Any) -> Any:
     if isinstance(value, bool):  # as YAML writes it
         return "true" if value else "false"
     if f.kind == "list":
+        if not isinstance(value, list):  # set by hand as something else (a number): shown as written
+            return json.dumps(value, default=str)
         if f.pattern == "ufw_rule":
             return "\n".join(format_ufw_rule(r) if isinstance(r, dict) else str(r) for r in value or [])
         if f.pattern == "network_cards":

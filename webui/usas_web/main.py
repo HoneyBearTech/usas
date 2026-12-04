@@ -40,7 +40,6 @@ from .config import LOOPBACK_HOSTS, Settings, from_env
 from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
 from .readings import (
-    MODULE_SWITCHES,
     READING_TEXT,
     certainly_on,
     readable_int,
@@ -62,7 +61,7 @@ from .sshkeys import (
     saved_ca,
     vm_alias,
 )
-from .store import Config, Store, is_default, write_private
+from .store import Config, Store, hand_firewall, is_default, same, ui_key_wanted, write_private
 
 HERE = Path(__file__).parent
 # The page URLs and their titles (the browser tab shows the title before the app has loaded).
@@ -828,7 +827,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def status_data() -> dict[str, Any]:
         """The summary (status.summary); the cluster is asked at most once a minute, in this thread."""
         config = store.load()
-        api = pve_api(config)
+        try:
+            api = pve_api(config)
+        except RemoteProblem:
+            api = None  # set by hand as something the web UI can't call (the VMs page says why)
         found = (counts.get(api.identity, lambda: vms.parse_resources(api.get("/cluster/resources?type=vm")))
                  if api is not None else None)
         return status.summary(__version__, runner.current(), runner.history(), readiness(config), config.servers,
@@ -911,10 +913,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
 
     def is_on(config: Config, name: str) -> bool:
         """Whether the playbooks certainly read a switch as on (a template or a value they refuse isn't)."""
-        return certainly_on(name, setting(config, name), bool_words)
+        return certainly_on(name, switch_setting(config, name), bool_words)
 
     def field_note(f: Field, value: Any) -> dict[str, str] | None:
-        return value_note(f, value, READING_TEXT[reading(f.name, value)] if f.kind == "bool" else "")
+        note = value_note(f, value, READING_TEXT[reading(f.name, value)] if f.kind == "bool" else "")
+        if note is not None and f.name == "pve_validate_certs":
+            note["message"] += " The web UI's own API calls verify the certificate unless this is false itself."
+        return note
 
     def notes_json(fields: list[Field], values: dict[str, Any]) -> dict[str, dict[str, str]]:
         """The notes of the fields whose values were set by hand as something they can't show as it is."""
@@ -1012,7 +1017,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if action == "test":
             try:
                 result = test_proxmox(
-                    str(setting(config, "pve_api_host")), api_port(config), str(setting(config, "pve_api_user")),
+                    api_host(config), api_port(config), str(setting(config, "pve_api_user")),
                     config.secrets.get("vault_pve_api_token_id", ""),
                     config.secrets.get("vault_pve_api_token_secret", ""),
                     verify_certs(config), settings.ca_bundle,
@@ -1046,7 +1051,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             errors["pve_node"] = problem
         storages = store.cluster().get("iso_storages") or {}
         iso_storage = str(config.values.get("pve_iso_storage") or "")
-        if storages and iso_storage and iso_storage not in storages:
+        # A template set by hand and unchanged is the playbooks' to fill in, and to check.
+        kept_template = templated(config.values.get("pve_iso_storage")) and same(
+            config.values.get("pve_iso_storage"), config.stored.get("pve_iso_storage"))
+        if storages and iso_storage and iso_storage not in storages and not kept_template:
             errors["pve_iso_storage"] = (f"{iso_storage} isn't a storage that allows ISO images "
                                          f"({', '.join(storages)}). Allow ISO images on it in Proxmox "
                                          "(Datacenter → Storage → Content), then test the connection again.")
@@ -1068,7 +1076,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if not is_on(config, "vm_disk_encryption") or "vm_disk_encryption" in errors:
             return
         needs = []
-        if reading("vm_secure_boot", setting(config, "vm_secure_boot")) == "off":
+        if reading("vm_secure_boot", switch_setting(config, "vm_secure_boot")) == "off":
             needs.append("Secure Boot keys (under Installation, More settings)")
         layout = setting(config, "autoinstall_storage_layout")
         if not templated(layout) and layout not in ("lvm", "lvm-split"):
@@ -1090,7 +1098,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def key_set(config: Config, reuse: bool) -> KeySet:
         """The keys a run would install for the admin user now. It may download them: call it in a thread. Keys set
         by hand as a template can't be known here and are left out."""
-        ui_key = keys.public_key() if ui_switch(config.authorize_ui_key) else ""
+        ui_key = keys.public_key() if ui_key_wanted(config) else ""  # not added to keys set by hand otherwise
         extra = config.values.get("admin_extra_ssh_keys")
         extra = [str(k) for k in extra if isinstance(k, str) and not templated(k)] if isinstance(extra, list) else []
         return authorized_keys(key_fetcher, str(config.values.get("github_user") or ""),
@@ -1395,6 +1403,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             for c in schema.server_columns:
                 if c.name in srv and c.name not in note and (found := value_note(c, srv[c.name])):
                     note[c.name] = found["message"]
+            if hand_firewall(config) and "firewall_ports" not in note:
+                note["firewall_ports"] = (
+                    "firewall_allow is set by hand in the inventory and kept as written: these rules apply only if it "
+                    "adds webui_firewall_allow_host, or once the rules for every server are saved on the Hardening "
+                    "page.")
             for var in sorted(store.host_vars_set(str(srv["name"])) & {c.name for c in schema.server_columns}):
                 note[var] = (f"host_vars/{srv['name']} sets this too, and its value applies: the web UI doesn't "
                              "write that folder.")
@@ -1565,7 +1578,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 store.save(config)
                 return reply(message="Saved the uploaded key.")
             if action == "address":
-                new = check_host(str(form.get("node_address", "")))
+                posted = str(form.get("node_address", ""))
+                # The address as the page showed it is kept as it was written (a template too); a new one is checked.
+                new = address if address and posted.strip() == str(address) else check_host(posted)
                 if new != address or session.pending_node != node:
                     session.pending_hostkeys, session.pending_node = None, ""
                 config.node_addresses[node] = new
@@ -1627,28 +1642,50 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         value = config.values.get(name)
         return schema.by_name[name].default if value in (None, "") else value
 
+    def switch_setting(config: Config, name: str) -> Any:
+        """A switch's saved value as it is (even "", which the playbooks read too), or the role default if unset."""
+        return config.values[name] if name in config.values else schema.by_name[name].default
+
     def number_setting(config: Config, name: str) -> int:
         """A number setting for the web UI's own use: the role default if it was set by hand as something the web
         UI can't read as a number (a template)."""
         number = readable_int(setting(config, name))
         return int(schema.by_name[name].default) if number is None else number
 
+    def api_host(config: Config) -> str:
+        """Where the web UI's own Proxmox calls go. A host set by hand as a template (filled in only by the playbooks)
+        stops them, so the token goes nowhere else: RemoteProblem."""
+        host = setting(config, "pve_api_host")
+        if templated(host) or not isinstance(host, str):
+            raise RemoteProblem("The API host (pve_api_host) is set by hand in the inventory as something the web UI "
+                                "can't use as it is (a template): it doesn't call the API. Enter the host on the "
+                                "Proxmox page.")
+        return str(host)
+
     def api_port(config: Config) -> int:
-        return number_setting(config, "pve_api_port")
+        """The port of the web UI's own Proxmox calls. One set by hand as something the web UI can't read as a
+        port (a template) stops them, rather than trying another port with the token: RemoteProblem."""
+        port = readable_int(setting(config, "pve_api_port"))
+        if port is None or not 1 <= port <= 65535:
+            raise RemoteProblem("The API port (pve_api_port) is set by hand in the inventory as something the web UI "
+                                "can't read as a port (a template): it doesn't call the API. Enter the port on the "
+                                "Proxmox page.")
+        return port
 
     def verify_certs(config: Config) -> bool:
-        """Whether the web UI's own API calls check the certificate: as the Proxmox modules read pve_validate_certs,
-        and checked whenever that isn't certain (a template, or a value they refuse)."""
-        return reading(MODULE_SWITCHES[0], setting(config, "pve_validate_certs")) != "off"
+        """Whether the web UI's own API calls check the certificate: always, unless pve_validate_certs is false
+        itself, as the Proxmox page writes it (text set by hand, "false" too, keeps the check on)."""
+        return config.values.get("pve_validate_certs") is not False
 
     def pve_api(config: Config) -> PveApi | None:
-        """The API with the saved token, or None until the Proxmox page has the host and the token."""
-        host = str(config.values.get("pve_api_host") or "")
+        """The API with the saved token, or None until the Proxmox page has the host and the token. Raises
+        RemoteProblem if the host or the port is set by hand as something it can't use (a template)."""
+        host = config.values.get("pve_api_host") or ""
         token_id = config.secrets.get("vault_pve_api_token_id", "")
         secret = config.secrets.get("vault_pve_api_token_secret", "")
         if not (host and token_id and secret):
             return None
-        return PveApi(host, api_port(config), str(setting(config, "pve_api_user")), token_id,
+        return PveApi(api_host(config), api_port(config), str(setting(config, "pve_api_user")), token_id,
                       secret, verify=tls_verify(verify_certs(config), settings.ca_bundle),
                       timeout=min(number_setting(config, "pve_api_timeout"), VM_API_TIMEOUT))
 
@@ -1709,7 +1746,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             github_user=str(config.values.get("github_user") or ""),
             # The form doesn't set these: the roles' defaults apply.
             ssh_keys_exclusive=bool(schema.roles.default_for("ssh_keys_exclusive", "common")),
-            ui_key_authorized=ui_switch(config.authorize_ui_key) and bool(keys.public_key()),
+            ui_key_authorized=ui_key_wanted(config) and bool(keys.public_key()),
             apt_upgrade=str(schema.roles.default_for("apt_upgrade", "common")),
             ufw_default_incoming=str(schema.roles.default_for("ufw_default_incoming", "firewall")),
             ufw_rules=rules, known_hosts=str(settings.known_hosts))
@@ -1718,7 +1755,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     async def vms_data(request: Request):
         require_login(request)
         config = store.load()
-        api = pve_api(config)
+        try:
+            api = pve_api(config)
+        except RemoteProblem as exc:
+            return reply(409, error=exc.message, setup="/proxmox")
         if api is None:
             return reply(409, error="Set up the Proxmox API first: the host and the token.", setup="/proxmox")
         try:
@@ -1813,7 +1853,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         selected_text = [str(x) for x in form.getlist("vmid")]
         if not all(vms.VMID_PATTERN.match(x) for x in selected_text) or len(selected_text) > vmplan.MAX_HOSTS:
             raise Forbidden()
-        api = pve_api(store.load())
+        try:
+            api = pve_api(store.load())
+        except RemoteProblem as exc:
+            return reply(409, error=exc.message, setup="/proxmox")
         if api is None:
             return reply(409, error="Set up the Proxmox API first: the host and the token.", setup="/proxmox")
         try:
@@ -1836,7 +1879,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         session = require_login(request)
         form = await checked_form(request)
         config = store.load()
-        api = pve_api(config)
+        try:
+            api = pve_api(config)
+        except RemoteProblem as exc:
+            return reply(409, error=exc.message, setup="/proxmox")
         if api is None:
             return reply(409, error="Set up the Proxmox API first: the host and the token.", setup="/proxmox")
         selected_text = [str(x) for x in form.getlist("vmid")]
@@ -2385,7 +2431,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         """A schedule's plan, made again from the cluster's listing and the keys pinned now: a VM whose key isn't
         pinned any more, or that is gone, refuses the whole run. Blocks (the scheduler's thread)."""
         config = store.load()
-        api = pve_api(config)
+        try:
+            api = pve_api(config)
+        except RemoteProblem as exc:
+            raise vmplan.PlanProblem({"selection": exc.message}) from None
         if api is None:
             raise vmplan.PlanProblem({"selection": "The Proxmox API isn't set up."})
         network = vms.subnet(config.values.get("net_gateway"), setting(config, "net_prefix"))

@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .readings import certainly_on, templated
+from .readings import certainly_on, readable_int, templated
 from .schema import Field, Invalid, Schema, form_value, parse_value, token_vault_name
 from .store import MEMBER_GROUPS, Cluster, Config
 
@@ -246,7 +246,7 @@ def drain(config: Config, cluster: Cluster | None, default: Any, vmid: int | Non
     if cluster is None:
         return default is True
     layers: list[Any] = []
-    server = next((s for s in config.servers if vmid is not None and s.get("pve_vmid") == vmid), None)
+    server = next((s for s in config.servers if vmid is not None and readable_int(s.get("pve_vmid")) == vmid), None)
     if server is not None and server.get("k8s_cluster") == cluster.name:
         kind = next((k for k, role in MEMBER_GROUPS.items() if role == server.get("k8s_role")), "")
         layers += [cluster.member_host_vars.get(server["name"]), cluster.member_vars.get(kind)]
@@ -260,7 +260,8 @@ def membership(config: Config, vmid: int | None, tags: list[str]) -> dict[str, A
     """A VM's cluster and role: from the inventory if it is a member there, else from its usas-k8s tag (a VM the
     inventory doesn't make a member, so no run treats it as one)."""
     for server in config.servers:
-        if vmid is not None and server.get("pve_vmid") == vmid and server.get("k8s_role") in ("server", "agent"):
+        if (vmid is not None and readable_int(server.get("pve_vmid")) == vmid
+                and server.get("k8s_role") in ("server", "agent")):
             return {"cluster": str(server["k8s_cluster"]), "role": str(server["k8s_role"]), "inventory": True}
     for tag in tags:
         match = TAG.match(str(tag))

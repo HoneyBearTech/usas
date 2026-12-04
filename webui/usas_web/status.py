@@ -24,6 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .readings import readable_int
 from .store import write_private
 
 PREFIX = "usas_st_"
@@ -233,7 +234,8 @@ def summary(version: str, current: Any, history: list, steps: list[dict[str, Any
             vms: list | None, now: float) -> dict[str, Any]:
     """The answer of GET /api/status. vms is the cluster's VMs (vms.Vm), or None if they aren't known."""
     last = next((run for run in history if run.done), None)
-    vmids = {int(s["pve_vmid"]) for s in servers if s.get("pve_vmid")}
+    # A VM ID set by hand as something the web UI can't read as a number (a template) isn't known here.
+    vmids = {vmid for s in servers if (vmid := readable_int(s.get("pve_vmid"))) is not None}
     data: dict[str, Any] = {
         "schema": SCHEMA,
         "version": version,

@@ -191,7 +191,8 @@ def parse_rules(text: str, formats: Formats) -> list[dict[str, str]]:
 
 
 def rule_text(rule: dict[str, str]) -> str:
-    return f"{rule['port']}/{rule['proto']}" + (f" from {rule['from']}" if rule.get("from") else "")
+    """A rule as the plan shows it; one set by hand without a protocol is tcp, as the firewall role reads it."""
+    return f"{rule.get('port')}/{rule.get('proto') or 'tcp'}" + (f" from {rule['from']}" if rule.get("from") else "")
 
 
 def check_address(address: str, formats: Formats) -> str:
