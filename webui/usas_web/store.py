@@ -67,7 +67,7 @@ UI_FIREWALL_ALLOW = re.compile(r"\{\{ webui_(firewall|ufw)_allow \+ \(webui_\1_a
 # Names an inventory written before 0.7.0 may hold, and the fields they now fill (the playbooks read both until 1.0).
 # roles/firewall/defaults reads the new name as the old one (firewall_ssh_limit: "{{ ufw_ssh_limit }}"), so a value
 # under the old name in all's vars is written back under that name, changed or not: under the new name it would
-# beat a server's own value under the old name.
+# beat a server's own value under the old name. See Store._ssh_name for a changed value.
 OLD_NAMES = {"ufw_ssh_limit": "firewall_ssh_limit", "ufw_ssh_sources": "firewall_ssh_sources"}
 # The servers' group, and its name before 0.7.0: an older inventory is read from it and written back as servers.
 SERVER_GROUPS = ("servers", "ubuntu_servers")
@@ -666,9 +666,8 @@ class Store:
             value = config.values[name]
             if name in ("firewall_allow", "admin_extra_ssh_keys"):
                 continue
-            # A value read under its name before 0.7.0 stays under it (see OLD_NAMES).
-            key = old_name[name] if name in old_name and old_name[name] in config.stored and \
-                name not in config.stored else name
+            # A value read under its name before 0.7.0 stays under it (see OLD_NAMES and _ssh_name).
+            key = self._ssh_name(config, name, old_name[name]) if name in old_name else name
             # A value no save changed is written back as it was read, even at the role default (it may be there to
             # override a value set elsewhere, such as a host's ufw_ssh_limit).
             if key in config.stored and same(value, config.stored[key]):
@@ -677,7 +676,11 @@ class Store:
             # Values changed to the role default are left out, so a new release's default applies; admin_user is
             # always written because the inventory's ansible_user refers to it. A null is written only as read (a
             # field emptied on a page isn't set at all).
-            if is_default(value, f.default) and name != "admin_user":
+            # Under a new name all sets already, a changed value is written even at the default where the old name
+            # is set (in all, a group, a host or a file): left out, that value would apply instead.
+            pinned = name in old_name and key == name and name in config.stored and (
+                old_name[name] in config.stored or old_name[name] in self._names_set_below_all(config))
+            if is_default(value, f.default) and name != "admin_user" and not pinned:
                 continue
             if name in TEMPLATE_FIELDS and isinstance(value, str) and re.match(f.ui_pattern or "(?!)", value):
                 all_vars[key] = value
@@ -842,6 +845,62 @@ class Store:
             host["net_gateway"] = stored["net_gateway"] if stored.get("net_gateway") == "" else ""
         elif stored.get("net_gateway", "") != "":
             host["net_gateway"] = stored["net_gateway"]  # set by hand, not the "" an earlier card's route needed
+
+    def _ssh_name(self, config: Config, name: str, old: str) -> str:
+        """The variable of all a value of the SSH limit or sources is written under (name, or old, its name before
+        0.7.0), so every server reads it except one that sets its own (under either name), as before the save. The
+        name all sets: name if it does (it already hides old wherever it is set), else old. If all sets neither,
+        old where a group, a host or a file next to the inventory sets old (all's name would hide that), else
+        name."""
+        if name in config.stored or old not in config.stored and old not in self._names_set_below_all(config):
+            return name
+        return old
+
+    def _names_set_below_all(self, config: Config) -> set[str]:
+        """The variables the inventory's groups and hosts set (any of them, at any depth), and those set in
+        host_vars/ and group_vars/ next to the inventory (but group_vars/all), as read."""
+        found: set[str] = set()
+
+        def walk(group: Any) -> None:
+            if not isinstance(group, dict):
+                return
+            if isinstance(group.get("vars"), dict):
+                found.update(str(k) for k in group["vars"])
+            for host in (group.get("hosts") or {}).values() if isinstance(group.get("hosts"), dict) else ():
+                if isinstance(host, dict):
+                    found.update(str(k) for k in host)
+            for child in (group.get("children") or {}).values() if isinstance(group.get("children"), dict) else ():
+                walk(child)
+
+        for group in config.stored_children.values():
+            walk(group)
+        for host in config.stored_hosts.values():
+            found.update(str(k) for k in host or {})
+        for kind in ("host_vars", "group_vars"):
+            folder = self.settings.inventory_file.parent / kind
+            if not folder.is_dir():
+                continue
+            for entry in folder.iterdir():
+                if kind == "group_vars" and entry.stem == "all":
+                    continue
+                found |= self._vars_in(entry)
+        return found
+
+    @staticmethod
+    def _vars_in(entry: Path) -> set[str]:
+        """The variables a vars file, or a folder of them, sets (an encrypted or unreadable one: none)."""
+        paths = sorted(entry.iterdir()) if entry.is_dir() else [entry]
+        found: set[str] = set()
+        for path in paths:
+            if path.suffix not in ("", ".yml", ".yaml") or not path.is_file():
+                continue
+            try:
+                data = load_yaml(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                continue
+            if isinstance(data, dict):
+                found.update(str(k) for k in data)
+        return found
 
     def _nodes_group(self, config: Config) -> dict[str, Any]:
         """proxmox_nodes: one host per node with an SSH address, named like the node (a host name, checked against

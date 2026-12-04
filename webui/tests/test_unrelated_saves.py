@@ -523,3 +523,45 @@ def test_an_os_set_by_hand_that_the_catalog_lacks_doesnt_block_saves(ui, setting
     r = post(ui, "/servers", servers_form(ui, **{"servers-0-vm_os": "almalinux-10",
                                                  "servers-0-vm_install_method": "autoinstall"}))
     assert r.status_code == 422
+
+
+# --- The SSH limit and sources changed on the Hardening page --------------------------------------------------------
+
+
+@needs_ansible
+def test_a_changed_ssh_limit_applies_where_both_names_were_set(ui, settings, tmp_path):
+    """all sets both names: the new one is read. Changed to the default, it is written, not left out: else the old
+    name's value would still apply."""
+    configure(ui)
+    hand_edit(settings, firewall_ssh_limit=False, ufw_ssh_limit=False, firewall_ssh_sources=["10.0.0.0/8"],
+              ufw_ssh_sources=["10.0.0.0/8"])
+    assert [read(settings, tmp_path, "web-00", n) for n in (SSH_LIMIT, SSH_SOURCES)] == [False, ["10.0.0.0/8"]]
+    save_untouched(ui, "hardening", firewall_ssh_limit="on", firewall_ssh_sources="any")
+    assert [read(settings, tmp_path, "web-00", n) for n in (SSH_LIMIT, SSH_SOURCES)] == [True, ["any"]]
+    saved = all_vars(settings)
+    assert saved["ufw_ssh_limit"] is False  # as stored: the new name, written, hides it as before
+
+
+@needs_ansible
+def test_a_changed_ssh_limit_leaves_a_servers_own_under_the_old_name_in_force(ui, settings, tmp_path):
+    configure(ui, servers=2)
+
+    def edit(data):
+        for name in ("firewall_ssh_limit", "ufw_ssh_limit", "firewall_ssh_sources", "ufw_ssh_sources"):
+            data["all"]["vars"].pop(name, None)
+        data["all"]["children"]["servers"]["hosts"]["web-00"].update(ufw_ssh_limit=True,
+                                                                     ufw_ssh_sources=["10.0.0.0/8"])
+
+    hand_edit_inventory(settings, edit)
+    form = browser_defaults_of(ui, "hardening")
+    form.pop("firewall_ssh_limit", None)  # unticked: off for every server
+    r = post(ui, "/hardening", {**form, "firewall_ssh_sources": "198.51.100.0/24"})
+    assert r.status_code == 200, r.json()
+    assert [read(settings, tmp_path, "web-00", n) for n in (SSH_LIMIT, SSH_SOURCES)] == [True, ["10.0.0.0/8"]]
+    assert [read(settings, tmp_path, "web-01", n) for n in (SSH_LIMIT, SSH_SOURCES)] == [False, ["198.51.100.0/24"]]
+
+
+def browser_defaults_of(ui, section: str) -> dict:
+    from .test_kept import browser_form
+    return {**browser_form(get(ui, f"/api/{section}").json()), "action": "save"}
+

@@ -605,12 +605,16 @@ users on the servers can do).
 From 0.7.0 the UI writes the servers' group as `servers` and the firewall settings as `firewall_*`
 (`webui_firewall_allow`, `webui_firewall_allow_host`). It reads an inventory written by an older version
 (`ubuntu_servers`, `ufw_*`, `webui_ufw_*`). The group is written back as `servers` the next time you save any
-page; the variables keep their old names until you change them. The firewall rules move to the new names when
-you change the rules for every server on the Hardening page. The SSH limit and sources stay under
-`ufw_ssh_limit` and `ufw_ssh_sources` even when changed: the role reads the new names from the old ones, so a
-server's own `ufw_ssh_limit` still overrides them. The **Ubuntu point release** field is gone: the OS catalog pins the point release. A value saved before
-is kept as written, like any variable the UI has no field for, and the playbooks still read it: remove
-`ubuntu_point_release` from `hosts.yml` to follow the catalog.
+page; the variables keep their old names until you change them. The firewall rules move to the new names when you
+change the rules for every server on the Hardening page. The SSH limit and sources changed on the Hardening page
+apply to every server that doesn't set its own, and a server's own (under either name) still applies to it: where
+`all` sets `firewall_ssh_limit` (or `firewall_ssh_sources`), the value is written there (even at the default,
+where the old name is set too); else under `ufw_ssh_limit` and `ufw_ssh_sources` where `all` or a group, a server
+or a file in `host_vars/` or `group_vars/` sets the old name (the role reads the new names from the old ones, so a
+server's own `ufw_ssh_limit` still overrides them); else under the new name. The **Ubuntu point release** field is
+gone: the OS catalog pins the point release. A value saved before is kept as written, like any variable the UI has
+no field for, and the playbooks still read it: remove `ubuntu_point_release` from `hosts.yml` to follow the
+catalog.
 
 ## Settings
 
