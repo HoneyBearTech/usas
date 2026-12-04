@@ -82,6 +82,17 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   `webui_authorize_ui_key` is unset, `true` or a word the bool filter reads as on, and never to extra keys set
   as a template. The UI's own Proxmox calls refuse an API host or port set as a template instead of trying port
   8006 with the token, and verify the certificate unless `pve_validate_certs` is `false` itself.
+  A save that changes nothing there now also keeps: the `servers` group's own variables and other children,
+  the `proxmox_nodes` group's variables and each node's other variables, other groups and hosts of `all`; the
+  SSH limit and sources under their names before 0.7.0 (so a server's own `ufw_ssh_limit` still wins); every
+  firewall variable, so no save starts or drops the UI's template or turns a server's leftover rules on;
+  references to the Vault set by hand; `admin_extra_ssh_keys` as stored (`null` too), the UI's key neither
+  added nor removed; an address set to `null` or a number; a server's `net_gateway` set by hand; an empty
+  ISO storage or address mode in a drop-down. A first setup at the default admin user writes `admin_user`,
+  which the servers' `ansible_user` needs. A VMs page run adds a VM's own rules to those the inventory gives
+  (rules set by hand, not the UI's leftovers). The UI's Proxmox calls refuse a port set empty or `null`. An API
+  client that leaves out a saved token, or a cluster's components, keeps them. Extra keys set as a template are
+  listed in the key previews and no longer block a run.
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it
