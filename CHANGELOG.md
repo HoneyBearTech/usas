@@ -72,7 +72,16 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   the value as written; other fields show it with a note. The pages' checks read these values as the playbooks
   do where that is certain and leave templates to the playbooks. Extra network cards, firewall rules and the
   components a cluster leaves out set by hand as templates are kept too
-  ([docs/web-ui.md](docs/web-ui.md#values-set-by-hand)).
+  ([docs/web-ui.md](docs/web-ui.md#values-set-by-hand)). A value kept this way stays even at the role default,
+  and a field an API client leaves out of a form is kept rather than cleared (the pages send a hidden
+  `<name>__shown` beside each tick box). Variables of `all` or of a server that the UI has no field for are kept
+  as written instead of dropped, so a template elsewhere that uses one (`encrypt_all`, say) keeps working; an
+  old `ubuntu_point_release` is kept too. Firewall rules set by hand (`firewall_allow` or `ufw_allow`, `[]`
+  included) are kept as written until they are changed on the Hardening page, without the servers' own rules
+  added: a server's leftover rules no longer open ports. The UI's own key is added only where
+  `webui_authorize_ui_key` is unset, `true` or a word the bool filter reads as on, and never to extra keys set
+  as a template. The UI's own Proxmox calls refuse an API host or port set as a template instead of trying port
+  8006 with the token, and verify the certificate unless `pve_validate_certs` is `false` itself.
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it
