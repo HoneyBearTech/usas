@@ -59,9 +59,11 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
   `/var/log/audit`, `/tmp` and `/home` with locked-down mount options, sizes in whole GB, the rest of the volume
   group left free, with or without disk encryption ([interfaces.md](interfaces.md#disk-layouts)). Still open: other
   layouts (`/var/tmp`, cloud-image VMs).
-- Disk encryption on Ubuntu 22.04 and 24.04: the encryption late-command runs `dracut`, which the 24.04 server
-  image doesn't have, and first boot's `systemd-cryptenroll --unlock-tpm2-device` needs systemd 256 or newer. Find
-  out with a real install, then make it work there or refuse those releases before a VM is created (both layouts).
+- Done: disk encryption on Ubuntu 22.04 and 24.04 is refused before a VM is created, in the playbooks and the web
+  UI: it can't work there (no dracut in their server installs, and `systemd-cryptenroll` too old)
+  ([security.md](security.md#secure-boot-and-disk-encryption)).
+- TPM-unlocked disk encryption on Ubuntu 24.04 (with clevis, or dracut from universe, and a first-boot step that
+  works with systemd 255), if wanted; needs real 24.04 installs to test, which CI doesn't run.
 - Web UI: a switch written by hand as text (`"false"`, `"off"`) shows as on, so saving the page turns it on; and
   a template in a Defaults-page field is written back as `!unsafe` text on any save (a template in
   `vm_extra_nics` is dropped). A fix must not let an unrelated save turn a security switch off.
