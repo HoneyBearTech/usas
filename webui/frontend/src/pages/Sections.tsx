@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { formData, post } from "../api";
-import { AS_WRITTEN, Field, FieldNote, IsoStorageField, NodeField, SwitchChoice } from "../components/Field";
+import { AS_WRITTEN, Field, FieldNote, IsoStorageField, NodeField, Shown, SwitchChoice } from "../components/Field";
 import { FieldSet, groupFields, named } from "../components/FieldSet";
 import { KeysTable, keysProblem } from "../components/KeysTable";
 import { ErrorSummary, Loading, Notice, PageHead } from "../components/Parts";
@@ -366,6 +366,7 @@ export function Defaults() {
                     <input type="checkbox" id="authorize_ui_key" name="authorize_ui_key"
                            defaultChecked={data.authorize_ui_key === true} aria-describedby="authorize-help" />
                     <label htmlFor="authorize_ui_key">Also authorize this UI's SSH key</label>
+                    <Shown name="authorize_ui_key" />
                   </div>
                 )}
                 <p className="help" id="authorize-help">

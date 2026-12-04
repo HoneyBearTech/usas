@@ -51,7 +51,7 @@ from .readings import (
 )
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
 from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
-from .schema import Field, Invalid, Schema, display_value, parse_value, token_vault_name
+from .schema import Field, Invalid, Schema, display_value, form_value, parse_value, token_vault_name
 from .sshkeys import (
     KeyProblem,
     Keys,
@@ -258,22 +258,33 @@ class Changed(Invalid):
 
 
 def unchanged(f: Field, stored: Any, raw: Any, single_line: bool | None = None) -> bool:
-    """Whether a form value is what the page showed for the stored value (absent counts as unchanged, except for
-    a tick box, which the browser leaves out when it isn't ticked): then the stored value is kept as it was. A
-    required field left empty is never unchanged, so it is checked."""
+    """Whether a form value (schema.form_value) is what the page showed for the stored value: then the stored value
+    is kept as it was. A field left out of the form (None: an API client's; the page sends a switch's tick box as
+    unticked with its hidden <name>__shown) counts as unchanged. A required field left empty is never unchanged,
+    so it is checked."""
+    if raw is None and not (f.required and stored in (None, "", [])):
+        return True
     shown = value_json(f, stored)
     if f.kind == "bool":
         if shown != AS_WRITTEN:
             if raw == AS_WRITTEN:
                 raise Changed(f"{f.label} was changed in the inventory since the page was loaded: reload the page.")
             return False  # a tick box: read as ticked or not (the same value as stored if left alone)
-        return raw is None or raw == AS_WRITTEN
+        return raw == AS_WRITTEN
     if f.required and stored in (None, "", []):
         return False
-    if raw is None:
-        return True
-    if f.kind == "list" and f.choices is not None:  # ticked in the page's order, which may not be the stored one
-        return sorted(form_text(raw, False).split("\n")) == sorted(str(shown).split("\n"))
+    if f.kind == "list" and f.choices is not None:
+        # Ticked in the page's order, which may not be the stored one, and each once. A value set by hand that
+        # isn't a set of the choices is one more box, sent as AS_WRITTEN: kept while it alone is ticked.
+        items = {item for item in form_text(raw, False).split("\n") if item}
+        as_written = value_note(f, stored) is not None
+        if AS_WRITTEN in items:
+            if not as_written:
+                raise Changed(f"{f.label} was changed in the inventory since the page was loaded: reload the page.")
+            if items != {AS_WRITTEN}:
+                raise Invalid(f"Untick As written to choose from {f.label}, or untick the others to keep it.")
+            return True
+        return not as_written and items == {item for item in str(shown).split("\n") if item}
     one_line = f.kind not in ("list", "multiline") if single_line is None else single_line
     return form_text(raw, one_line) == form_text(shown, one_line)
 
@@ -918,9 +929,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if only and f.name not in only:
                 continue
             try:
-                if not f.vault and unchanged(f, config.values.get(f.name, f.default), form.get(f.name)):
+                raw = form_value(form, f.name, f)
+                if not f.vault and unchanged(f, config.values.get(f.name, f.default), raw):
                     continue
-                value = parse_value(f, form.get(f.name))
+                value = parse_value(f, raw)
             except Invalid as exc:
                 errors[f.name] = exc.message
                 continue
@@ -1093,11 +1105,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         preview = form.get("action") == "preview"
         problems = apply_section("defaults", form, config, KEY_FIELDS if preview else ())
         raw = form.get("authorize_ui_key")
+        if raw is None and form.get("authorize_ui_key__shown") is not None:
+            raw = ""  # the tick box sent unticked (left out of the form, it is kept as it was)
         if isinstance(config.authorize_ui_key, bool) and raw == AS_WRITTEN:
             problems.errors["authorize_ui_key"] = ("Authorizing the UI's key was changed in the inventory since the "
                                                    "page was loaded: reload the page.")
-        elif isinstance(config.authorize_ui_key, bool) or raw not in (None, AS_WRITTEN):
-            # A tick box (absent when not ticked), or On or Off of a value set by hand.
+        elif raw not in (None, AS_WRITTEN):
+            # A tick box, or On or Off of a value set by hand.
             config.authorize_ui_key = raw in ("on", "true", "1")
         if not preview:
             disk_encryption_problems(config, problems.errors)

@@ -10,8 +10,15 @@ import type { ReactNode } from "react";
 import type { Cluster, FieldMeta, Note, Values } from "../types";
 import { Icon } from "./Icons";
 
-// The first choice of a switch set by hand as anything but true or false: keep it as written.
+// The first choice of a switch set by hand as anything but true or false: keep it as written. A set of choices
+// sends it for its extra box, so the server tells it from the same choices ticked one by one.
 export const AS_WRITTEN = "as-written";
+
+// Beside each switch's tick box (main.py unchanged): the form had the box, so a box left out was unticked. A form
+// without it (an API client's) leaves the switch as it was.
+export function Shown({ name }: { name: string }) {
+  return <input type="hidden" name={`${name}__shown`} value="1" />;
+}
 
 export function fieldId(name: string): string {
   return `f-${name}`;
@@ -105,6 +112,7 @@ export function Field({ field, values, error, list, prefix = "", note }: {
           <input type="checkbox" id={id} name={name} defaultChecked={value === true}
                  aria-describedby={describedBy(id, error)} aria-invalid={invalid} />
           <label htmlFor={id}>{field.label}</label>
+          <Shown name={name} />
         </div>
         <Help field={field} id={id} />
         <FieldError id={id} error={error} />
@@ -124,7 +132,7 @@ export function Field({ field, values, error, list, prefix = "", note }: {
         <div className="check-row">
           {written !== null ? (
             <div className="check">
-              <input type="checkbox" id={`${id}-as-written`} name={name} value={written} defaultChecked />
+              <input type="checkbox" id={`${id}-as-written`} name={name} value={AS_WRITTEN} defaultChecked />
               <label htmlFor={`${id}-as-written`}>As written: <code>{written}</code></label>
             </div>
           ) : null}

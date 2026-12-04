@@ -72,7 +72,7 @@ describe("the Defaults page's clusters", () => {
     await userEvent.click(within(form).getByRole("button", { name: /^Save/ }));
     await waitFor(() => expect(api.posts("/api/clusters")).toHaveLength(1));
     expect(api.posts("/api/clusters")[0].body).toMatchObject({
-      "clusters-0-k8s_disable": "{{ lab_disable }}", "clusters-0-k8s_secrets_encryption": "as-written" });
+      "clusters-0-k8s_disable": "as-written", "clusters-0-k8s_secrets_encryption": "as-written" });
   });
 
   it("saves the clusters and never keeps a typed token in the page", async () => {

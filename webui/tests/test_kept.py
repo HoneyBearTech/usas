@@ -50,8 +50,8 @@ def forms(value):
 
 
 def browser_form(data: dict) -> dict:
-    """What the page's form posts when nothing is touched: a tick box only when ticked, a switch set by hand as
-    its first choice, every other field as shown, a secret empty."""
+    """What the page's form posts when nothing is touched: a tick box only when ticked (and its hidden __shown
+    always), a switch set by hand as its first choice, every other field as shown, a secret empty."""
     form = {}
     for f in data["fields"]:
         value = data["values"][f["name"]]
@@ -60,11 +60,15 @@ def browser_form(data: dict) -> dict:
                 form[f["name"]] = "on"
             elif value == AS_WRITTEN:
                 form[f["name"]] = AS_WRITTEN
+            if value != AS_WRITTEN:
+                form[f["name"] + "__shown"] = "1"  # beside each tick box
         elif f["kind"] == "list" and f.get("choices"):
             form[f["name"]] = value.split("\n") if value else []
         elif f["kind"] != "secret":
             form[f["name"]] = value
     if "authorize_ui_key" in data:
+        if data["authorize_ui_key"] != AS_WRITTEN:
+            form["authorize_ui_key__shown"] = "1"
         if data["authorize_ui_key"] is True:
             form["authorize_ui_key"] = "on"
         elif data["authorize_ui_key"] == AS_WRITTEN:
@@ -185,8 +189,10 @@ def test_the_ui_key_switch_set_by_hand(ui, settings):
     hand_edit(settings, webui_authorize_ui_key=True)
     r = post(ui, "/defaults", {**form, "authorize_ui_key": AS_WRITTEN})
     assert r.status_code == 422 and "reload the page" in r.json()["errors"]["authorize_ui_key"]
-    # The tick box: absent is off.
+    # The tick box: left out with the hidden field beside it, it was unticked (off); without either, it is kept.
     assert post(ui, "/defaults", form).status_code == 200
+    assert all_vars(settings)["webui_authorize_ui_key"] is True
+    assert post(ui, "/defaults", {**form, "authorize_ui_key__shown": "1"}).status_code == 200
     assert all_vars(settings)["webui_authorize_ui_key"] is False
 
 
@@ -409,8 +415,8 @@ def test_a_clusters_values_set_by_hand_are_kept_and_its_checks_leave_templates(u
     for name, value in page["values"].items():
         if value is True:
             form[f"clusters-0-{name}"] = "on"
-        elif name == "k8s_disable":
-            form[f"clusters-0-{name}"] = value.splitlines()
+        elif name == "k8s_disable":  # the As written box, which sends AS_WRITTEN
+            form[f"clusters-0-{name}"] = [AS_WRITTEN] if name in page["notes"] else value.splitlines()
         elif value is not False:
             form[f"clusters-0-{name}"] = value
     # The pool without servicelb in k8s_disable would be refused; as a template, the role checks it.

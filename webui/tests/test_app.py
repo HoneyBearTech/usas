@@ -525,7 +525,8 @@ def test_defaults_preview_lists_the_ui_key_once(ui, keys_server):
     # Each key once, by its type and key material; the later entry's comment is kept.
     assert [(k["comment"], k["source"]) for k in data["keys"]] == [
         ("again", "extra"), ("ubuntu-server-auto-setup-webui", "ui")]
-    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat"})  # not authorized onto the servers
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat",  # not authorized onto the servers
+                               "authorize_ui_key__shown": "1"})
     assert [k["source"] for k in r.json()["keys"]["keys"]] == ["github", "github"]
 
 

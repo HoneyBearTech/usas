@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .readings import certainly_on, templated
-from .schema import Field, Invalid, Schema, parse_value, token_vault_name
+from .schema import Field, Invalid, Schema, form_value, parse_value, token_vault_name
 from .store import MEMBER_GROUPS, Cluster, Config
 
 MAX_CLUSTERS = 16

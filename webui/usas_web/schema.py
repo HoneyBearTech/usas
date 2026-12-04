@@ -818,6 +818,20 @@ def split_list(raw: str, commas: bool = True) -> list[str]:
     return [item.strip() for item in re.split(separators, raw or "") if item.strip()]
 
 
+# The hidden field each switch's tick box comes with (<name>__shown): a form that has it but not the box sent the
+# box unticked; one that has neither left the switch out (an API client), and the stored value is kept.
+SHOWN = "__shown"
+
+
+def form_value(form: Any, name: str, f: Field) -> Any:
+    """A field's value as a form sent it: a switch's tick box sent unticked is "" (off), one not sent at all None,
+    like any other field left out."""
+    raw = form.get(name)
+    if raw is None and f.kind == "bool" and form.get(name + SHOWN) is not None:
+        return ""
+    return raw
+
+
 def parse_value(f: Field, raw: Any) -> Any:
     """Turns a submitted form value into the variable's value, or raises Invalid with a message."""
     if f.kind == "bool":

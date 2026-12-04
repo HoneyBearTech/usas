@@ -482,7 +482,11 @@ describe("the hardening page", () => {
     expect(screen.getByText("Wrong values can lock you out")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved the hardening settings.");
-    expect(api.posts("/api/hardening")[0].body.ssh_port).toBe("22");
+    const body = api.posts("/api/hardening")[0].body;
+    expect(body.ssh_port).toBe("22");
+    // An unticked box isn't sent, but the hidden field beside it is: the server reads it as off, not left out.
+    expect(body.hardening_sysctl_enabled).toBeUndefined();
+    expect(body.hardening_sysctl_enabled__shown).toBe("1");
   });
 
   it("offers to remove saved optional secrets", async () => {
