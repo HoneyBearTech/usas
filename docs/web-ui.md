@@ -228,10 +228,12 @@ The overview lists the steps and whether each is done.
    `data_disks` role's formats (no system folder such as `/var/lib` as the mount, each label and mount its
    own) and added to new VMs only. Servers with the same **Spread group** (letters, digits, `.`, `_` and `-`,
    such as `k8s-lab-servers`) get their VMs on different nodes
-   ([interfaces.md](interfaces.md#disks-and-placement)). A spread group or extra disks set by hand in
-   `hosts.yml` as something the field can't show (a template, say) is kept as it was, and the field says so,
-   until you enter a value there. A value in `inventory/host_vars/<server>.yml` applies over the page's, and the
-   field says that too: the UI never writes that folder.
+   ([interfaces.md](interfaces.md#disks-and-placement)). A spread group, extra disks or extra network cards
+   set by hand in `hosts.yml` as something the field can't show (a template, say) are kept as they were, and
+   the field says so, until you enter a value there; every other column keeps a value set by hand while you
+   leave it as shown ([Values set by hand](#values-set-by-hand)). A value in
+   `inventory/host_vars/<server>.yml` applies over the page's, and the field says that too: the UI never
+   writes that folder.
 5. **Hardening**: the SSH port, the users allowed to log in over SSH, root login, passwordless sudo, the
    firewall's SSH sources and rules for every server, whether Docker-published ports obey the firewall (and
    which sources and ports may reach them), and the Fail2Ban settings. Below them, off until you
@@ -492,6 +494,45 @@ docker exec -it usas ansible-playbook -i /data/inventory/hosts.yml \
 
 Hand edits to `hosts.yml` survive only as far as the UI can read them back: it keeps the variables it has
 fields for, and rewrites the file when you save a page.
+
+#### Values set by hand
+
+A value set by hand in `hosts.yml` for a field the UI has is kept exactly as written until you change it on
+its page: a save writes back only what you changed there. "Unchanged" means the field still holds what the
+page showed for the value stored when you save (a line break or Windows line ending the browser adds doesn't
+count). The Proxmox, Defaults, Hardening, Updates and Servers pages, the Kubernetes clusters and the
+"Also authorize this UI's SSH key" switch all work this way; a server row is matched to its stored server by
+the name it was loaded with, so renaming one keeps the rest of its row. A value is kept even if the playbooks
+would refuse it: they still check it at the next run.
+
+Kept means kept in the form it was written in, too. A plain string is written back plain, so Ansible still
+fills in a template in it (`{{ my_vm_os }}`), and text tagged `!unsafe` stays `!unsafe`. Anything you type, and
+anything the UI builds from what you typed, is written with `!unsafe`, as before: a value only stays a template
+if it was read from the file as one and left alone.
+
+Each page shows such a value as it is and says so under the field:
+
+- A **switch** written as something other than `true` or `false` (`"false"`, `off`, `0`, `yes`, a template)
+  becomes a choice of three: **As written: `off` (the playbooks read it as off)**, **On** and **Off**. The
+  first keeps it; On or Off writes a real `true` or `false`. How the playbooks read it depends on the setting:
+  most use Ansible's `bool` filter (only `true`, `yes`, `on` and `1`, in any case, are on), the Proxmox modules
+  read `pve_validate_certs` as a module's switch (`y`, `t` and spaces around the word count too), and some
+  settings are refused unless they are one of a few words (the note then says "the playbooks refuse this
+  value"); for a template it says "depends on the template". The UI's own switch reads like the bool filter,
+  and counts anything else as on, its default. This choice exists so a save never turns a switch written as
+  text into a real `true` or `false` you didn't choose: a tick box can only show on or off, and a save used to
+  write whatever it showed, even for a template.
+- A **drop-down** offers the value as its first choice, **As written: …**; a set of tick boxes offers it as a
+  ticked **As written** box.
+- **Any other field** shows the value as written, with a note when it is a template or something the field
+  wouldn't take as typed.
+
+The pages' own checks read such values the way the playbooks do where that is certain (encryption set to
+`yes` is on, Secure Boot set to `"no"` is off), and leave a template to the playbooks' own checks rather than
+refusing the page: a number setting or an OS set as a template, a template among the allowed SSH users, extra
+network cards set by hand (which may carry the default route). For its own API calls and previews, the UI
+uses the role default for a number it can't read (the API port, say), and verifies certificates unless
+`pve_validate_certs` is certainly off.
 
 ### Backing up and moving
 

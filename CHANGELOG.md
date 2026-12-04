@@ -61,6 +61,18 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
+- **The web UI no longer rewrites values set by hand that you didn't change.** A save used to write back every
+  field of the page: a switch written as text (`"false"`, `off`, `0`, a template) became whatever its tick box
+  showed, a template in an untouched field was written `!unsafe` (so Ansible stopped filling it in), and a
+  value the field couldn't show could be changed or refused. Now a save writes only what you changed on the
+  page (on the Proxmox, Defaults, Hardening, Updates and Servers pages, the Kubernetes clusters, and the
+  "Also authorize this UI's SSH key" switch), and keeps every other value as written: plain stays plain,
+  `!unsafe` stays `!unsafe`, and anything typed or built by the UI is still written `!unsafe`. Such a switch
+  shows as a choice of **As written** (with how the playbooks read it), **On** or **Off**; a drop-down offers
+  the value as written; other fields show it with a note. The pages' checks read these values as the playbooks
+  do where that is certain and leave templates to the playbooks. Extra network cards, firewall rules and the
+  components a cluster leaves out set by hand as templates are kept too
+  ([docs/web-ui.md](docs/web-ui.md#values-set-by-hand)).
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it
