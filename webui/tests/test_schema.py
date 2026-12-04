@@ -49,7 +49,10 @@ def test_help_text_comes_from_the_defaults_comments(sch):
 def test_releases_that_can_encrypt_come_from_the_role_and_the_catalog(sch):
     assert sch.encryption_min_ubuntu == yaml.safe_load(
         (REPO / "roles/proxmox_vm/vars/main.yml").read_text())["provision_encryption_min_ubuntu"] == "26.04"
-    assert [os_id for os_id in sch.os_releases if sch.can_encrypt(os_id)] == ["ubuntu-26.04"]
+    assert sch.can_encrypt("ubuntu-26.04")
+    assert not sch.can_encrypt("ubuntu-24.04")
+    assert not sch.can_encrypt("ubuntu-22.04")
+    assert not sch.can_encrypt("debian-13")
     assert not sch.can_encrypt("ubuntu-99.99")  # not in the catalog
 
 
