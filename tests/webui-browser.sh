@@ -69,5 +69,5 @@ curl -fsS --cacert "$TMP/api.crt" -X POST \
 
 cd webui/frontend
 USAS_URL="http://localhost:$APP_PORT" USAS_SETUP_CODE="$code" USAS_PVE_PORT="$MOCK_PORT" \
-  USAS_PVE_CA="$TMP/api.crt" USAS_KEYS_URL="http://127.0.0.1:$KEYS_PORT/{{ github_user }}.keys" \
+  USAS_DATA_DIR="$TMP/data" USAS_PVE_CA="$TMP/api.crt" USAS_KEYS_URL="http://127.0.0.1:$KEYS_PORT/{{ github_user }}.keys" \
   npx playwright test "$@"

@@ -113,7 +113,8 @@ function ClusterCard({ row, index, data, errors, onRemove, onMake, busy }: {
       {groups.map((g) => (
         <FieldSet key={g.legend} legend={g.legend} fields={g.fields} values={row.values}
                   errors={Object.fromEntries(g.fields.flatMap((f) => (errorOf(f) ? [[f.name, errorOf(f)]] : [])))}
-                  render={(f) => <Field field={f} values={row.values} error={errorOf(f)} prefix={prefix} />} />
+                  render={(f) => <Field field={f} values={row.values} error={errorOf(f)} prefix={prefix}
+                                        note={info?.notes?.[f.name]} />} />
       ))}
       <fieldset className="card-body fieldset">
         <legend>Join tokens</legend>

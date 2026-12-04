@@ -36,6 +36,18 @@ describe("every page", () => {
   });
 });
 
+describe("pages with values set by hand that they keep as written", () => {
+  it.each(["/defaults", "/hardening"])("%s", async (path) => {
+    document.documentElement.lang = "en";
+    new FakeApi({ "GET /api/defaults": () => fixtures.kept.defaults, "GET /api/hardening": () => fixtures.kept.hardening });
+    renderAt(path);
+    await loaded();
+    expect(document.querySelectorAll("p.note").length).toBeGreaterThan(1);
+    checkStructure(document.body, `${path} kept`);
+    await checkAxe(`${path} kept`);
+  });
+});
+
 describe("pages with errors", () => {
   it("the Proxmox page", async () => {
     const api = new FakeApi({

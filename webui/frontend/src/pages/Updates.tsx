@@ -179,7 +179,8 @@ function Settings({ data, reload, loaded }: { data: UpdatesData; reload: () => v
           <ErrorSummary errors={form.errors} />
         </div>
         {groups.map((g) => (
-          <FieldSet key={g.legend} legend={g.legend} fields={g.fields} values={data.values} errors={form.errors} />
+          <FieldSet key={g.legend} legend={g.legend} fields={g.fields} values={data.values} errors={form.errors}
+                    notes={data.notes} />
         ))}
         <FormStatus status={form.status} />
         <div className="card-foot">

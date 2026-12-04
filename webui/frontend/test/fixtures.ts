@@ -14,6 +14,8 @@ export const hardening = sections.hardening as unknown as SectionData;
 export const updates = sections.updates as unknown as UpdatesData;
 export const servers = sections.servers as unknown as ServersData;
 export const clusters = sections.clusters as unknown as ClustersData;
+// The same pages with values set by hand in hosts.yml that they keep as written (notes, switches of three choices).
+export const kept = sections.kept as unknown as { defaults: SectionData; hardening: SectionData };
 
 export const running: Run = {
   id: "20261021-140211-a1b2c3", action: "provision", check: false, diff: true, limit: "web-01", status: "running",

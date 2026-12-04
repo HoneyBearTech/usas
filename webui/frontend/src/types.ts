@@ -18,8 +18,19 @@ export interface FieldMeta {
   saved?: boolean;
 }
 
-export type Values = Record<string, string | boolean>;
+export type Values = Record<string, string | boolean>; // a switch set by hand as neither: "as-written"
 export type Errors = Record<string, string>;
+
+// A value set by hand in the inventory that its field can't show as it is, kept as written until changed
+// (main.py value_note): a switch (what is written and how the playbooks read it), a choice, or any other field.
+export interface Note {
+  kind: "switch" | "choice" | "text";
+  written?: string;
+  reading?: string;
+  message: string;
+}
+
+export type Notes = Record<string, Note>;
 
 export interface Cluster {
   name?: string;
@@ -77,10 +88,11 @@ export interface SectionData {
   title: string;
   fields: FieldMeta[];
   values: Values;
+  notes?: Notes;
   cluster?: Cluster;
   ca?: Certificate[];
   ui_key?: string;
-  authorize_ui_key?: boolean;
+  authorize_ui_key?: boolean | string; // "as-written" if set by hand as neither (notes.authorize_ui_key)
   timezones?: string[];
 }
 
@@ -88,6 +100,7 @@ export interface SectionData {
 export interface ClusterInfo {
   name: string;
   values: Values;
+  notes?: Notes;
   tokens: Record<string, boolean>;
   token_vars: Record<string, string>; // each token's Vault name
   servers: string[];

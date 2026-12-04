@@ -11,6 +11,7 @@ const label = (c: FieldMeta, choice: string) => c.choice_labels?.[choice] ?? cho
 
 interface Row {
   key: number;
+  original: string; // the name it was loaded with ("" for a new row): the server matches its stored row by it
   values: Record<string, string>;
   notes: Record<string, string>; // the server's notes (ServersData.notes), which go with its row
 }
@@ -29,7 +30,9 @@ function ServersForm({ data, reload, status, setStatus }: {
   };
   const blank = () => Object.fromEntries(columns.map((c) => [c.name, ""]));
   const [rows, setRows] = useState<Row[]>(() =>
-    (data.rows.length ? data.rows : [blank()]).map((values, key) => ({ key, values, notes: data.notes?.[key] ?? {} })));
+    (data.rows.length ? data.rows : [blank()]).map((values, key) => ({
+      key, original: data.rows.length ? values.name ?? "" : "", values, notes: data.notes?.[key] ?? {},
+    })));
   const nextKey = useRef(rows.length);
   const [errors, setErrors] = useState<Errors>({});
   const [focus, setFocus] = useState<string | null>(null);
@@ -41,13 +44,13 @@ function ServersForm({ data, reload, status, setStatus }: {
   }, [focus]);
 
   const add = () => {
-    setRows([...rows, { key: nextKey.current++, values: blank(), notes: {} }]);
+    setRows([...rows, { key: nextKey.current++, original: "", values: blank(), notes: {} }]);
     setErrors({});
     setFocus(`servers-${rows.length}-${columns[0].name}`);
   };
   const remove = (index: number) => {
     const kept = rows.filter((_, i) => i !== index);
-    setRows(kept.length ? kept : [{ key: nextKey.current++, values: blank(), notes: {} }]);
+    setRows(kept.length ? kept : [{ key: nextKey.current++, original: "", values: blank(), notes: {} }]);
     setErrors({});
     setStatus({ kind: "info", message: "Row removed. Save to keep the change." });
     setFocus(kept.length ? `servers-${Math.min(index, kept.length - 1)}-${columns[0].name}` : "add-row");
@@ -132,8 +135,10 @@ function ServersForm({ data, reload, status, setStatus }: {
                           <div className="select">
                             <select {...common} defaultValue={value}>
                               <option value="">Default{defaults[c.name] ? ` (${label(c, defaults[c.name])})` : ""}</option>
-                              {(value && !(c.choices ?? []).includes(value) ? [...(c.choices ?? []), value]
-                                : c.choices ?? []).map((choice) => (
+                              {value && !(c.choices ?? []).includes(value) ? (
+                                <option value={value}>As written: {value}</option>
+                              ) : null}
+                              {(c.choices ?? []).map((choice) => (
                                 <option key={choice} value={choice}>{label(c, choice)}</option>
                               ))}
                             </select>
@@ -141,6 +146,9 @@ function ServersForm({ data, reload, status, setStatus }: {
                         ) : c.kind === "choice" ? (
                           <div className="select">
                             <select {...common} defaultValue={value || c.default || ""}>
+                              {value && !(c.choices ?? []).includes(value) ? (
+                                <option value={value}>As written: {value}</option>
+                              ) : null}
                               {(c.choices ?? []).map((choice) => <option key={choice} value={choice}>{choice}</option>)}
                             </select>
                           </div>
@@ -161,6 +169,7 @@ function ServersForm({ data, reload, status, setStatus }: {
                     );
                   })}
                   <td>
+                    <input type="hidden" name={`servers-${i}-original`} value={row.original} />
                     <button type="button" className="button secondary small" aria-label={`Remove row ${i + 1}`}
                             onClick={() => remove(i)}>
                       Remove

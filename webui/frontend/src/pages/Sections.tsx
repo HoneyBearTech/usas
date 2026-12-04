@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { formData, post } from "../api";
-import { Field, IsoStorageField, NodeField } from "../components/Field";
+import { AS_WRITTEN, Field, FieldNote, IsoStorageField, NodeField, SwitchChoice } from "../components/Field";
 import { FieldSet, groupFields, named } from "../components/FieldSet";
 import { KeysTable, keysProblem } from "../components/KeysTable";
 import { ErrorSummary, Loading, Notice, PageHead } from "../components/Parts";
@@ -222,14 +222,16 @@ export function Proxmox() {
     { legend: "API", test: named(...API_FIELDS) },
     { legend: "Placement", test: () => true },
   ]);
+  // A value typed before a connection test isn't the stored one: its note no longer applies.
+  const noteOf = (f: FieldMeta) => (f.name in typed ? undefined : data.notes?.[f.name]);
   const render = (f: FieldMeta) => {
     if (f.name === "pve_node" && known.nodes && Object.keys(known.nodes).length) {
-      return <NodeField field={f} values={values} error={errors[f.name]} cluster={known} />;
+      return <NodeField field={f} values={values} error={errors[f.name]} cluster={known} note={noteOf(f)} />;
     }
     if (f.name === "pve_iso_storage" && known.iso_storages && Object.keys(known.iso_storages).length) {
-      return <IsoStorageField field={f} values={values} error={errors[f.name]} cluster={known} />;
+      return <IsoStorageField field={f} values={values} error={errors[f.name]} cluster={known} note={noteOf(f)} />;
     }
-    return <Field field={f} values={values} error={errors[f.name]} />;
+    return <Field field={f} values={values} error={errors[f.name]} note={noteOf(f)} />;
   };
   const onReply = (action: string, reply: Reply, body: FormData) => {
     if (action !== "test") return false;
@@ -316,8 +318,10 @@ export function Defaults() {
     { legend: "Disk encryption (off by default)", test: named("vm_disk_encryption", "vm_disk_passphrase") },
   ]);
   const render = (f: FieldMeta) => (
-    <Field field={f} values={data.values} error={errors[f.name]} list={f.name === "timezone" ? "timezones" : undefined} />
+    <Field field={f} values={data.values} error={errors[f.name]} note={data.notes?.[f.name]}
+           list={f.name === "timezone" ? "timezones" : undefined} />
   );
+  const authorizeNote = data.notes?.authorize_ui_key;
   const onReply = (action: string, reply: Reply) => {
     if (reply.keys) setPreview(reply.keys);
     if (action !== "preview") return false;
@@ -336,7 +340,7 @@ export function Defaults() {
             onSubmit={(e) => form.submit(e, onReply)}>
         {groups.map((g) => (
           <FieldSet key={g.legend} legend={g.legend} fields={g.fields} values={data.values} errors={errors}
-                    render={render}
+                    notes={data.notes} render={render}
                     after={g.legend.startsWith("SSH keys") ? (
                       <>
                         <div className="actions">
@@ -349,18 +353,28 @@ export function Defaults() {
                       </>
                     ) : null}>
             {g.legend.startsWith("SSH keys") ? (
-              <div className="check-field">
-                <div className="check">
-                  <input type="checkbox" id="authorize_ui_key" name="authorize_ui_key"
-                         defaultChecked={data.authorize_ui_key} aria-describedby="authorize-help" />
-                  <label htmlFor="authorize_ui_key">Also authorize this UI's SSH key</label>
-                </div>
+              <div className={data.authorize_ui_key === AS_WRITTEN ? "field" : "check-field"}>
+                {data.authorize_ui_key === AS_WRITTEN ? (
+                  <>
+                    <label htmlFor="authorize_ui_key">Also authorize this UI's SSH key</label>
+                    <SwitchChoice id="authorize_ui_key" name="authorize_ui_key" note={authorizeNote}
+                                  describedBy="authorize-help authorize_ui_key-note"
+                                  invalid={errors.authorize_ui_key ? true : undefined} />
+                  </>
+                ) : (
+                  <div className="check">
+                    <input type="checkbox" id="authorize_ui_key" name="authorize_ui_key"
+                           defaultChecked={data.authorize_ui_key === true} aria-describedby="authorize-help" />
+                    <label htmlFor="authorize_ui_key">Also authorize this UI's SSH key</label>
+                  </div>
+                )}
                 <p className="help" id="authorize-help">
                   The baseline logs in to the servers with the UI's key, so it must be authorized.{" "}
                   {data.ui_key ? <>It is <code className="fp">{data.ui_key}</code>.</> : (
                     <>Create it on the <Link href="/ssh">SSH key</Link> page.</>
                   )}
                 </p>
+                {data.authorize_ui_key === AS_WRITTEN ? <FieldNote id="authorize_ui_key" note={authorizeNote} /> : null}
               </div>
             ) : null}
             {g.legend.startsWith("Disk encryption") ? (
@@ -422,7 +436,8 @@ export function Hardening() {
       <form key={page.loaded} className="card" method="post" action="/api/hardening" noValidate
             onSubmit={(e) => form.submit(e)}>
         {groups.map((g) => (
-          <FieldSet key={g.legend} legend={g.legend} fields={g.fields} values={data.values} errors={errors} />
+          <FieldSet key={g.legend} legend={g.legend} fields={g.fields} values={data.values} errors={errors}
+                    notes={data.notes} />
         ))}
         <FormStatus status={form.status} />
         <div className="card-foot">

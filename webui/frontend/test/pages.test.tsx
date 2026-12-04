@@ -406,6 +406,67 @@ describe("the defaults page's disk layout", () => {
   });
 });
 
+describe("values set by hand that a page keeps as written", () => {
+  it("shows a switch set by hand as a choice of three that keeps it, and On or Off", async () => {
+    const api = new FakeApi({
+      "GET /api/hardening": () => fixtures.kept.hardening,
+      "POST /api/hardening": () => ({ message: "Saved the hardening settings." }),
+    });
+    renderAt("/hardening");
+    await loaded();
+    const sudo = screen.getByLabelText("Passwordless sudo for the admin user") as HTMLSelectElement;
+    expect(sudo.tagName).toBe("SELECT");
+    expect([...sudo.options].map((o) => o.textContent)).toEqual(
+      ["As written: false (the playbooks read it as off)", "On", "Off"]);
+    expect(sudo.value).toBe("as-written");
+    expect(sudo.getAttribute("aria-describedby")).toBe("f-admin_sudo_nopasswd-help f-admin_sudo_nopasswd-note");
+    expect(document.getElementById("f-admin_sudo_nopasswd-note")?.textContent).toMatch(/As written keeps it/);
+    const sysctl = screen.getByLabelText("Kernel and network settings (sysctl)") as HTMLSelectElement;
+    expect(sysctl.options[0].textContent).toBe("As written: 0 (the playbooks read it as off)");
+    // A real true or false is still a tick box.
+    expect(input("Rate-limit SSH in the firewall").type).toBe("checkbox");
+    // A number set as a template is shown as written, with its note.
+    const retries = input("Failures before a ban");
+    expect(retries.value).toBe("{{ retries }}");
+    expect(retries.getAttribute("aria-describedby")).toContain("f-fail2ban_maxretry-note");
+    expect(document.getElementById("f-fail2ban_maxretry-note")?.textContent).toMatch(/a template/);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved the hardening settings.");
+    expect(api.posts("/api/hardening")[0].body).toMatchObject({
+      admin_sudo_nopasswd: "as-written", hardening_sysctl_enabled: "as-written", fail2ban_maxretry: "{{ retries }}" });
+    // The page loads the saved values again after a save: the fields are new.
+    await waitFor(() => expect(api.calls.filter((c) => c.path === "/api/hardening" && c.method === "GET")).toHaveLength(2));
+    await userEvent.selectOptions(screen.getByLabelText("Passwordless sudo for the admin user"), "On");
+    await userEvent.selectOptions(screen.getByLabelText("Kernel and network settings (sysctl)"), "Off");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.posts("/api/hardening")).toHaveLength(2));
+    expect(api.posts("/api/hardening")[1].body).toMatchObject({ admin_sudo_nopasswd: "true", hardening_sysctl_enabled: "false" });
+  });
+
+  it("offers a drop-down's value set by hand as its first choice, and notes lists and the UI key's switch", async () => {
+    const api = new FakeApi({
+      "GET /api/defaults": () => fixtures.kept.defaults,
+      "POST /api/defaults": () => ({ message: "Saved the defaults." }),
+    });
+    renderAt("/defaults");
+    await loaded();
+    const ipv6 = screen.getByLabelText("IPv6") as HTMLSelectElement;
+    expect(ipv6.options[0].textContent).toBe("As written: {{ v6 }}");
+    expect(ipv6.value).toBe("{{ v6 }}");
+    expect(document.getElementById("f-net6_mode-note")?.textContent).toMatch(/kept as written until you change it/);
+    expect((screen.getByLabelText("DNS servers") as HTMLTextAreaElement).value).toBe("10.0.0.1\n{{ dns_two }}");
+    const encrypt = screen.getByLabelText("Encrypt the root disk") as HTMLSelectElement;
+    expect(encrypt.options[0].textContent).toBe("As written: {{ encrypt_all }} (depends on the template)");
+    const authorize = screen.getByLabelText("Also authorize this UI's SSH key") as HTMLSelectElement;
+    expect(authorize.options[0].textContent).toBe("As written: off (the web UI reads it as off)");
+    expect(authorize.getAttribute("aria-describedby")).toBe("authorize-help authorize_ui_key-note");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved the defaults.");
+    expect(api.posts("/api/defaults")[0].body).toMatchObject({
+      net6_mode: "{{ v6 }}", vm_disk_encryption: "as-written", authorize_ui_key: "as-written" });
+  });
+});
+
 describe("the hardening page", () => {
   it("groups SSH, the firewall, Fail2Ban, the extras, notifications and the relay, and saves", async () => {
     const api = new FakeApi({ "POST /api/hardening": () => ({ message: "Saved the hardening settings." }) });

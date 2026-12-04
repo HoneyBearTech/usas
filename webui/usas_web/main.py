@@ -217,6 +217,8 @@ def shows_exactly(f: Field, value: Any) -> bool:
 
 
 KEPT_NOTE = "kept as written until you change it."
+SWITCH_NOTE = ("Set by hand in the inventory as {written} ({reading}). As written keeps it as it is; On or Off writes "
+               "true or false.")
 
 
 def value_note(f: Field, value: Any, reading: str = "") -> dict[str, str] | None:
@@ -227,8 +229,7 @@ def value_note(f: Field, value: Any, reading: str = "") -> dict[str, str] | None
         return None
     if f.kind == "bool":
         return {"kind": "switch", "written": written_text(value), "reading": reading,
-                "message": f"Set by hand in the inventory as {written_text(value)} ({reading}): {KEPT_NOTE} "
-                           "On or Off writes true or false."}
+                "message": SWITCH_NOTE.format(written=written_text(value), reading=reading)}
     if f.kind == "choice" or (f.kind == "list" and f.choices is not None):
         listed = (value in (f.choices or ()) if isinstance(value, str) and f.kind == "choice"
                   else isinstance(value, list) and all(isinstance(v, str) and v in (f.choices or ()) for v in value))
@@ -956,14 +957,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 text = written_text(authorize)
                 data["notes"]["authorize_ui_key"] = {
                     "kind": "switch", "written": text, "reading": ui_switch_text(authorize),
-                    "message": f"Set by hand in the inventory as {text} ({ui_switch_text(authorize)}): {KEPT_NOTE} "
-                               "On or Off writes true or false."}
+                    "message": SWITCH_NOTE.format(written=text, reading=ui_switch_text(authorize))}
         return data
 
     def node_problem(name: str) -> str:
         """Why name can't be the node, if the last connection test listed the cluster's nodes; else ""."""
         nodes = store.cluster().get("nodes") or {}
-        if not nodes or not name or name in nodes:
+        if not nodes or not name or name in nodes or templated(name):
             return ""
         same = [n for n in nodes if n.lower() == name.lower()]
         hint = f" Node names are case-sensitive: did you mean {same[0]}?" if same else ""

@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
-import type { Errors, FieldMeta, Values } from "../types";
+import type { Errors, FieldMeta, Notes, Values } from "../types";
 import { Field } from "./Field";
 
 export type RenderField = (field: FieldMeta) => ReactNode;
@@ -25,16 +25,19 @@ export function named(...names: string[]) {
 
 // A group of fields under a legend; its advanced fields go into "More settings", which opens by itself when
 // one of them has an error.
-export function FieldSet({ legend, fields, values, errors, render, children, after }: {
+export function FieldSet({ legend, fields, values, errors, notes, render, children, after }: {
   legend: string;
   fields: FieldMeta[];
   values: Values;
   errors: Errors;
+  notes?: Notes; // values set by hand that the fields keep as written
   render?: RenderField;
   children?: ReactNode; // after the group's ordinary fields
   after?: ReactNode; // after "More settings"
 }) {
-  const draw = render ?? ((f: FieldMeta) => <Field field={f} values={values} error={errors[f.name]} />);
+  const draw = render ?? ((f: FieldMeta) => (
+    <Field field={f} values={values} error={errors[f.name]} note={notes?.[f.name]} />
+  ));
   const plain = fields.filter((f) => !f.advanced);
   const advanced = fields.filter((f) => f.advanced);
   const open = advanced.some((f) => errors[f.name]);
