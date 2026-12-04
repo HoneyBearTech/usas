@@ -6,7 +6,10 @@ Ansible never treats it as a template, whatever it contains; only the few templa
 (such as ``admin_password: "{{ vault_admin_password }}"``) are plain strings, and so is a keys URL with the
 ``{{ github_user }}`` placeholder, whose pattern lets no other template text through. A value read from the
 inventory and kept as it was (a setting no save changed) is written back in the form it was read in: a template
-written by hand stays a template, text tagged ``!unsafe`` stays ``!unsafe`` (readings.Plain and readings.Unsafe).
+written by hand stays a template, text tagged ``!unsafe`` stays ``!unsafe`` (readings.Plain and readings.ReadUnsafe),
+and it stays even at the role default. The variables of all and of each server that the UI has no field for are
+written back as they were read (Config.stored, Config.stored_hosts), and so are rules for every server set by hand
+(hand_firewall) until a page changes them.
 The secrets (the admin password, the API token, and the mail relay password, webhook URL and disk passphrase when
 set) are in inventory/group_vars/all/vault.yml, encrypted with Ansible Vault, and so are the Kubernetes clusters'
 join tokens.
