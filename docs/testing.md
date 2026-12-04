@@ -267,20 +267,21 @@ and `upd-other` its agent, and `tests/fake-k3s.sh` stands in for k3s, recording 
 wave, nor do two servers of a cluster, a drain that fails is undone and fails the server without a reboot, and a
 real run drains, reboots and uncordons each in turn (the recorded calls, against each container's restart time),
 the agent from the server, and with `updates_k8s_wait_longhorn` reads Longhorn's volumes until they're healthy
-before the next wave; and the cluster inventory against `tests/mock_pve.py --fixture-updates` (a cluster of two nodes
-with a VM for each case): `upd-usas` keeps its name and gains its live node, a VM outside the inventory is
-`vm-<vmid>` and updated through its pinned alias, one whose address leads to the other container is refused
-by its pin, an excluded VM is absent, the VMs to leave alone (container, template, stopped, locked, Windows,
-no address, tag `usas-no-updates`) are reported without being contacted, and a cluster file with a bad
-filter stops the run. So does one with `validate_certs: nope`, while an inventory with
-`pve_validate_certs: "n"` lists the cluster despite the mock's self-signed certificate. Snapshots run against the same mock: a VM whose disks can't have one is skipped, a
-refusal for lack of `VM.Snapshot` fails it with that name, a healthy update takes one on the node the VM runs on
-now (`vmstate` 0) and deletes only the playbook's own old snapshot, never the operator's two (one named like
-the playbook's), the storage warning appears, `updates_snapshot_required: false` updates a VM without one, an
-unhealthy VM keeps its snapshot, and the API token never appears in the output. Waves run against it too:
-two VMs fit in one wave of two until both carry the tag `usas-group-web`, or may both reboot on a node that
-allows one, and an apply then runs the update play in two batches. Each container gets host keys of its own for this. Each checks the run's JSON report. Last, at least 80% of the updates role's tasks must have run. With `USAS_LOG_DIR` set, a failed run
-keeps each play's log, the reports and each container's failed units and recent warnings there; CI
+before the next wave; and the cluster inventory against `tests/mock_pve.py --fixture-updates` (a cluster of two
+nodes with a VM for each case): `upd-usas` keeps its name and gains its live node, a VM outside the inventory is
+`vm-<vmid>` and updated through its pinned alias, one whose address leads to the other container is refused by its
+pin, an excluded VM is absent, the VMs to leave alone (container, template, stopped, locked, Windows, no address,
+tag `usas-no-updates`) are reported without being contacted, and a cluster file with a bad filter stops the run. So
+does one with `validate_certs: nope`, while an inventory with `pve_validate_certs: "n"` lists the cluster despite
+the mock's self-signed certificate. Snapshots run against the same mock: a VM whose disks can't have one is
+skipped, a refusal for lack of `VM.Snapshot` fails it with that name, a healthy update takes one on the node the VM
+runs on now (`vmstate` 0) and deletes only the playbook's own old snapshot, never the operator's two (one named
+like the playbook's), the storage warning appears, `updates_snapshot_required: false` updates a VM without one, an
+unhealthy VM keeps its snapshot, and the API token never appears in the output. Waves run against it too: two VMs
+fit in one wave of two until both carry the tag `usas-group-web`, or may both reboot on a node that allows one, and
+an apply then runs the update play in two batches. Each container gets host keys of its own for this. Each checks
+the run's JSON report. Last, at least 80% of the updates role's tasks must have run. With `USAS_LOG_DIR` set, a
+failed run keeps each play's log, the reports and each container's failed units and recent warnings there; CI
 uploads them as an artifact for 7 days. It takes about 6 minutes per release.
 
 ## The baseline tests

@@ -138,7 +138,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   cluster file's own `validate_certs` turned the check off without a word. Both now take the words the Proxmox
   modules take, and anything else stops the cluster inventory before it calls Proxmox. That includes a
   `pve_validate_certs` that is `null`, empty or an unknown word, which it used to read as "check": write `true`
-  or `false` ([docs/interfaces.md](docs/interfaces.md#the-cluster-inventory)).
+  or `false` ([docs/interfaces.md](docs/interfaces.md#the-cluster-inventory)). And `validate_certs: ""` in the
+  cluster file used to turn the check off; it now means "not set here", so the inventory's `pve_validate_certs`
+  (`true` if that isn't set) applies. To keep running without the check, write `validate_certs: false`.
 
 ### Changed
 
