@@ -373,6 +373,9 @@ class KeySet:
     url: str  # the keys URL it downloads from, as shown_url shows it; "" without a GitHub user (nothing is downloaded)
     downloaded: int | None  # how many keys the download had; None if nothing was downloaded
     error: str = ""
+    # Keys set by hand in the inventory as a template (the whole admin_extra_ssh_keys, or some of its items), as
+    # written: the playbooks fill them in and install what they give, which the web UI can't know.
+    templated: list[str] = field(default_factory=list)
 
     @property
     def fingerprints(self) -> list[str]:
@@ -380,8 +383,10 @@ class KeySet:
 
     @property
     def digest(self) -> str:
-        """Names the set of keys: the same keys (by fingerprint) give the same digest."""
-        return hashlib.sha256("\n".join(self.fingerprints).encode()).hexdigest()[:32]
+        """Names the set of keys: the same keys (by fingerprint, and those set as a template by their text) give the
+        same digest."""
+        names = self.fingerprints + [f"template:{t}" for t in self.templated]
+        return hashlib.sha256("\n".join(names).encode()).hexdigest()[:32]
 
     @property
     def sources(self) -> list[str]:
@@ -390,7 +395,7 @@ class KeySet:
 
     def json(self) -> dict[str, Any]:
         return {"keys": self.keys, "github_user": self.github_user, "url": self.url, "downloaded": self.downloaded,
-                "error": self.error, "sources": self.sources, "digest": self.digest}
+                "error": self.error, "sources": self.sources, "digest": self.digest, "templated": self.templated}
 
 
 def authorized_keys(fetcher: KeyFetcher, github_user: str, url_template: str, extra_keys: list[str],

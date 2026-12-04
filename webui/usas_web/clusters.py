@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .readings import certainly_on, readable_int, templated
-from .schema import Field, Invalid, Schema, form_value, parse_value, token_vault_name
+from .schema import SHOWN, Field, Invalid, Schema, form_value, parse_value, token_vault_name
 from .store import MEMBER_GROUPS, Cluster, Config
 
 MAX_CLUSTERS = 16
@@ -121,7 +121,11 @@ def parse(form: Any, schema: Schema, config: Config,
         for f in schema.cluster_fields:
             raw: Any = form_value(form, prefix + f.name, f)
             if f.kind == "list" and f.choices is not None:
-                raw = "\n".join(str(v) for v in form.getlist(prefix + f.name))
+                # A box per choice: none ticked is a list without them if the form had the boxes (their hidden
+                # <name>__shown beside them), else left out of the form (an API client's): kept as it was.
+                ticked = [str(v) for v in form.getlist(prefix + f.name)]
+                shown = form.get(prefix + f.name + SHOWN) is not None
+                raw = "\n".join(ticked) if ticked or shown else None
             try:
                 if original in old and f.name != "name" and unchanged(f, stored_value(old[original], f), raw):
                     if f.name in old[original].values:  # kept as it was (one set by hand stays in extra_vars)
@@ -249,7 +253,10 @@ def drain(config: Config, cluster: Cluster | None, default: Any, vmid: int | Non
     server = next((s for s in config.servers if vmid is not None and readable_int(s.get("pve_vmid")) == vmid), None)
     if server is not None and server.get("k8s_cluster") == cluster.name:
         kind = next((k for k, role in MEMBER_GROUPS.items() if role == server.get("k8s_role")), "")
-        layers += [cluster.member_host_vars.get(server["name"]), cluster.member_vars.get(kind)]
+        # Host vars first: the server's own under servers' hosts (read after the member groups, so they win), then
+        # those set in its member group, then the groups' vars.
+        layers += [config.stored_hosts.get(str(server["name"])), cluster.member_host_vars.get(server["name"]),
+                   cluster.member_vars.get(kind)]
     for values in (*layers, cluster.extra_vars, cluster.values):
         if isinstance(values, dict) and DRAIN_VAR in values:
             return certainly_on(DRAIN_VAR, values[DRAIN_VAR])  # a template or a refused value: not known to drain

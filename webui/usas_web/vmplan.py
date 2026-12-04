@@ -26,7 +26,7 @@ from typing import Any
 
 from . import vms as v
 from .schema import Invalid, parse_ufw_rule
-from .store import Unsafe, dump_yaml
+from .store import MISSING, Unsafe, dump_yaml
 
 MAX_HOSTS = 25
 MAX_RULES = 20
@@ -84,6 +84,11 @@ class Settings:
     ufw_default_incoming: str = "deny"
     ufw_rules: list[str] = field(default_factory=list)  # every server's rules, as "443/tcp from any"
     known_hosts: str = ""
+    # Where the stored inventory's rules for every server are, for a VM outside it with rules of its own (its
+    # firewall_allow adds them): the variable of all holding them ("" if all gives none), or, for rules set by hand
+    # as firewall_allow itself (which the VM's own firewall_allow hides), their value as read, copied for the run.
+    common_rules_var: str = "webui_firewall_allow"
+    common_rules: Any = MISSING
 
 
 @dataclass
@@ -252,8 +257,14 @@ def host_vars(target: Target, settings: Settings, playbook: str = "baseline") ->
     if target.manage_hostname:
         host["server_hostname"] = Unsafe(target.pve_name)
     if target.ufw:
+        # The rules for every server as the stored inventory gives them (what the preview shows), plus the VM's.
         host["webui_firewall_allow_host"] = [{k: Unsafe(val) for k, val in rule.items()} for rule in target.ufw]
-        host["firewall_allow"] = "{{ (webui_firewall_allow | default([])) + webui_firewall_allow_host }}"
+        every = settings.common_rules_var
+        if settings.common_rules is not MISSING:
+            host["webui_run_firewall_allow"] = settings.common_rules
+            every = "webui_run_firewall_allow"
+        host["firewall_allow"] = ("{{ (" + every + " | default([])) + webui_firewall_allow_host }}" if every
+                                  else "{{ webui_firewall_allow_host }}")
     if target.override:
         host["baseline_allow_unsupported"] = True
     host.update(common)

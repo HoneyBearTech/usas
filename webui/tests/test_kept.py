@@ -425,8 +425,8 @@ def test_a_clusters_values_set_by_hand_are_kept_and_its_checks_leave_templates(u
     assert forms(kept) == {"k8s_version": ("Plain", "v1.36.5+k3s1"), "k8s_api_vip": ("Plain", "10.0.0.99"),
                            "k8s_lb_pool": ("Plain", "10.0.0.200-10.0.0.210"),
                            "k8s_disable": ("Plain", "{{ lab_disable }}"), "k8s_secrets_encryption": ("Plain", "yes")}
-    # Unticked, k8s_disable is an empty list: then the pool's check applies.
-    r = post(ui, "/clusters", {**form, "clusters-0-k8s_disable": []})
+    # Unticked (the page's boxes, with their marker), k8s_disable is an empty list: then the pool's check applies.
+    r = post(ui, "/clusters", {**form, "clusters-0-k8s_disable": [], "clusters-0-k8s_disable__shown": "1"})
     assert r.status_code == 422 and "servicelb" in r.json()["errors"]["clusters-0-k8s_lb_pool"]
 
 

@@ -61,7 +61,17 @@ from .sshkeys import (
     saved_ca,
     vm_alias,
 )
-from .store import Config, Store, hand_firewall, is_default, same, ui_key_wanted, write_private
+from .store import (
+    MISSING,
+    Config,
+    Store,
+    common_rules_read,
+    hand_firewall,
+    is_default,
+    same,
+    ui_firewall,
+    write_private,
+)
 
 HERE = Path(__file__).parent
 # The page URLs and their titles (the browser tab shows the title before the app has loaded).
@@ -919,6 +929,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         note = value_note(f, value, READING_TEXT[reading(f.name, value)] if f.kind == "bool" else "")
         if note is not None and f.name == "pve_validate_certs":
             note["message"] += " The web UI's own API calls verify the certificate unless this is false itself."
+        if note is not None and f.name == "ssh_allow_users" and isinstance(value, str) and not templated(value):
+            # Its checks pass for text holding the admin user, and its template joins the text's letters.
+            note["message"] += (" Warning: SSH hardening reads text here letter by letter (AllowUsers "
+                                f"{' '.join(value[:8])}…), which locks out every user, Ansible too. Enter the "
+                                "users one per line before the next run.")
         return note
 
     def notes_json(fields: list[Field], values: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -935,6 +950,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 continue
             try:
                 raw = form_value(form, f.name, f)
+                if f.vault and raw is None:
+                    continue  # left out of the form (an API client's): the saved secret stays, a required one too
                 if not f.vault and unchanged(f, config.values.get(f.name, f.default), raw):
                     continue
                 value = parse_value(f, raw)
@@ -968,8 +985,15 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             data.update(cluster=store.cluster(), ca=saved_ca(settings))
         elif section == "defaults":
             authorize = config.authorize_ui_key
+            shown = store.ui_switch_shown(config)
             data.update(ui_key=keys.public_key() or "", timezones=timezones,
-                        authorize_ui_key=authorize if isinstance(authorize, bool) else AS_WRITTEN)
+                        authorize_ui_key=shown if isinstance(authorize, bool) else AS_WRITTEN)
+            if isinstance(authorize, bool) and shown != authorize:
+                data["notes"]["authorize_ui_key"] = {"kind": "text", "message": (
+                    "webui_authorize_ui_key is true, but the inventory's admin_extra_ssh_keys doesn't hold the web "
+                    "UI's key, so runs don't install it: tick this and save to add it." if authorize else
+                    "webui_authorize_ui_key is false, but the inventory's admin_extra_ssh_keys holds the web UI's "
+                    "key, so runs install it: untick this and save to remove it.")}
             if not isinstance(authorize, bool):
                 text = written_text(authorize)
                 data["notes"]["authorize_ui_key"] = {
@@ -1083,7 +1107,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             needs.append("the lvm or lvm-split disk layout")
         if needs:
             errors["vm_disk_encryption"] = "Encrypting the root disk needs " + " and ".join(needs) + "."
-        if not config.secret_is_set("vault_disk_passphrase") and passphrase not in errors:
+        # A reference set by hand (or the UI's own, with the value in a file next to the inventory) supplies it.
+        supplied = store.secret_reference(config, passphrase, "vault_disk_passphrase") is not MISSING
+        if not supplied and passphrase not in errors:
             errors[passphrase] = "Set a disk passphrase: it unlocks the disk when the TPM doesn't."
 
     @app.get("/api/defaults")
@@ -1096,13 +1122,20 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return [*(setting(config, name) for name in KEY_FIELDS), config.authorize_ui_key]
 
     def key_set(config: Config, reuse: bool) -> KeySet:
-        """The keys a run would install for the admin user now. It may download them: call it in a thread. Keys set
-        by hand as a template can't be known here and are left out."""
-        ui_key = keys.public_key() if ui_key_wanted(config) else ""  # not added to keys set by hand otherwise
-        extra = config.values.get("admin_extra_ssh_keys")
-        extra = [str(k) for k in extra if isinstance(k, str) and not templated(k)] if isinstance(extra, list) else []
-        return authorized_keys(key_fetcher, str(config.values.get("github_user") or ""),
-                               str(setting(config, "github_keys_url")), extra, ui_key, reuse)
+        """The keys a run would install for the admin user now: admin_extra_ssh_keys as a save writes it. It may
+        download them: call it in a thread. Keys set by hand as a template can't be known here: they are listed as
+        written (templated), not left out."""
+        written = store.extra_keys(config)
+        ui_key = (keys.public_key() or "") if store.ui_key_installed(config) else ""
+        items = written if isinstance(written, list) else []
+        extra = [str(k) for k in items if isinstance(k, str) and not templated(k) and k.strip() != ui_key]
+        hand = [written_text(k) for k in items if not isinstance(k, str) or templated(k)]
+        if written not in (MISSING, None) and not isinstance(written, list):
+            hand = [written_text(written)]
+        found = authorized_keys(key_fetcher, str(config.values.get("github_user") or ""),
+                                str(setting(config, "github_keys_url")), extra, ui_key, reuse)
+        found.templated = hand
+        return found
 
     @app.post("/api/defaults")
     async def defaults(request: Request):
@@ -1119,8 +1152,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             problems.errors["authorize_ui_key"] = ("Authorizing the UI's key was changed in the inventory since the "
                                                    "page was loaded: reload the page.")
         elif raw not in (None, AS_WRITTEN):
-            # A tick box, or On or Off of a value set by hand.
-            config.authorize_ui_key = raw in ("on", "true", "1")
+            # A tick box (a change from what it showed: Store.ui_switch_shown), or On or Off of a value set by hand.
+            ticked = raw in ("on", "true", "1")
+            if not isinstance(config.authorize_ui_key, bool) or ticked != store.ui_switch_shown(config):
+                config.authorize_ui_key, config.ui_switch_changed = ticked, True
         if not preview:
             disk_encryption_problems(config, problems.errors)
             default_os_problems(config, problems.errors)
@@ -1149,7 +1184,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         problems = apply_section("hardening", form, config)
         admin = setting(config, "admin_user")
         allow = config.values.get("ssh_allow_users") or []
-        # Only where it is certain: a list of users and an admin user written out, not templates.
+        # Only where it is certain: a list of users and an admin user written out, not templates. Text set by hand
+        # (unchanged: the page can't make one) gets a note: the role would read it letter by letter.
         known = isinstance(allow, list) and isinstance(admin, str) and not templated(allow) and not templated(admin)
         if "ssh_allow_users" not in problems.errors and known and allow and admin not in allow:
             problems.errors["ssh_allow_users"] = f"Add the admin user ({admin}), or Ansible would be locked out."
@@ -1207,7 +1243,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         seen: dict[str, dict[Any, int]] = {"name": {}, "ansible_host": {}, "pve_vmid": {}, "net_mac": {}}
         # Servers and nodes are hosts of the same inventory, so their names can't be the same.
         node_names = {*(store.cluster().get("nodes") or {}), *config.node_names(),
-                      *(r["pve_node"] for r in rows if r.get("pve_node"))}
+                      *(r["pve_node"] for r in rows if r.get("pve_node") and isinstance(r["pve_node"], str))}
         for row in rows:
             i = row["_index"]
             network_problem(row, config, errors)
@@ -1224,7 +1260,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 seen[key][value] = i
             if row.get("name") and row.get("name") in node_names:
                 errors[f"servers-{i}-name"] = "That is the name of a Proxmox node."
-            problem = node_problem(str(row.get("pve_node") or ""))
+            node = row.get("pve_node")
+            problem = node_problem(node) if isinstance(node, str) else ""  # a list set by hand: the role's to check
             if problem and f"servers-{i}-pve_node" not in errors:
                 errors[f"servers-{i}-pve_node"] = problem
             if f"servers-{i}-vm_os" not in errors and f"servers-{i}-vm_install_method" not in errors:
@@ -1282,6 +1319,23 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return (f"Disk encryption (Defaults page) needs Ubuntu {schema.encryption_min_ubuntu} or newer, not "
                 f"{schema.os_names.get(os_id, os_id)}.")
 
+    def value_kept(config: Config, name: str) -> bool:
+        """Whether a setting of all is as read: unchanged on the page saved, or still not set."""
+        if name not in config.values:
+            return name not in config.stored
+        return name in config.stored and same(config.values[name], config.stored[name])
+
+    def os_kept(config: Config, server: dict[str, Any]) -> bool:
+        """Whether a server's OS and install method are both as read (its own, unchanged on the Servers page, or the
+        Defaults page's, unchanged there): a pair set by hand that the catalog doesn't have is kept as written, and
+        left to roles/os_catalog to refuse."""
+        for name in ("vm_os", "vm_install_method"):
+            if "_same" in server and name not in server["_same"]:
+                return False  # changed on the Servers page
+            if not server.get(name) and not value_kept(config, name):
+                return False  # the Defaults page's, changed there
+        return True
+
     def os_problems(config: Config, server: dict[str, Any]) -> list[OsProblem]:
         """What roles/os_catalog and roles/proxmox_vm would refuse about a server's OS before creating its VM: an
         install method the release doesn't have, disk encryption with a cloud image or a release too old for it, an
@@ -1293,7 +1347,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         name = schema.os_names.get(os_id, os_id)
         encrypt = is_on(config, "vm_disk_encryption")
         found = []
-        if known_os and known_method and method not in schema.os_images.get(os_id, {}):
+        unknown = known_os and known_method and method not in schema.os_images.get(os_id, {})
+        if unknown and os_kept(config, server):
+            pass  # set by hand as a pair the catalog doesn't have, and unchanged: roles/os_catalog refuses it
+        elif unknown:
             found.append(OsProblem("vm_install_method", "method", (
                 f"{name} can't be installed with the Ubuntu installer, which takes only Ubuntu: choose Cloud image."
                 if method == "autoinstall" else f"The OS catalog has no {method} for {name}.")))
@@ -1326,7 +1383,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                     errors.setdefault(p.field, f"{srv['name']}: {p.message}")
         os_id, method = server_os(config, {})
         if (is_on(config, "vm_disk_encryption") and method == "autoinstall" and not templated(os_id)
-                and not schema.can_encrypt(os_id)):
+                and not schema.can_encrypt(os_id) and not (os_id not in schema.os_images and os_kept(config, {}))):
             errors.setdefault("vm_disk_encryption", encryption_release_problem(os_id))
 
     def net6_problem(mode: str, address: str) -> str:
@@ -1372,11 +1429,16 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             return
         routes = [card for card in cards if card.get("gateway")]
         macs = [str(m).upper() for m in [row.get("net_mac")] + [card.get("mac") for card in cards] if m]
+        # The server's own gateway set by hand in the inventory (no column shows it) counts as the Defaults page's.
+        own_gateway = (config.stored_hosts.get(str(row.get("_original"))) or {}).get("net_gateway")
+        unchanged_row = row.get("_original") is not None and set(row.get("_same", ())) >= {
+            c.name for c in schema.server_columns}
         if len(routes) > 1:
             errors[f"servers-{i}-vm_extra_nics"] = "Only one card can have the default route (via)."
         elif dhcp and routes:
             errors[f"servers-{i}-vm_extra_nics"] = "With dhcp, the first card gets the default route: remove via."
-        elif not dhcp and not routes and not config.values.get("net_gateway"):
+        elif (not dhcp and not routes and not config.values.get("net_gateway") and not own_gateway
+              and not unchanged_row):
             errors[f"servers-{i}-vm_extra_nics"] = ("A static address needs the gateway on the Defaults page, or an "
                                                    "extra card with via and its gateway.")
         elif len(set(macs)) != len(macs):
@@ -1580,7 +1642,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if action == "address":
                 posted = str(form.get("node_address", ""))
                 # The address as the page showed it is kept as it was written (a template too); a new one is checked.
-                new = address if address and posted.strip() == str(address) else check_host(posted)
+                new = address if address and posted.strip() == str(address).strip() else check_host(posted)
                 if new != address or session.pending_node != node:
                     session.pending_hostkeys, session.pending_node = None, ""
                 config.node_addresses[node] = new
@@ -1655,21 +1717,24 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def api_host(config: Config) -> str:
         """Where the web UI's own Proxmox calls go. A host set by hand as a template (filled in only by the playbooks)
         stops them, so the token goes nowhere else: RemoteProblem."""
-        host = setting(config, "pve_api_host")
-        if templated(host) or not isinstance(host, str):
+        host = config.values["pve_api_host"] if "pve_api_host" in config.values else setting(config, "pve_api_host")
+        if templated(host) or not isinstance(host, str) or not host.strip():
             raise RemoteProblem("The API host (pve_api_host) is set by hand in the inventory as something the web UI "
-                                "can't use as it is (a template): it doesn't call the API. Enter the host on the "
-                                "Proxmox page.")
+                                "can't use as it is (empty, or a template): it doesn't call the API. Enter the host "
+                                "on the Proxmox page.")
         return str(host)
 
     def api_port(config: Config) -> int:
         """The port of the web UI's own Proxmox calls. One set by hand as something the web UI can't read as a
         port (a template) stops them, rather than trying another port with the token: RemoteProblem."""
-        port = readable_int(setting(config, "pve_api_port"))
+        # Only a port that isn't set at all is the default: one set to something unreadable (empty, null, text, a
+        # template) stops the calls.
+        port = readable_int(config.values["pve_api_port"] if "pve_api_port" in config.values
+                            else setting(config, "pve_api_port"))
         if port is None or not 1 <= port <= 65535:
             raise RemoteProblem("The API port (pve_api_port) is set by hand in the inventory as something the web UI "
-                                "can't read as a port (a template): it doesn't call the API. Enter the port on the "
-                                "Proxmox page.")
+                                "can't read as a port (empty, text or a template): it doesn't call the API. Enter "
+                                "the port on the Proxmox page.")
         return port
 
     def verify_certs(config: Config) -> bool:
@@ -1716,6 +1781,12 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return {vmid: {"name": str(s["name"]), "ansible_host": str(s.get("ansible_host") or "")}
                 for s in config.servers if (vmid := readable_int(s.get("pve_vmid"))) is not None}
 
+    def plan_servers(config: Config) -> list[dict[str, Any]]:
+        """The servers as a VMs page plan matches VMs to them: by VM ID as Ansible reads it (vm_servers), so text
+        tagged !unsafe such as '0145' is VM 101, as the listing shows it. One the web UI can't read as a number (a
+        template) matches no VM."""
+        return [{**s, "pve_vmid": readable_int(s.get("pve_vmid"))} for s in config.servers]
+
     def alias_of(vmid: int) -> str:
         return vm_alias(str(store.cluster().get("name") or ""), vmid)
 
@@ -1740,16 +1811,29 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return data
 
     def plan_settings(config: Config) -> vmplan.Settings:
-        rules = [vmplan.rule_text(r) for r in config.values.get("firewall_allow") or [] if isinstance(r, dict)]
+        # The rules for every server as the stored inventory gives them to a VM outside it (all's vars): those the
+        # run's own rules for a VM are added to, as the preview shows them. Set by hand as something the web UI
+        # can't read as rules (a template), they are shown as written.
+        common = common_rules_read(config.stored)
+        if common is MISSING:
+            rules: list[str] = []
+        elif isinstance(common, list) and not templated(common):
+            rules = [vmplan.rule_text(r) if isinstance(r, dict) else written_text(r) for r in common]
+        else:
+            rules = [f"{written_text(common)} (set by hand in the inventory)"]
+        kind = ui_firewall(config.stored)
+        hand = hand_firewall(config)
         return vmplan.Settings(
             admin_user=str(setting(config, "admin_user")), ssh_port=number_setting(config, "ssh_port"),
             github_user=str(config.values.get("github_user") or ""),
             # The form doesn't set these: the roles' defaults apply.
             ssh_keys_exclusive=bool(schema.roles.default_for("ssh_keys_exclusive", "common")),
-            ui_key_authorized=ui_key_wanted(config) and bool(keys.public_key()),
+            ui_key_authorized=store.ui_key_installed(config) and bool(keys.public_key()),
             apt_upgrade=str(schema.roles.default_for("apt_upgrade", "common")),
             ufw_default_incoming=str(schema.roles.default_for("ufw_default_incoming", "firewall")),
-            ufw_rules=rules, known_hosts=str(settings.known_hosts))
+            ufw_rules=rules, known_hosts=str(settings.known_hosts),
+            common_rules_var=f"webui_{kind}_allow" if kind else hand or "",
+            common_rules=config.stored[hand] if hand == "firewall_allow" else MISSING)
 
     @app.get("/api/vms")
     async def vms_data(request: Request):
@@ -1923,7 +2007,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         pins = {alias: [k.fingerprint for k in found] for alias, found in keys.pins().items()}
         formats = plan_formats()
         try:
-            plan = vmplan.build(rows, selected, values, servers=config.servers, pins=pins,
+            plan = vmplan.build(rows, selected, values, servers=plan_servers(config), pins=pins,
                                 aliases={vmid: alias_of(vmid) for vmid in selected}, formats=formats,
                                 settings=plan_settings(config), tags=tags, preset=preset,
                                 playbook=vmplan.UPDATES if updates else "baseline", options=options)
@@ -2055,10 +2139,16 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
 
     # --- Kubernetes runs: playbooks/kubernetes.yml for one cluster, a check first -------------------------------
 
+    def k8s_version(cluster: clusters.Cluster) -> Any:
+        """A cluster's k3s version as the Defaults page shows it: the field's, or one set by hand that the field
+        can't show (a template), kept as written; "" if not set."""
+        f = next(f for f in schema.cluster_fields if f.name == "k8s_version")
+        return clusters.stored_value(cluster, f) or ""
+
     def k8s_plan(config: Config, cluster: clusters.Cluster, action: str) -> tuple[dict[str, Any], str]:
         """What a Kubernetes run is for (the cluster, its version and members), and its hash: a real run repeats a
         check run of the same plan, with the settings unchanged since."""
-        target = {"cluster": cluster.name, "action": action, "version": str(cluster.values.get("k8s_version") or ""),
+        target = {"cluster": cluster.name, "action": action, "version": str(k8s_version(cluster)),
                   "members": clusters.member_names(config, cluster)}
         text = json.dumps({**target, "settings": runner.settings_digest()}, sort_keys=True)
         return target, hashlib.sha256(text.encode()).hexdigest()
@@ -2087,7 +2177,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         found = []
         for cluster in config.clusters:
             needs = []
-            if not cluster.values.get("k8s_version"):
+            if not k8s_version(cluster):
                 needs.append("a k3s version (Defaults page)")
             for t in schema.cluster_tokens:
                 if not config.secret_is_set(token_vault_name(t, cluster.name)):
@@ -2095,7 +2185,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             members = clusters.members(config, cluster.name)
             if not any(s["k8s_role"] == "server" for s in members) and not cluster.other_members.get("servers"):
                 needs.append("at least one server (Servers page)")
-            found.append({"cluster": cluster.name, "version": str(cluster.values.get("k8s_version") or ""),
+            found.append({"cluster": cluster.name, "version": str(k8s_version(cluster)),
                           "members": clusters.member_names(config, cluster), "needs": needs})
         return found
 
@@ -2201,11 +2291,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         own = checked or []
         # No keys here: the playbook stops at its check that there are keys, for every server unless some set
         # their own (they may have keys; the others would stop at that check).
-        none_here = not found.error and not found.keys
+        # Keys set by hand as a template count: the playbooks install what it gives, which can't be known here.
+        none_here = not found.error and not found.keys and not found.templated
         if found.error or (none_here and checked == [] and not all_settings):
             # The playbook would stop: at the same download, or at its check that there are keys to install.
             data.update(warnings={"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
-                                  "own_unchecked": False, "all_settings": None, "none_for_others": False},
+                                  "own_unchecked": False, "all_settings": None, "none_for_others": False,
+                                  "templated": None},
                         confirm=False, blocked=True, no_keys=none_here)
             return data
         current = set(found.fingerprints)
@@ -2213,8 +2305,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         changed, unknown, added, removed = [], [], set(), set()
         for server in config.servers:
             name = str(server["name"])
-            if name in own or none_here or all_settings:
-                continue
+            if name in own or none_here or all_settings or found.templated:
+                continue  # with keys set as a template, which keys a server had can't be compared
             record = known.get(name)
             if record is None:
                 unknown.append(name)
@@ -2233,6 +2325,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             "all_settings": all_settings or None,  # every server's key settings differ from the Defaults page's
             # the servers without their own settings would get no keys (with all_settings, every server has its own)
             "none_for_others": none_here and not all_settings,
+            "templated": found.templated or None,  # keys set by hand as a template: shown as written
         }
         # The tick covers the keys and which servers they apply to: a change to either since the page showed them
         # refuses the run (keys_refused) and shows the new warnings.
@@ -2447,7 +2540,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 form.update({prefix + "address": str(t.get("address") or ""), prefix + "user": str(t.get("user") or ""),
                              prefix + "port": "" if t.get("port") is None else str(t["port"])})
         pins = {alias: [k.fingerprint for k in found] for alias, found in keys.pins().items()}
-        return vmplan.build(rows, selected, form, servers=config.servers, pins=pins,
+        return vmplan.build(rows, selected, form, servers=plan_servers(config), pins=pins,
                             aliases={vmid: alias_of(vmid) for vmid in selected}, formats=plan_formats(),
                             settings=plan_settings(config), tags=[], preset=vmplan.UPDATES, playbook=vmplan.UPDATES,
                             options={**s.options, "updates_ignore_window": "false"})
@@ -2461,6 +2554,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                                    extra_vars=plan.options, schedule=s.id)
         except (vmplan.PlanProblem, RemoteProblem, RunError) as exc:
             return "", f"Refused: {exc.message}"
+        except Exception:  # noqa: BLE001 (the scheduler's thread goes on with the other schedules)
+            log.exception("Schedule %s couldn't start", s.id)
+            return "", "Refused: the web UI couldn't make the plan (see its log)."
         if s.kind == "apply":
             pending_applies[started.id] = s.id
             return started.id, f"Check run {started.id} started; the update follows if it passes."

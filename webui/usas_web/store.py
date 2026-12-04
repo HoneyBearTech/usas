@@ -8,8 +8,10 @@ Ansible never treats it as a template, whatever it contains; only the few templa
 inventory and kept as it was (a setting no save changed) is written back in the form it was read in: a template
 written by hand stays a template, text tagged ``!unsafe`` stays ``!unsafe`` (readings.Plain and readings.ReadUnsafe),
 and it stays even at the role default. The variables of all and of each server that the UI has no field for are
-written back as they were read (Config.stored, Config.stored_hosts), and so are rules for every server set by hand
-(hand_firewall) until a page changes them.
+written back as they were read (Config.stored, Config.stored_hosts), and so are the groups' own variables and the
+groups and hosts the UI doesn't model (Config.stored_children), every firewall variable until a page changes the
+rules (hand_firewall, common_rules_read), the references to the Vault until a secret is changed (secret_reference),
+and admin_extra_ssh_keys until the keys or the UI's switch change (extra_keys).
 The secrets (the admin password, the API token, and the mail relay password, webhook URL and disk passphrase when
 set) are in inventory/group_vars/all/vault.yml, encrypted with Ansible Vault, and so are the Kubernetes clusters'
 join tokens.
@@ -63,20 +65,74 @@ TEMPLATE_FIELDS = ("github_keys_url",)
 # names before 0.7.0 too): any other firewall_allow was set by hand.
 UI_FIREWALL_ALLOW = re.compile(r"\{\{ webui_(firewall|ufw)_allow \+ \(webui_\1_allow_host \| default\(\[\]\)\) \}\}\Z")
 # Names an inventory written before 0.7.0 may hold, and the fields they now fill (the playbooks read both until 1.0).
+# roles/firewall/defaults reads the new name as the old one (firewall_ssh_limit: "{{ ufw_ssh_limit }}"), so a value
+# under the old name in all's vars is written back under that name, changed or not: under the new name it would
+# beat a server's own value under the old name.
 OLD_NAMES = {"ufw_ssh_limit": "firewall_ssh_limit", "ufw_ssh_sources": "firewall_ssh_sources"}
 # The servers' group, and its name before 0.7.0: an older inventory is read from it and written back as servers.
 SERVER_GROUPS = ("servers", "ubuntu_servers")
+
+
+# A value that isn't there (a variable the inventory doesn't set).
+MISSING: Any = type("Missing", (), {"__repr__": lambda self: "MISSING"})()
+
+
+def _firewall_name(stored: dict[str, Any]) -> str | None:
+    """The variable of all the firewall role reads its rules from: firewall_allow, else ufw_allow (its default
+    reads ufw_allow), or None if all sets neither."""
+    return next((n for n in ("firewall_allow", "ufw_allow") if n in stored), None)
+
+
+def ui_firewall(stored: dict[str, Any]) -> str | None:
+    """"firewall" or "ufw" if the rules all's vars give are the UI's own template (under the names before 0.7.0
+    for "ufw"), written untagged; else None."""
+    name = _firewall_name(stored)
+    value = stored.get(name) if name else None
+    match = UI_FIREWALL_ALLOW.match(value) if isinstance(value, Plain) else None
+    return match.group(1) if match else None
 
 
 def hand_firewall(config: "Config") -> str | None:
     """The variable holding the rules for every server set by hand, as read: firewall_allow (or ufw_allow, its name
     before 0.7.0) unless it is the UI's own template, written untagged. A copy tagged !unsafe isn't the UI's: it is
     text the playbooks never fill in."""
-    name = next((n for n in ("firewall_allow", "ufw_allow") if n in config.stored), None)
+    name = _firewall_name(config.stored)
+    return None if name is None or ui_firewall(config.stored) else name
+
+
+def common_rules_read(stored: dict[str, Any]) -> Any:
+    """The rules for every server as the Hardening page shows them for all's vars as read: those set by hand, the
+    UI's own (webui_firewall_allow, or the variable its template reads), or MISSING if all gives no rules."""
+    name = _firewall_name(stored)
     if name is None:
-        return None
-    value = config.stored[name]
-    return None if isinstance(value, Plain) and UI_FIREWALL_ALLOW.match(value) else name
+        return MISSING
+    kind = ui_firewall(stored)
+    return stored.get(f"webui_{kind}_allow", []) if kind else stored[name]
+
+
+def host_rules_name(stored: dict[str, Any], host: dict[str, Any]) -> str:
+    """The variable a server's own rules are read from: the one the UI's template reads, else the one the server
+    has (webui_ufw_allow_host is the name before 0.7.0)."""
+    kind = ui_firewall(stored)
+    if kind:
+        return f"webui_{kind}_allow_host"
+    return next((n for n in ("webui_firewall_allow_host", "webui_ufw_allow_host") if n in host),
+                "webui_firewall_allow_host")
+
+
+def shown_text(value: Any) -> str:
+    """An address as the pages show one read from the inventory: text as it is (in its form), nothing for null,
+    anything else as text. A save that gets the same text back writes the value as it was read."""
+    if value is None or value is MISSING:
+        return ""
+    return value if isinstance(value, str) else str(value)
+
+
+def _same_shown(value: Any, stored: Any) -> bool:
+    """Whether a page's address is the one read (stored; MISSING if there was none), as the page showed it."""
+    if stored is MISSING:
+        return False
+    return same(value, stored) or (not isinstance(stored, str) and value == shown_text(stored))
 
 
 def ui_key_wanted(config: "Config") -> bool:
@@ -235,6 +291,18 @@ class Config:
     # Each server's host vars as read, by its name (a save that renames a server moves them to the new name):
     # unchanged values stay as read, and the variables the UI has no column for are kept as written.
     stored_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The groups of all as read (all's children, and all itself): what the UI doesn't model is written back as it
+    # was (the servers group's vars, the nodes' other host vars, other groups and children, all's own hosts).
+    stored_children: dict[str, Any] = field(default_factory=dict)
+    stored_top: dict[str, Any] = field(default_factory=dict)
+    cluster_groups: set[str] = field(default_factory=set)  # the k8s_<cluster> groups read as clusters
+    stored_secrets: dict[str, str] = field(default_factory=dict)  # the Vault as read: a secret a page changed differs
+    # admin_extra_ssh_keys as the Defaults page shows it (without the UI's own key, which ui_key_read was), MISSING if
+    # not read: while neither the keys, nor the switch, nor the UI's key change, a save keeps the keys as stored.
+    shown_keys: Any = MISSING
+    ui_key_read: str = ""
+    # The Defaults page's tick box changed from what it showed (Store.ui_switch_shown): the keys follow it.
+    ui_switch_changed: bool = False
 
     def secret_is_set(self, vault_name: str) -> bool:
         return bool(self.secrets.get(vault_name))
@@ -381,6 +449,7 @@ class Store:
 
     def load(self) -> Config:
         config = Config(secrets=self.read_secrets())
+        config.stored_secrets = dict(config.secrets)
         path = self.settings.inventory_file
         if not path.exists():
             return config
@@ -389,6 +458,8 @@ class Store:
         all_vars = top.get("vars", {}) or {}
         children = top.get("children", {}) or {}
         config.stored = dict(all_vars)
+        config.stored_top = dict(top) if isinstance(top, dict) else {}
+        config.stored_children = dict(children) if isinstance(children, dict) else {}
         for old, new in OLD_NAMES.items():
             if old in all_vars and new not in all_vars:
                 all_vars[new] = all_vars[old]
@@ -396,34 +467,31 @@ class Store:
             if name in all_vars and not self.schema.by_name[name].vault:
                 config.values[name] = all_vars[name]
         # The rules for every server are kept apart from each server's own (see save), under either name. A
-        # firewall_allow (or ufw_allow) other than the UI's template was set by hand: those are the rules. Without
-        # either, the playbooks read none (the UI's own variables alone are left over and read by nothing).
-        combined = hand_firewall(config)
+        # firewall_allow (or ufw_allow) other than the UI's template was set by hand: those are the rules; the UI's
+        # template reads them from its own variable. Without either, the playbooks read none (the UI's own
+        # variables alone are left over and read by nothing).
         config.values.pop("firewall_allow", None)
-        if combined:
-            config.values["firewall_allow"] = all_vars[combined]
-        elif any(name in all_vars for name in ("firewall_allow", "ufw_allow")):
-            kept = next((name for name in ("webui_firewall_allow", "webui_ufw_allow") if name in all_vars), None)
-            config.values["firewall_allow"] = all_vars[kept] if kept else []
+        if (rules := common_rules_read(config.stored)) is not MISSING:
+            config.values["firewall_allow"] = rules
         config.authorize_ui_key = all_vars.get("webui_authorize_ui_key", True)
         keys = config.values.get("admin_extra_ssh_keys")
         if keys is None or isinstance(keys, list):
-            # The UI's own key is added at every save (if authorized), so the field shows only the others.
+            # The UI's own key is added by a save that changes the keys or the switch (if authorized), so the
+            # field shows only the others.
             ui_key = self.ui_public_key()
             config.values["admin_extra_ssh_keys"] = [k for k in keys or []
                                                      if not (ui_key and isinstance(k, str) and k.strip() == ui_key)]
+            config.shown_keys, config.ui_key_read = list(config.values["admin_extra_ssh_keys"]), ui_key
         nodes = ((children.get("proxmox_nodes") or {}).get("hosts") or {})
         for name, node in nodes.items():
-            address = (node or {}).get("ansible_host", "")
-            config.node_addresses[str(name)] = address if isinstance(address, str) else str(address)
+            config.node_addresses[str(name)] = shown_text((node or {}).get("ansible_host", ""))
         hosts: dict[str, Any] = {}
         for group in SERVER_GROUPS:
             for name, host in ((children.get(group) or {}).get("hosts") or {}).items():
                 hosts.setdefault(name, host)
         for name, host in hosts.items():
             host = host or {}
-            address = host.get("ansible_host", "")
-            server = {"name": str(name), "ansible_host": address if isinstance(address, str) else str(address)}
+            server = {"name": str(name), "ansible_host": shown_text(host.get("ansible_host", ""))}
             for var in SERVER_HOST_VARS + SERVER_TEXT_VARS:
                 if var not in host:
                     continue
@@ -435,7 +503,7 @@ class Store:
             # their own), kept with them.
             if "vm_extra_nics" in server.get("kept", {}) and "net_gateway" in host:
                 server["kept"]["net_gateway"] = host["net_gateway"]
-            server["firewall_ports"] = host.get("webui_firewall_allow_host", host.get("webui_ufw_allow_host", []))
+            server["firewall_ports"] = host.get(host_rules_name(config.stored, host), [])
             config.stored_hosts[str(name)] = dict(host)
             config.servers.append(server)
         self._load_clusters(config, top, children)
@@ -459,6 +527,7 @@ class Store:
             body = body if isinstance(body, dict) else {}
             cluster = Cluster(name=match.group(1), under_servers=group in under_servers,
                               stored=dict(body.get("vars") or {}))
+            config.cluster_groups.add(str(group))
             for key, value in (body.get("vars") or {}).items():
                 f = fields.get(str(key))
                 if f is not None and self._readable(f, value):
@@ -531,20 +600,79 @@ class Store:
                 found.update(str(k) for k in data)
         return found
 
+    def extra_keys(self, config: Config) -> Any:
+        """admin_extra_ssh_keys as a save writes it (MISSING: left out). While neither the keys, nor the switch, nor
+        the UI's own key changed, as stored, the UI's key in it or not. Otherwise the keys shown, after the UI's key
+        if authorized (ui_key_wanted); keys set by hand as anything but a list (a template) stay as they are."""
+        stored = config.stored.get("admin_extra_ssh_keys", MISSING)
+        keys = config.values.get("admin_extra_ssh_keys")
+        ui_key = self.ui_public_key()
+        switch_read = config.stored.get("webui_authorize_ui_key", True)
+        if (config.shown_keys is not MISSING and same(keys, config.shown_keys) and ui_key == config.ui_key_read
+                and same(config.authorize_ui_key, switch_read) and not config.ui_switch_changed):
+            return stored
+        if keys is not None and not isinstance(keys, list):
+            return keys  # set by hand as a template: kept as it was, without the UI's key
+        keys = list(keys or [])
+        if ui_key and ui_key_wanted(config):
+            keys = [ui_key, *[k for k in keys if k != ui_key]]
+        if isinstance(stored, list) and keys == stored:
+            return stored  # the same keys as read (an empty list too)
+        if not keys:
+            return None if stored is None else MISSING  # none: a null as read stays one
+        return _mark(keys)
+
+    def ui_key_installed(self, config: Config) -> bool:
+        """Whether a run installs the UI's own key: in the keys a save writes, and the switch true or false itself
+        or, set by hand as something else, read as on (readings.ui_switch). A null or a template there (which the
+        UI can't read) counts as without it."""
+        keys, ui_key = self.extra_keys(config), self.ui_public_key()
+        authorized = isinstance(config.authorize_ui_key, bool) or ui_switch(config.authorize_ui_key)
+        return (bool(ui_key) and authorized and isinstance(keys, list)
+                and any(isinstance(k, str) and k.strip() == ui_key for k in keys))
+
+    def ui_switch_shown(self, config: Config) -> Any:
+        """The Defaults page's "Also authorize this UI's SSH key" for the inventory as read: whether the UI's key is
+        in admin_extra_ssh_keys, where that tells (the switch true or false, a key, the keys a list, null or not
+        set), so ticking it or not is a change the keys follow; else the switch as written."""
+        switch, ui_key = config.authorize_ui_key, self.ui_public_key()
+        keys = config.stored.get("admin_extra_ssh_keys", MISSING)
+        if not isinstance(switch, bool) or not ui_key or not (keys in (MISSING, None) or isinstance(keys, list)):
+            return switch
+        return isinstance(keys, list) and any(isinstance(k, str) and k.strip() == ui_key for k in keys)
+
+    def secret_reference(self, config: Config, name: str, vault_name: str) -> Any:
+        """The inventory's reference to a secret in the Vault (admin_password: "{{ vault_admin_password }}") as a
+        save writes it (MISSING: left out). Set by hand (another variable, or the UI's own while a file next to the
+        inventory holds the value) it is kept as written until the secret is changed on its page: saved there, the
+        reference is the UI's; removed there, the UI's own reference goes."""
+        reference = "{{ " + vault_name + " }}"
+        stored = config.stored.get(name, MISSING)
+        changed = config.secrets.get(vault_name) != config.stored_secrets.get(vault_name)
+        if config.secret_is_set(vault_name) and (changed or stored is MISSING and name not in OPTIONAL_SECRETS):
+            return reference
+        if changed and stored == reference:
+            return MISSING  # removed on its page
+        return stored
+
     def save(self, config: Config) -> None:
         """Writes the whole inventory and the Vault from config."""
         s = self.settings
         all_vars: dict[str, Any] = {}
+        old_name = {new: old for old, new in OLD_NAMES.items()}
         for name, f in self.schema.by_name.items():
             if f.vault or name not in config.values:
                 continue
             value = config.values[name]
             if name in ("firewall_allow", "admin_extra_ssh_keys"):
                 continue
+            # A value read under its name before 0.7.0 stays under it (see OLD_NAMES).
+            key = old_name[name] if name in old_name and old_name[name] in config.stored and \
+                name not in config.stored else name
             # A value no save changed is written back as it was read, even at the role default (it may be there to
             # override a value set elsewhere, such as a host's ufw_ssh_limit).
-            if name in config.stored and same(value, config.stored[name]):
-                all_vars[name] = config.stored[name]
+            if key in config.stored and same(value, config.stored[key]):
+                all_vars[key] = config.stored[key]
                 continue
             # Values changed to the role default are left out, so a new release's default applies; admin_user is
             # always written because the inventory's ansible_user refers to it. A null is written only as read (a
@@ -552,35 +680,25 @@ class Store:
             if is_default(value, f.default) and name != "admin_user":
                 continue
             if name in TEMPLATE_FIELDS and isinstance(value, str) and re.match(f.ui_pattern or "(?!)", value):
-                all_vars[name] = value
+                all_vars[key] = value
             else:
-                all_vars[name] = _mark(value)
+                all_vars[key] = _mark(value)
+        if "admin_user" not in all_vars:
+            # The servers' ansible_user refers to it, and the role default isn't there when Ansible logs in: a first
+            # setup that left the field at its default writes the default.
+            all_vars["admin_user"] = _mark(self.schema.by_name["admin_user"].default)
 
-        extra_keys = config.values.get("admin_extra_ssh_keys")
-        stored_keys = config.stored.get("admin_extra_ssh_keys")
-        if extra_keys is None or isinstance(extra_keys, list):
-            extra_keys = list(extra_keys or [])
-            ui_key = self.ui_public_key()
-            if ui_key and ui_key_wanted(config):
-                extra_keys = [ui_key, *[k for k in extra_keys if k != ui_key]]
-            if isinstance(stored_keys, list) and extra_keys == stored_keys:
-                all_vars["admin_extra_ssh_keys"] = stored_keys  # the same keys as read (an empty list too)
-            elif extra_keys:
-                all_vars["admin_extra_ssh_keys"] = _mark(extra_keys)
-        else:
-            # Set by hand as something other than a list of keys (a template): kept as it was, without the UI's key.
-            all_vars["admin_extra_ssh_keys"] = _mark(extra_keys)
+        if (extra_keys := self.extra_keys(config)) is not MISSING:
+            all_vars["admin_extra_ssh_keys"] = extra_keys if extra_keys is None else _mark(extra_keys)
         all_vars["webui_authorize_ui_key"] = _mark(config.authorize_ui_key)
 
-        # Secrets come from the Vault, by name (templates, not values).
-        all_vars["admin_password"] = "{{ vault_admin_password }}"  # noqa: S105
-        all_vars["pve_api_token_id"] = "{{ vault_pve_api_token_id }}"  # noqa: S105
-        all_vars["pve_api_token_secret"] = "{{ vault_pve_api_token_secret }}"  # noqa: S105
-        for name, vault_name in OPTIONAL_SECRETS.items():
-            if config.secret_is_set(vault_name):
-                all_vars[name] = "{{ " + vault_name + " }}"
-            elif name in config.stored and config.stored[name] != "{{ " + vault_name + " }}":
-                all_vars[name] = config.stored[name]  # set by hand (another Vault variable, say): kept as written
+        # Secrets come from the Vault, by name (templates, not values); a reference set by hand stays (see
+        # secret_reference).
+        for name, vault_name in (("admin_password", "vault_admin_password"),
+                                 ("pve_api_token_id", "vault_pve_api_token_id"),
+                                 ("pve_api_token_secret", "vault_pve_api_token_secret"), *OPTIONAL_SECRETS.items()):
+            if (reference := self.secret_reference(config, name, vault_name)) is not MISSING:
+                all_vars[name] = reference
 
         # The UI's own SSH key and known_hosts, for the Proxmox node and the servers.
         all_vars["ansible_ssh_private_key_file"] = str(s.ssh_key)
@@ -589,24 +707,35 @@ class Store:
         all_vars["ssh_known_hosts_file"] = str(s.known_hosts)
 
         # Firewall rules for every server plus each server's own: a host's firewall_allow would replace the
-        # group's, so the inventory combines them per host. Rules set by hand (a firewall_allow or ufw_allow other
-        # than the UI's template) are kept as written, without the servers' own, until they are changed on a page.
-        common_rules = config.values.get("firewall_allow")
-        hand = hand_firewall(config)
-        firewall_kept = hand is not None and same(common_rules, config.stored[hand])
-        if not firewall_kept:
-            if common_rules is None or isinstance(common_rules, list):
-                common_rules = list(common_rules or [])
-            if common_rules or any(srv.get("firewall_ports") for srv in config.servers):
-                all_vars["webui_firewall_allow"] = _mark(common_rules)
+        # group's, so the inventory combines them per host (the UI's template). What the playbooks read changes only
+        # with rules changed on a page: else every firewall variable stays as read, all's and each server's (rules
+        # set by hand, the UI's template under either name, leftovers nothing reads). Rules for every server changed
+        # on the Hardening page are the UI's from then on, with each server's own; a server's own rules changed on
+        # the Servers page start the UI's template only where all has no rules at all (none for every server, as
+        # the Hardening page shows).
+        common_rules = config.values.get("firewall_allow", MISSING)
+        read_rules = common_rules_read(config.stored)
+        common_changed = not (same(common_rules, read_rules) if read_rules is not MISSING
+                              else common_rules is MISSING)
+        hosts_changed = any(self._host_rules_changed(config, srv) for srv in config.servers)
+        rewrite = common_changed or (hosts_changed and _firewall_name(config.stored) is None)
+        if rewrite:
+            rules = [] if common_rules in (MISSING, None) else common_rules
+            if rules or any(srv.get("firewall_ports") for srv in config.servers) or _firewall_name(config.stored):
+                all_vars["webui_firewall_allow"] = _mark(rules)
                 all_vars["firewall_allow"] = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
 
         hosts: dict[str, Any] = {}
         for srv in config.servers:
             stored = config.stored_hosts.get(str(srv["name"])) or {}
             host: dict[str, Any] = {}
-            # A server on DHCP may have no address here: then the playbooks ask its guest agent.
-            _put(host, stored, "ansible_host", srv.get("ansible_host"), bool(srv.get("ansible_host")))
+            # A server on DHCP may have no address here: then the playbooks ask its guest agent. An address as read
+            # (null or a number too) is written back as it was.
+            read_address = stored.get("ansible_host", MISSING)
+            if _same_shown(srv.get("ansible_host"), read_address):
+                host["ansible_host"] = read_address
+            elif srv.get("ansible_host"):
+                host["ansible_host"] = _mark(srv["ansible_host"])
             for var in SERVER_HOST_VARS:
                 _put(host, stored, var, srv.get(var),
                      srv.get(var) not in (None, "", []) and not (var == "net_mode" and srv[var] == "static"))
@@ -614,14 +743,8 @@ class Store:
                 _put(host, stored, var, srv.get(var), bool(srv.get(var)))
             for var, value in (srv.get("kept") or {}).items():
                 host.setdefault(var, value)  # set by hand, as it was
-            # An extra card with the default route replaces the group's gateway on net0; with the cards as they were
-            # read, the gateway is as it was too.
-            nics = srv.get("vm_extra_nics")
-            if isinstance(nics, list) and any(isinstance(nic, dict) and nic.get("gateway") for nic in nics):
-                host["net_gateway"] = stored["net_gateway"] if stored.get("net_gateway") == "" else ""
-            elif "net_gateway" in stored and same(nics, stored.get("vm_extra_nics")):
-                host.setdefault("net_gateway", stored["net_gateway"])
-            _put(host, stored, "webui_firewall_allow_host", srv.get("firewall_ports"), bool(srv.get("firewall_ports")))
+            self._put_gateway(host, stored, srv)
+            self._put_host_rules(host, stored, srv, config, rewrite)
             # The variables the UI has no column for, set by hand: kept as written.
             for var, value in stored.items():
                 if var not in (*SERVER_HOST_VARS, *SERVER_TEXT_VARS, *SERVER_UI_VARS):
@@ -629,48 +752,133 @@ class Store:
             hosts[str(srv["name"])] = host  # a host name (checked against the roles' pattern)
 
         children: dict[str, Any] = {}
-        # One host per node with an SSH address, named like the node (a host name, checked against the roles'
-        # pattern): build-installer and provisioning reach each node the servers use through it, as pve_ssh_user.
-        # pve_ssh_user as it is written: a template read from the inventory and kept stays one (Ansible fills it in
-        # for the node as for pve_ssh_user), anything else is !unsafe.
-        ssh_user = config.values.get("pve_ssh_user") or self.schema.by_name["pve_ssh_user"].default
-        user = _mark(ssh_user if isinstance(ssh_user, str) else str(ssh_user))
-        nodes = {name: {"ansible_host": _mark(address), "ansible_user": user}
-                 for name, address in sorted(config.node_addresses.items()) if address}
-        if nodes:
-            children["proxmox_nodes"] = {"hosts": nodes}
-        children["servers"] = {
-            "vars": {
-                "ansible_user": "{{ admin_user }}",
-                # Sudo needs it once the first baseline run removes passwordless sudo (the default).
-                "ansible_become_password": "{{ vault_admin_password }}",
-            },
-            "hosts": hosts,
-        }
+        nodes_group = self._nodes_group(config)
+        if nodes_group:
+            children["proxmox_nodes"] = nodes_group
+        # The servers' group: its vars as read (the UI's two where they aren't set), the servers, the clusters and
+        # its other children as read.
+        read_groups = [config.stored_children.get(g) for g in reversed(SERVER_GROUPS)]
+        read_groups = [g for g in read_groups if isinstance(g, dict)]
+        group_vars: dict[str, Any] = {}
+        other_children: dict[str, Any] = {}
+        for body in read_groups:
+            if isinstance(body.get("vars"), dict):
+                group_vars.update(body["vars"])
+            if isinstance(body.get("children"), dict):
+                other_children.update({k: v for k, v in body["children"].items() if k not in config.cluster_groups})
+        group_vars.setdefault("ansible_user", "{{ admin_user }}")
+        # Sudo needs it once the first baseline run removes passwordless sudo (the default).
+        group_vars.setdefault("ansible_become_password", "{{ vault_admin_password }}")
+        children["servers"] = {"vars": group_vars, "hosts": hosts}
         clusters = self._cluster_groups(config)
-        if any(c.under_servers for c in config.clusters):
-            children["servers"]["children"] = {f"k8s_{c.name}": clusters[f"k8s_{c.name}"] for c in config.clusters
-                                               if c.under_servers}
+        server_children = {**other_children, **{f"k8s_{c.name}": clusters[f"k8s_{c.name}"] for c in config.clusters
+                                                if c.under_servers}}
+        if server_children:
+            children["servers"]["children"] = server_children
         children.update({f"k8s_{c.name}": clusters[f"k8s_{c.name}"] for c in config.clusters if not c.under_servers})
+        # Other groups of all, set by hand: as read.
+        for group, body in config.stored_children.items():
+            if group not in ("proxmox_nodes", *SERVER_GROUPS) and group not in config.cluster_groups:
+                children.setdefault(group, body)
         # The variables of all the UI has no field for, set by hand, are kept as written (and old names the UI no
         # longer reads beside the new ones): a template elsewhere may use them.
         managed = {*self.schema.by_name, *UI_VARS, *OPTIONAL_SECRETS,
                    *(old for old, new in OLD_NAMES.items() if new not in config.stored)} - set(FIREWALL_VARS)
-        if not firewall_kept and ("firewall_allow" in all_vars
-                                  or any(name in config.stored for name in ("firewall_allow", "ufw_allow"))):
-            # The UI's rules, or rules set by hand that a page changed. Else the firewall's variables are as read:
-            # rules set by hand, or the UI's own variables left over without its template, which nothing reads.
-            managed.update(FIREWALL_VARS)
+        if rewrite:
+            managed.update(FIREWALL_VARS)  # the UI's rules now (else every firewall variable stays as read)
         for name, value in config.stored.items():
             if name not in all_vars and name not in managed:
                 all_vars[name] = value
-        inventory = {"all": {"vars": all_vars, "children": children}}
+        inventory = {"all": {"vars": all_vars, "children": children,
+                             **{k: v for k, v in config.stored_top.items() if k not in ("vars", "children")}}}
         header = (
             "# Written by the ubuntu-server-auto-setup web UI. Changes made here by hand are kept only if\n"
             "# the UI can read them back; secrets are in group_vars/all/vault.yml (Ansible Vault).\n"
         )
         write_private(s.inventory_file, header + dump_yaml(inventory))
         self.write_secrets(config.secrets)
+
+    @staticmethod
+    def _host_rules_changed(config: Config, srv: dict[str, Any]) -> bool:
+        """Whether a server's own rules differ from those read for it (a new server's: whether it has any)."""
+        stored = config.stored_hosts.get(str(srv["name"])) or {}
+        read = stored.get(host_rules_name(config.stored, stored), MISSING)
+        rules = srv.get("firewall_ports")
+        return bool(rules) if read is MISSING else not same(rules, read)
+
+    def _put_host_rules(self, host: dict[str, Any], stored: dict[str, Any], srv: dict[str, Any], config: Config,
+                        rewrite: bool) -> None:
+        """A server's own rules: as read while unchanged (and every leftover with them); changed, under the name
+        the rules for every server read them by. The UI's template, written again, reads webui_firewall_allow_host:
+        each server's rules move there."""
+        name = "webui_firewall_allow_host" if rewrite else host_rules_name(config.stored, stored)
+        read = stored.get(host_rules_name(config.stored, stored), MISSING)
+        rules = srv.get("firewall_ports")
+        if not rewrite:
+            for var in ("webui_firewall_allow_host", "webui_ufw_allow_host"):
+                if var in stored:
+                    host[var] = stored[var]
+            if not self._host_rules_changed(config, srv):
+                return
+            host.pop(name, None)
+        if read is not MISSING and same(rules, read):
+            host[name] = read
+        elif rules:
+            host[name] = _mark(rules)
+
+    @staticmethod
+    def _put_gateway(host: dict[str, Any], stored: dict[str, Any], srv: dict[str, Any]) -> None:
+        """net_gateway on the first card: as read while the extra cards are; an extra card with the default route
+        replaces the group's gateway there with "" (as read if it was already)."""
+        if "net_gateway" in host:
+            return  # kept with extra cards the field can't show
+        nics = srv.get("vm_extra_nics")
+        read_nics = stored.get("vm_extra_nics", MISSING)
+        if same(nics, read_nics) if read_nics is not MISSING else nics in (None, []):
+            if "net_gateway" in stored:
+                host["net_gateway"] = stored["net_gateway"]  # the cards as read: the gateway too
+            return
+        if isinstance(nics, list) and any(isinstance(nic, dict) and nic.get("gateway") for nic in nics):
+            host["net_gateway"] = stored["net_gateway"] if stored.get("net_gateway") == "" else ""
+        elif stored.get("net_gateway", "") != "":
+            host["net_gateway"] = stored["net_gateway"]  # set by hand, not the "" an earlier card's route needed
+
+    def _nodes_group(self, config: Config) -> dict[str, Any]:
+        """proxmox_nodes: one host per node with an SSH address, named like the node (a host name, checked against
+        the roles' pattern): build-installer and provisioning reach each node the servers use through it, as
+        pve_ssh_user. A node's address and user as read stay while unchanged (null too), and so do its other vars
+        and the group's own vars and children."""
+        read = config.stored_children.get("proxmox_nodes")
+        read = read if isinstance(read, dict) else {}
+        read_hosts = read.get("hosts") if isinstance(read.get("hosts"), dict) else {}
+        # pve_ssh_user as it is written: a template read from the inventory and kept stays one (Ansible fills it in
+        # for the node as for pve_ssh_user), anything else is !unsafe.
+        ssh_user = config.values.get("pve_ssh_user") or self.schema.by_name["pve_ssh_user"].default
+        user = _mark(ssh_user if isinstance(ssh_user, str) else str(ssh_user))
+        user_read = config.stored.get("pve_ssh_user", MISSING)
+        user_kept = (same(config.values["pve_ssh_user"], user_read) if "pve_ssh_user" in config.values
+                     else user_read is MISSING)
+        nodes: dict[str, Any] = {}
+        for name, address in sorted(config.node_addresses.items()):
+            node_read = read_hosts.get(name, MISSING)
+            node: dict[str, Any] = dict(node_read) if isinstance(node_read, dict) else {}
+            address_read = node.get("ansible_host", MISSING)
+            address_kept = node_read is not MISSING and (_same_shown(address, address_read)
+                                                         or (not address and address_read is MISSING))
+            if address_kept and user_kept:
+                nodes[name] = node_read  # as read
+                continue
+            if not address_kept:
+                if not address:
+                    continue
+                node["ansible_host"] = _mark(address)
+            if not (user_kept and "ansible_user" in node):
+                node["ansible_user"] = user
+            nodes[name] = node
+        group = {k: v for k, v in read.items() if k != "hosts"}
+        if nodes:
+            group["hosts"] = nodes
+        return group
 
     def _cluster_groups(self, config: Config) -> dict[str, Any]:
         """The k8s_<cluster> groups: the fields' values (unsafe, left out at the role default), what was set by

@@ -281,7 +281,7 @@ def test_variables_set_in_host_vars(store, settings):
     assert store.host_vars_set("../host_vars/web-01") == store.host_vars_set(".hidden") == set()
 
 
-def test_an_inventory_from_before_0_7_0_is_read_and_written_with_the_new_names(store, settings):
+def test_an_inventory_from_before_0_7_0_keeps_its_names_until_the_rules_change(store, settings):
     # What the web UI wrote before 0.7.0: the group ubuntu_servers, ufw_* names, the point release field.
     store.save(sample(store))
     settings.inventory_file.write_text(dump_yaml({"all": {
@@ -297,15 +297,30 @@ def test_an_inventory_from_before_0_7_0_is_read_and_written_with_the_new_names(s
     assert config.servers[0]["firewall_ports"] == [{"port": "443", "proto": "tcp"}]
     store.save(config)
     text = settings.inventory_file.read_text()
-    assert "ufw_" not in text and "ubuntu_servers" not in text
+    assert "ubuntu_servers" not in text and "firewall_" not in text
     inventory = load_yaml(text)["all"]
-    # A variable the UI has no field for (the playbooks still read this one) is kept as written.
+    # Unchanged, every variable stays under the name it was read by: the playbooks read the same.
     assert inventory["vars"]["ubuntu_point_release"] == "26.04.1"
-    assert inventory["vars"]["firewall_ssh_sources"] == ["10.0.0.0/8"]
-    combined = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
-    assert inventory["vars"]["firewall_allow"] == combined
-    assert inventory["children"]["servers"]["hosts"]["web-01"]["webui_firewall_allow_host"] == [
+    assert inventory["vars"]["ufw_ssh_limit"] is False and inventory["vars"]["ufw_ssh_sources"] == ["10.0.0.0/8"]
+    assert inventory["vars"]["ufw_allow"] == "{{ webui_ufw_allow + (webui_ufw_allow_host | default([])) }}"
+    assert inventory["children"]["servers"]["hosts"]["web-01"]["webui_ufw_allow_host"] == [
         {"port": "443", "proto": "tcp"}]
+    # The rules changed on the Hardening page are the UI's under the new names, each server's own with them; the
+    # SSH limit changed stays under its old name, which a server's own ufw_ssh_limit overrides.
+    config = store.load()
+    config.values["firewall_allow"] = [{"port": "81", "proto": "tcp"}]
+    config.values["firewall_ssh_limit"] = True
+    config.values["firewall_ssh_sources"] = ["10.1.0.0/16"]
+    store.save(config)
+    inventory = load_yaml(settings.inventory_file.read_text())["all"]
+    combined = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
+    assert inventory["vars"]["firewall_allow"] == combined and "ufw_allow" not in inventory["vars"]
+    assert inventory["vars"]["webui_firewall_allow"] == [{"port": "81", "proto": "tcp"}]
+    assert "webui_ufw_allow" not in inventory["vars"]
+    host = inventory["children"]["servers"]["hosts"]["web-01"]
+    assert host["webui_firewall_allow_host"] == [{"port": "443", "proto": "tcp"}] and "webui_ufw_allow_host" not in host
+    assert "ufw_ssh_limit" not in inventory["vars"]  # the default: the role's applies, and a server's own
+    assert inventory["vars"]["ufw_ssh_sources"] == ["10.1.0.0/16"] and "firewall_ssh_sources" not in inventory["vars"]
     # Rules set by hand under the old name, without the UI's split, are kept too.
     settings.inventory_file.write_text(dump_yaml({"all": {"vars": {"ufw_allow": [{"port": "22", "proto": "tcp"}]}}}))
     assert store.load().values["firewall_allow"] == [{"port": "22", "proto": "tcp"}]

@@ -516,7 +516,7 @@ def test_defaults_save_and_preview(ui, keys_server):
 
 
 def test_defaults_preview_lists_the_ui_key_once(ui, keys_server):
-    ui.app_state.keys.generate()
+    make_key(ui)
     ui_key = ui.app_state.keys.public_key()
     keys_server.body = f"{GITHUB_KEY}\n{ui_key.rsplit(' ', 1)[0]} published\n"
     r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat", "authorize_ui_key": "on",
@@ -1581,6 +1581,12 @@ def test_the_iso_storage_is_picked_from_the_storages_that_allow_isos(ui, monkeyp
 # --- VMs ----------------------------------------------------------------------------------------------------
 
 
+def make_key(c) -> None:
+    """The UI's SSH key, made on the SSH page, which puts it in the inventory's keys as the Defaults page says."""
+    r = post(c, "/ssh", {"action": "generate", "replace": "on"})
+    assert r.status_code == 200, r.json()
+
+
 def fake_pve(monkeypatch, version="9.1.1", agent_status=200, resources=None, calls=None, extra=None):
     """Answers the VMs page's API calls: two VMs, one with an agent; extra adds answers by path."""
     def get(url, **kw):
@@ -1715,7 +1721,7 @@ def test_vms_pin_plan_and_check(ui, monkeypatch):
     r = post(ui, "/vms/hostkey", {"action": "trust", "vmid": "101", "confirm": "on"})
     assert r.status_code == 200 and r.json()["pinned"]
     assert "usas-pve-101" in ui.app_state.keys.pins()
-    ui.app_state.keys.generate()
+    make_key(ui)
     r = post(ui, "/vms/hostkey", {"action": "test", "vmid": "101", "address": "10.0.0.51", "port": "",
                                   "user": "ubuntu"})
     assert r.status_code == 200 and "ubuntu@10.0.0.51" in r.json()["message"]
@@ -1774,7 +1780,7 @@ def test_vms_plan_refuses(ui, monkeypatch):
     assert r.status_code == 422 and "preset" in r.json()["errors"]
     r = post(ui, "/vms/plan", {"vmid": [str(n) for n in range(100, 126)], "preset": "full"})
     assert r.status_code == 422 and "at most 25" in r.json()["errors"]["selection"]
-    ui.app_state.keys.generate()
+    make_key(ui)
     r = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "keys", "vm-101-address": "10.0.0.51",
                                "vm-101-user": "ubuntu"})
     assert r.status_code == 422 and "Trust VM 101" in r.json()["errors"]["vm-101-hostkey"]
@@ -1784,7 +1790,7 @@ def test_vms_plan_needs_the_api_and_a_cluster(ui, monkeypatch):
     r = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "full"})
     assert r.status_code == 409
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
 
     def down(url, **kw):
         raise requests.exceptions.ConnectionError()
@@ -1799,7 +1805,7 @@ def test_vms_run_refused_while_another_runs(ui, monkeypatch):
     scan_answers(monkeypatch)
     r = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "keys"})
     assert r.status_code == 422 and "SSH key first" in r.json()["errors"]["selection"]
-    ui.app_state.keys.generate()
+    make_key(ui)
     post(ui, "/vms/hostkey", {"action": "scan", "vmid": "101", "address": "10.0.0.51"})
     post(ui, "/vms/hostkey", {"action": "trust", "vmid": "101", "confirm": "on"})
     reviewed = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "keys", "vm-101-address": "10.0.0.51",
@@ -1824,7 +1830,7 @@ def test_vms_run_refused_while_another_runs(ui, monkeypatch):
 def checked(ui, monkeypatch, override=False):
     """A finished check run of a plan for VM 101 (outside the inventory), with its key pinned."""
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     resources = [{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu", "status": "running"}]
     fake_pve(monkeypatch, resources=resources)
     scan_answers(monkeypatch)
@@ -1926,7 +1932,7 @@ SNAPSHOT_OK = {"/access/permissions?path=/vms/101": {"/vms/101": {"VM.Audit": 1,
 def pinned(ui, monkeypatch, extra=None):
     """VM 101 (outside the inventory, tagged for an update group and managed by HA) with its key pinned."""
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     resources = [{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu", "status": "running",
                   "tags": "usas-group-web;prod", "hastate": "started"}]
     fake_pve(monkeypatch, resources=resources, extra=extra)
@@ -2051,7 +2057,7 @@ def test_updates_from_the_run_page_write_their_report_to_the_data_folder(ui):
 
 def test_pins_forgotten_and_adopted_are_audited(ui, monkeypatch):
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     fake_pve(monkeypatch)
     scan_answers(monkeypatch)
     known = ui.app_state.settings.known_hosts
@@ -2214,7 +2220,7 @@ def test_the_run_page_shows_the_keys_and_every_new_server_needs_a_look(ui):
     # The first time, no server has had keys from the web UI.
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"],
                                  "own_settings": None, "own_unchecked": False,
-                                 "all_settings": None, "none_for_others": False}
+                                 "all_settings": None, "none_for_others": False, "templated": None}
     assert keys["confirm"] is True and keys["blocked"] is False
 
 
@@ -2263,7 +2269,7 @@ def test_what_a_successful_run_remembers(ui, monkeypatch):
     # The same keys again: nothing to look at, and no tick.
     assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None,
                                         "own_settings": None, "own_unchecked": False,
-                                 "all_settings": None, "none_for_others": False}
+                                 "all_settings": None, "none_for_others": False, "templated": None}
     assert run_keys(ui)["confirm"] is False
     assert keys_run(ui, monkeypatch, "keys", tick=False).status == "succeeded"
 
@@ -2368,7 +2374,7 @@ def test_a_vms_page_run_goes_ahead_when_the_keys_cant_be_downloaded(ui, monkeypa
 
 def test_a_vms_page_run_that_doesnt_install_keys_downloads_nothing(ui, monkeypatch, keys_server):
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     fake_pve(monkeypatch, resources=[{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu",
                                       "status": "running"}])
     scan_answers(monkeypatch)
@@ -2472,7 +2478,7 @@ def test_a_server_with_its_own_key_settings_is_never_written(ui, monkeypatch, re
 
 def test_turning_the_ui_key_off_on_save_shows_the_keys(ui):
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     with_ui = post(ui, "/defaults", {"action": "save", **DEFAULTS}).json()
     assert "keys" not in with_ui  # nothing changed
     off = {k: v for k, v in DEFAULTS.items() if k != "authorize_ui_key"}
@@ -2612,7 +2618,8 @@ def test_own_key_settings_that_cant_be_checked_need_the_tick_and_nothing_is_reme
     r = get(ui, "/api/run?keys=fresh")
     keys = r.json()["keys"]
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
-                                "own_unchecked": True, "all_settings": None, "none_for_others": False}
+                                "own_unchecked": True, "all_settings": None, "none_for_others": False,
+                                "templated": None}
     assert keys["confirm"] is True and keys["blocked"] is False and keys["no_keys"] is False
     assert TOKEN_SECRET not in r.text and "ERROR!" not in r.text  # nothing ansible-inventory printed
     r = post(ui, "/run", {"playbook": "keys"})
