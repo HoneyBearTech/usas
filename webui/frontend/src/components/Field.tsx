@@ -14,8 +14,8 @@ import { Icon } from "./Icons";
 // sends it for its extra box, so the server tells it from the same choices ticked one by one.
 export const AS_WRITTEN = "as-written";
 
-// Beside each switch's tick box (main.py unchanged): the form had the box, so a box left out was unticked. A form
-// without it (an API client's) leaves the switch as it was.
+// Beside each switch's tick box and each set of choices (main.py unchanged, clusters.parse): the form had the boxes,
+// so a box left out was unticked. A form without it (an API client's) leaves the setting as it was.
 export function Shown({ name }: { name: string }) {
   return <input type="hidden" name={`${name}__shown`} value="1" />;
 }
@@ -129,6 +129,7 @@ export function Field({ field, values, error, list, prefix = "", note }: {
       <fieldset className="field wide check-group" id={id} tabIndex={-1}
                 aria-describedby={describedBy(id, error, [], note)}>
         <legend>{field.label}</legend>
+        <Shown name={name} />
         <div className="check-row">
           {written !== null ? (
             <div className="check">
@@ -258,6 +259,8 @@ export function IsoStorageField({ field, values, error, cluster, note }: {
       <div className="select">
         <select id={id} name={field.name} defaultValue={value} aria-describedby={describedBy(id, error, [], note)}
                 aria-invalid={error ? true : undefined}>
+          {/* Set by hand as empty: kept as written, not the first storage. */}
+          {!value ? <option value="">As written: (empty)</option> : null}
           {value && !(value in storages) ? <option value={value}>{value} (doesn't allow ISO images)</option> : null}
           {Object.keys(storages).sort().map((name) => (
             <option key={name} value={name}>

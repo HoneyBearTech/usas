@@ -310,6 +310,7 @@ export interface KeySetInfo {
   error: string;
   sources: KeySource[];
   digest: string; // names the set of keys: a real run sends it back with the tick
+  templated?: string[]; // keys set by hand as a template, as written: installed too, but the web UI can't read them
 }
 
 // The Run page's keys: what a key-writing run installs, and what needs a look before a real run.
@@ -322,6 +323,7 @@ export interface RunKeys extends KeySetInfo {
     own_unchecked?: boolean; // it couldn't be checked which servers set their own SSH key settings
     all_settings?: string[] | null; // SSH key variables the inventory gives every server other than the Defaults page's
     none_for_others?: boolean; // no keys here: the servers without their own settings would get none
+    templated?: string[] | null; // keys set by hand as a template (KeySetInfo.templated): a real run needs the tick
   };
   confirm: boolean; // a real run needs a tick in "These are my keys"
   blocked: boolean; // they couldn't be downloaded, or there are none: a real key-writing run can't start

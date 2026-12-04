@@ -6,7 +6,7 @@ import type { FormEvent, ReactNode } from "react";
 import { formData, post } from "../api";
 import { AS_WRITTEN, Field, FieldNote, IsoStorageField, NodeField, Shown, SwitchChoice } from "../components/Field";
 import { FieldSet, groupFields, named } from "../components/FieldSet";
-import { KeysTable, keysProblem } from "../components/KeysTable";
+import { KeysTable, keysProblem, TemplatedKeys } from "../components/KeysTable";
 import { ErrorSummary, Loading, Notice, PageHead } from "../components/Parts";
 import { useData } from "../data";
 import { Link } from "../router";
@@ -295,6 +295,7 @@ function KeysPreview({ keys }: { keys: KeySetInfo | null }) {
     <>
       {problem ? <Notice notice={{ kind: keys.error ? "error" : "warning", message: problem }} /> : null}
       {keys.keys.length ? <KeysTable keys={keys} id="preview" /> : null}
+      <TemplatedKeys keys={keys} />
     </>
   );
 }
@@ -364,7 +365,8 @@ export function Defaults() {
                 ) : (
                   <div className="check">
                     <input type="checkbox" id="authorize_ui_key" name="authorize_ui_key"
-                           defaultChecked={data.authorize_ui_key === true} aria-describedby="authorize-help" />
+                           defaultChecked={data.authorize_ui_key === true}
+                           aria-describedby={authorizeNote ? "authorize-help authorize_ui_key-note" : "authorize-help"} />
                     <label htmlFor="authorize_ui_key">Also authorize this UI's SSH key</label>
                     <Shown name="authorize_ui_key" />
                   </div>
@@ -375,7 +377,7 @@ export function Defaults() {
                     <>Create it on the <Link href="/ssh">SSH key</Link> page.</>
                   )}
                 </p>
-                {data.authorize_ui_key === AS_WRITTEN ? <FieldNote id="authorize_ui_key" note={authorizeNote} /> : null}
+                <FieldNote id="authorize_ui_key" note={authorizeNote} />
               </div>
             ) : null}
             {g.legend.startsWith("Disk encryption") ? (

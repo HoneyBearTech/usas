@@ -119,6 +119,21 @@ describe("the Proxmox page", () => {
     expect(screen.getByText("backup (doesn't allow ISO images)")).toBeTruthy();
   });
 
+  it("keeps an ISO storage set by hand as empty, rather than the first storage", async () => {
+    const api = new FakeApi({
+      "GET /api/proxmox": () => ({ ...fixtures.proxmox, values: { ...fixtures.proxmox.values, pve_iso_storage: "" } }),
+      "POST /api/proxmox": () => ({ message: "Saved the Proxmox settings." }),
+    });
+    renderAt("/proxmox");
+    await loaded();
+    const storage = screen.getByLabelText(/^ISO storage/) as HTMLSelectElement;
+    expect(storage.value).toBe("");
+    expect(storage.options[0].textContent).toBe("As written: (empty)");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved the Proxmox settings.");
+    expect(api.posts("/api/proxmox")[0].body.pve_iso_storage).toBe("");
+  });
+
   it("saves, and shows the saved values again", async () => {
     const api = new FakeApi({ "POST /api/proxmox": () => ({ message: "Saved the Proxmox settings." }) });
     renderAt("/proxmox");
@@ -256,6 +271,27 @@ describe("the defaults page", () => {
     await screen.findByText("Saved the defaults.");
     expect(api.posts("/api/defaults").map((c) => c.body.action)).toEqual(["preview", "save"]);
     expect(api.posts("/api/defaults")[1].body.authorize_ui_key).toBe("on");
+  });
+
+  it("shows keys set by hand as a template, and a UI key the inventory's keys lack", async () => {
+    new FakeApi({
+      "GET /api/defaults": () => ({ ...fixtures.defaults, authorize_ui_key: false, notes: { ...fixtures.defaults.notes,
+        authorize_ui_key: { kind: "text", message: "webui_authorize_ui_key is true, but the inventory's "
+          + "admin_extra_ssh_keys doesn't hold the web UI's key, so runs don't install it: tick this and save to add "
+          + "it." } } }),
+      "POST /api/defaults": () => ({ keys: { ...KEYS, keys: [], github_user: "", url: "", downloaded: null,
+        sources: [], templated: ["{{ team_keys }}"] } }),
+    });
+    renderAt("/defaults");
+    await loaded();
+    const box = screen.getByLabelText("Also authorize this UI's SSH key") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(box.getAttribute("aria-describedby")).toBe("authorize-help authorize_ui_key-note");
+    expect(document.getElementById("authorize_ui_key-note")?.textContent).toMatch(/doesn't hold the web UI's key/);
+    await userEvent.click(screen.getByRole("button", { name: "Preview the keys" }));
+    await screen.findByText(/The extra keys are set by hand in the inventory as a template/);
+    expect(screen.getByText("{{ team_keys }}")).toBeTruthy();
+    expect(screen.queryByText(/No keys: enter a GitHub user/)).toBeNull();
   });
 
   it("shows a preview that found nothing, and one that failed", async () => {
@@ -664,6 +700,25 @@ describe("the servers page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove row 1" }));
     expect(input("Spread group, row 1").getAttribute("aria-describedby")).toBeNull();
     expect(document.getElementById("servers-0-vm_extra_disks-note")?.textContent).toMatch(/host_vars\/db-01/);
+  });
+
+  it("keeps an address mode set by hand as empty, rather than static", async () => {
+    const rows = fixtures.servers.rows.map((r, i) => i === 1 ? { ...r, net_mode: "" } : r);
+    const notes = fixtures.servers.rows.map((_, i) => i === 1 ? { net_mode: "Set by hand in the inventory as a value "
+      + "this list doesn't offer: kept as written until you change it." } : {});
+    const api = new FakeApi({
+      "GET /api/servers": () => ({ ...fixtures.servers, rows, notes }),
+      "POST /api/servers": () => ({ message: "Saved 2 server(s)." }),
+    });
+    renderAt("/servers");
+    await loaded();
+    const mode = input("Address, row 2") as unknown as HTMLSelectElement;
+    expect(mode.value).toBe("");
+    expect(mode.options[0].textContent).toBe("As written: (empty)");
+    expect((input("Address, row 1") as unknown as HTMLSelectElement).value).toBe(rows[0].net_mode || "static");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved 2 server(s).");
+    expect(api.posts("/api/servers")[0].body["servers-1-net_mode"]).toBe("");
   });
 
   it("offers a value set by hand as written, and sends the name each row was loaded with", async () => {

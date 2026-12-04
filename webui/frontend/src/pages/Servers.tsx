@@ -144,10 +144,12 @@ function ServersForm({ data, reload, status, setStatus }: {
                             </select>
                           </div>
                         ) : c.kind === "choice" ? (
+                          // A value set by hand that isn't a choice (empty too, which the note tells from not set)
+                          // is kept as written.
                           <div className="select">
-                            <select {...common} defaultValue={value || c.default || ""}>
-                              {value && !(c.choices ?? []).includes(value) ? (
-                                <option value={value}>As written: {value}</option>
+                            <select {...common} defaultValue={value || note ? value : c.default || ""}>
+                              {(value || note) && !(c.choices ?? []).includes(value) ? (
+                                <option value={value}>As written: {value || "(empty)"}</option>
                               ) : null}
                               {(c.choices ?? []).map((choice) => <option key={choice} value={choice}>{choice}</option>)}
                             </select>

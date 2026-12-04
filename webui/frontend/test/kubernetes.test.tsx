@@ -73,6 +73,15 @@ describe("the Defaults page's clusters", () => {
     await waitFor(() => expect(api.posts("/api/clusters")).toHaveLength(1));
     expect(api.posts("/api/clusters")[0].body).toMatchObject({
       "clusters-0-k8s_disable": "as-written", "clusters-0-k8s_secrets_encryption": "as-written" });
+    // The boxes say they were there: none ticked is none, not left out.
+    const again = await waitFor(clusterForm);
+    const boxes = within(again).getByRole("group", { name: "Packaged components to leave out" });
+    await userEvent.click(within(boxes).getByLabelText(/As written/));
+    await userEvent.click(within(again).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(api.posts("/api/clusters")).toHaveLength(2));
+    const body = api.posts("/api/clusters")[1].body;
+    expect(body["clusters-0-k8s_disable__shown"]).toBe("1");
+    expect(body["clusters-0-k8s_disable"]).toBeUndefined();
   });
 
   it("saves the clusters and never keeps a typed token in the page", async () => {

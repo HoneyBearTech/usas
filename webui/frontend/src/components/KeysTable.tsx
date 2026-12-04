@@ -2,6 +2,7 @@
 // each key's type, fingerprint and comment, in a table titled by where they come from.
 
 import type { KeySetInfo, KeySource } from "../types";
+import { Notice } from "./Parts";
 
 function list(items: string[]): string {
   if (items.length < 2) return items.join("");
@@ -25,6 +26,7 @@ export function keysTitle(keys: KeySetInfo): string {
 // What to say about a set of keys beside (or instead of) the table: nothing, a warning or an error.
 export function keysProblem(keys: KeySetInfo): string {
   if (keys.error) return `The keys couldn't be shown: ${keys.error}`;
+  if (!keys.keys.length && keys.templated?.length) return ""; // TemplatedKeys says what is installed
   if (!keys.keys.length) {
     return keys.github_user
       ? `${keys.github_user} has no public keys on GitHub and there are no extra keys: the playbooks would refuse to run.`
@@ -34,6 +36,21 @@ export function keysProblem(keys: KeySetInfo): string {
     return `${keys.github_user} has no public keys on GitHub: only the extra keys, or the web UI's own key, would be installed.`;
   }
   return "";
+}
+
+// Keys set by hand in the inventory as a template: the playbooks fill it in and install what it gives, which the
+// web UI can't read. Shown as written, never left out.
+export function TemplatedKeys({ keys }: { keys: KeySetInfo }) {
+  if (!keys.templated?.length) return null;
+  return (
+    <Notice notice={{ kind: "warning", message: `The extra keys are set by hand in the inventory as ${
+      keys.templated.length === 1 ? "a template" : "templates"}: the playbooks fill ${
+      keys.templated.length === 1 ? "it" : "them"} in and install those keys too, which the web UI can't show.` }}>
+      <ul>
+        {keys.templated.map((t) => <li key={t}><code>{t}</code></li>)}
+      </ul>
+    </Notice>
+  );
 }
 
 export function KeysTable({ keys, id }: { keys: KeySetInfo; id: string }) {
