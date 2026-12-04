@@ -214,12 +214,23 @@ def firewall_text(read: tuple[str, Any]) -> str:
     """What roles/firewall reads for a server (store.firewall_read), as the pages name it."""
     kind, rules = read
     if isinstance(rules, list) and not templated(rules):
-        listed = ", ".join(vmplan.rule_text(r) if isinstance(r, dict) else written_text(r) for r in rules) or "none"
+        # A rule set by hand without a port is shown as written, not as None/tcp.
+        listed = ", ".join(vmplan.rule_text(r) if isinstance(r, dict) and r.get("port") not in (None, "")
+                           else written_text(r) for r in rules) or "none"
     else:
         listed = f"{written_text(rules)}, set by hand"
     if kind == "every":
         return "the rules for every server" + (f" and its own ({listed})" if rules else " alone")
     return f"its own rules ({listed}) instead of those for every server"
+
+
+def firewall_change_text(was: tuple[str, Any], now: tuple[str, Any]) -> str:
+    """How a save changes what roles/firewall reads for a server (store.rules_turned_on)."""
+    if was == now:
+        return ("its rules involve a template set by hand (or a value that isn't a list of rules), which may read "
+                "the firewall variables this save would set, change or move for it, so the web UI can't tell what "
+                "it would read")
+    return f"it reads {firewall_text(was)} now, and would read {firewall_text(now)}"
 
 
 def written_text(value: Any) -> str:
@@ -1204,8 +1215,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if not problems and (turned_on := store.rules_turned_on(config)):
             problems.errors["firewall_allow"] = (
                 "Saving these rules would also change what the firewall opens on a server whose own rules you "
-                "didn't change: " + "; ".join(f"{name} reads {firewall_text(was)} now, and would read "
-                                             f"{firewall_text(now)}" for name, (was, now) in turned_on.items())
+                "didn't change: " + "; ".join(f"{name}: {firewall_change_text(was, now)}"
+                                             for name, (was, now) in turned_on.items())
                 + ". Clear or change that server's own rules on the Servers page first, then save these.")
         if problems:
             return reply(422, errors=problems.errors)
@@ -1486,8 +1497,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if hand_firewall(config) and "firewall_ports" not in note:
                 note["firewall_ports"] = (
                     "firewall_allow is set by hand in the inventory and kept as written: these rules apply only if it "
-                    "adds webui_firewall_allow_host, or once the rules for every server are saved on the Hardening "
-                    "page.")
+                    "adds webui_firewall_allow_host. While they don't, changing the rules for every server on the "
+                    "Hardening page is refused (it would turn them on): clear them here and save first, or change "
+                    "them here, which makes them this server's rules once the Hardening page's are saved.")
             for var in sorted(store.host_vars_set(str(srv["name"])) & {c.name for c in schema.server_columns}):
                 note[var] = (f"host_vars/{srv['name']} sets this too, and its value applies: the web UI doesn't "
                              "write that folder.")
@@ -1528,11 +1540,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         # on another server's rules left over, or hide its own set by hand, unless that server's rules changed too.
         turned_on = store.rules_turned_on(config)
         if turned_on:
-            row = {str(r["name"]): i for i, r in enumerate(parsed)}
+            row = {str(r["name"]): r["_index"] for r in parsed}  # the form's row (a blank row has none here)
             return reply(422, errors={
                 f"servers-{row[name]}-firewall_ports": (
-                    f"This save would change what the firewall opens on {name}, whose rules you didn't change: it "
-                    f"reads {firewall_text(was)} now, and would read {firewall_text(now)}. Clear or change its "
+                    f"This save would change what the firewall opens on {name}, whose rules you didn't change: "
+                    f"{firewall_change_text(was, now)}. Clear or change its "
                     "rules here in the same save (it then gets the rules shown), or leave the other servers' rules "
                     "as they were.")
                 for name, (was, now) in turned_on.items()})

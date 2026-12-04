@@ -575,20 +575,26 @@ server's own as `webui_firewall_allow_host`, joined by its template `firewall_al
 else, a list, a template, even `[]` or a copy of that template tagged `!unsafe`, is kept exactly as written,
 and the UI doesn't add the servers' own rules to it: a server's rules left over from before don't open ports
 the inventory doesn't open. The Servers page says so beside each server's rules. Once you change the rules for
-every server on the Hardening page, they are the UI's again, written with its template.
+every server on the Hardening page, they are the UI's again, written with its template. While a server has rules
+of its own that nothing reads, that change is refused (it would turn them on): clear them on the Servers page and
+save first, or change them there, which makes them that server's rules once the Hardening page's are saved.
 
 A save that changes no rules (on the Hardening page for every server, on the Servers page for one) leaves every
-firewall variable as it was, so the playbooks read the same rules on every server: the UI's template (under
-either name), its variables, rules set by hand, a server's rules left over without the template, which nothing
-reads. A server's own rules changed on the Servers page go under the name the rules for every server read them
-by; where `all` sets no rules at all, that save starts the UI's template, with none for every server (as the
-Hardening page shows). Rules for every server changed on the Hardening page apply to every server that read
-those of `all` before. Neither save may change what the firewall opens on another server, whose rules you
-didn't change: if starting the UI's template would turn on that server's rules left over (which nothing read),
-or hide its own `firewall_allow` or `ufw_allow` set by hand, the save is refused and names the server, what it
-reads now and what it would read. Clear or change that server's rules on the Servers page (in the same save
-there; before saving the Hardening page): a server whose rules you changed gets the rules shown. A VMs page run that gives a VM its own rules adds them to the rules for every server the
-inventory gives it, as the preview shows them.
+firewall variable as it was, so the playbooks read the same rules on every server: the UI's template (under either
+name), its variables, rules set by hand, a server's rules left over without the template, which nothing reads. A
+server's own rules changed on the Servers page go under the name the rules for every server read them by; where
+`all` sets no rules at all, that save starts the UI's template, with none for every server (as the Hardening page
+shows). Rules for every server changed on the Hardening page apply to every server that read those of `all`
+before. Neither save may change what the firewall opens on another server, whose rules you didn't change: if
+starting the UI's template would turn on that server's rules left over (which nothing read), or hide its own
+`firewall_allow` or `ufw_allow` set by hand, the save is refused and names the server, what it reads now and what
+it would read. Clear or change that server's rules on the Servers page (in the same save there; before saving the
+Hardening page): a server whose rules you changed gets the rules shown. Where a server's rules involve a template
+set by hand (its own `firewall_allow`, say, or rules for every server set as a template), or a value that isn't a
+list of rules, the UI can't tell what the template reads: a save that sets, changes or moves any firewall variable
+for that server (under either name) is refused the same way, and the UI never moves one from one name to another
+for it. A VMs page run that gives a VM its own rules adds them to the rules for every server the inventory gives
+it, as the preview shows them.
 
 ### Backing up and moving
 

@@ -154,6 +154,33 @@ def firewall_read(levels: list[dict[str, Any]]) -> tuple[str, Any]:
     return ("every", own) if common_at in (every, -1) else ("own", [common, own])
 
 
+# Every variable the firewall's rules come from, under either name: all's, a group's or a host's.
+FIREWALL_RULE_VARS = ("firewall_allow", "ufw_allow", "webui_firewall_allow", "webui_ufw_allow",
+                      "webui_firewall_allow_host", "webui_ufw_allow_host")
+
+
+def firewall_certain(value: Any) -> bool:
+    """Whether firewall_read can tell what a firewall variable gives: not set, the UI's own template, or a list
+    without a template in it. A template set by hand may read any variable, under any name."""
+    if value is MISSING:
+        return True
+    if isinstance(value, str) and not isinstance(value, ReadUnsafe | Unsafe):
+        return bool(UI_FIREWALL_ALLOW.match(value))
+    return isinstance(value, list) and not templated(value)
+
+
+def _as_read(value: Any) -> Any:
+    """A value as Ansible reads it, for comparing one read with one about to be written: each string's text and
+    whether it is a template (not !unsafe)."""
+    if isinstance(value, dict):
+        return {str(k): _as_read(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_as_read(v) for v in value]
+    if isinstance(value, str):
+        return (str(value), isinstance(value, ReadUnsafe | Unsafe))
+    return (_kind(value), value)
+
+
 def shown_text(value: Any) -> str:
     """An address as the pages show one read from the inventory: text as it is (in its form), nothing for null,
     anything else as text. A save that gets the same text back writes the value as it was read."""
@@ -866,9 +893,21 @@ class Store:
             stored = config.stored_hosts.get(name)
             if stored is None or self._host_rules_changed(config, srv):
                 continue  # new, or its rules changed on the page: they are what the user saved
-            was = firewall_read([stored, before_group, config.stored])
-            now = firewall_read([after_hosts.get(name) or {}, after_group, after["vars"]])
-            if was != now:
+            before = [stored, before_group, config.stored]
+            now_levels = [after_hosts.get(name) or {}, after_group, after["vars"]]
+            was, now = firewall_read(before), firewall_read(now_levels)
+            variables = [[_as_read({n: level[n] for n in FIREWALL_RULE_VARS if n in level}) for level in levels]
+                         for levels in (before, now_levels)]
+            if all(firewall_certain(level.get(n, MISSING)) for level in (*before, *now_levels)
+                   for n in FIREWALL_RULE_VARS):
+                changed = was != now
+            else:
+                # A template set by hand (or a value that isn't a list) may read any of them: any firewall variable
+                # the server sets, or its group's, set, changed or moved by the save counts as a change. A change of
+                # all's alone is the rules for every server, as for any server.
+                changed = variables[0][:2] != variables[1][:2] or (
+                    bool(variables[0][0] or variables[1][0]) and variables[0] != variables[1])
+            if changed:
                 found[name] = (was, now)
         return found
 

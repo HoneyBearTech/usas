@@ -97,6 +97,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   name still wins. Editing the other extra keys no longer adds or removes the UI's key: only changing "Also
   authorize this UI's SSH key" (or making the key) does. A save that would turn on another server's leftover
   firewall rules, or hide its own set by hand, by starting the UI's template is refused and names the server.
+  A firewall save that would set, change or move a variable for a server whose rules involve a template set by
+  hand is refused too: the UI can't tell what that template reads.
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it

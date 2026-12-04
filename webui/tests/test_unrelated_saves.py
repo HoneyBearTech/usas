@@ -662,3 +662,60 @@ def test_changing_the_rules_for_every_server_doesnt_turn_on_a_servers_leftover(u
     r = post(ui, "/hardening", {**browser_defaults_of(ui, "hardening"), "firewall_allow": "80/tcp"})
     assert r.status_code == 200, r.json()
     assert read(settings, tmp_path, "web-00", RULES) == [{"port": "80", "proto": "tcp"}]
+
+
+# --- A server's rules set by hand as a template ---------------------------------------------------------------
+
+
+@needs_ansible
+def test_a_firewall_variable_isnt_moved_under_a_template_set_by_hand(ui, settings, tmp_path):
+    configure(ui, servers=2)
+
+    def edit(data):
+        without_rules_for_every_server(data)
+        host = data["all"]["children"]["servers"]["hosts"]["web-01"]
+        host["webui_ufw_allow_host"] = host.pop("webui_firewall_allow_host")  # left over, under the old name
+        host["firewall_allow"] = Plain("{{ webui_firewall_allow_host | default([]) }}")
+
+    hand_edit_inventory(settings, edit)
+    assert read(settings, tmp_path, "web-01", RULES) == []
+    r = post(ui, "/servers", servers_form(ui, **{"servers-0-firewall_ports": "8080/tcp"}))
+    assert r.status_code == 422, r.json()
+    assert "template set by hand" in r.json()["errors"]["servers-1-firewall_ports"]
+    assert read(settings, tmp_path, "web-01", RULES) == []
+
+
+def test_the_error_goes_to_the_servers_row_after_a_blank_row(ui, settings):
+    configure(ui, servers=2)
+    hand_edit_inventory(settings, without_rules_for_every_server)
+    form = servers_form(ui, **{"servers-0-firewall_ports": "8080/tcp"})
+    shifted = {"server_count": str(int(form["server_count"]) + 1), "action": "save"}
+    for key, value in form.items():
+        if key.startswith("servers-"):
+            _, i, column = key.split("-", 2)
+            shifted[f"servers-{int(i) + 1}-{column}"] = value
+    r = post(ui, "/servers", shifted)
+    assert r.status_code == 422
+    assert set(r.json()["errors"]) == {"servers-2-firewall_ports"}  # web-01's row, after the blank row and web-00
+
+
+def test_a_rule_without_a_port_is_named_as_written(ui, settings):
+    configure(ui)
+
+    def edit(data):
+        without_rules_for_every_server(data)
+        data["all"]["vars"]["firewall_allow"] = [{"port": "22", "proto": "tcp"}]
+        data["all"]["children"]["servers"]["hosts"]["web-00"]["webui_firewall_allow_host"] = [{"proto": "icmp"}]
+
+    hand_edit_inventory(settings, edit)
+    r = post(ui, "/hardening", {**browser_defaults_of(ui, "hardening"), "firewall_allow": "80/tcp"})
+    message = r.json()["errors"]["firewall_allow"]
+    assert r.status_code == 422 and "None/" not in message and '"proto": "icmp"' in message
+
+
+def test_the_servers_note_says_how_to_change_the_rules_set_by_hand(ui, settings):
+    configure(ui)
+    hand_edit(settings, firewall_allow=[{"port": "22", "proto": "tcp"}])
+    note = get(ui, "/api/servers").json()["notes"][0]["firewall_ports"]
+    assert "clear them here" in note and "once the rules for every server are saved" not in note
+
