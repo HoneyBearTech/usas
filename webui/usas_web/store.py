@@ -4,15 +4,19 @@ The inventory (inventory/hosts.yml) is an ordinary Ansible inventory: the same p
 command line (with the Vault password file). Every value a user typed is written with the ``!unsafe`` tag, so
 Ansible never treats it as a template, whatever it contains; only the few templates the UI itself writes
 (such as ``admin_password: "{{ vault_admin_password }}"``) are plain strings, and so is a keys URL with the
-``{{ github_user }}`` placeholder, whose pattern lets no other template text through. The secrets (the admin
-password, the API token, and the mail relay password, webhook URL and disk passphrase when set) are in
-inventory/group_vars/all/vault.yml, encrypted with Ansible Vault, and so are the Kubernetes clusters' join tokens.
+``{{ github_user }}`` placeholder, whose pattern lets no other template text through. A value read from the
+inventory and kept as it was (a setting no save changed) is written back in the form it was read in: a template
+written by hand stays a template, text tagged ``!unsafe`` stays ``!unsafe`` (readings.Plain and readings.Unsafe).
+The secrets (the admin password, the API token, and the mail relay password, webhook URL and disk passphrase when
+set) are in inventory/group_vars/all/vault.yml, encrypted with Ansible Vault, and so are the Kubernetes clusters'
+join tokens.
 
 A Kubernetes cluster is the group k8s_<cluster> (a child of servers) with the cluster's settings as its vars and
 the children k8s_<cluster>_servers and k8s_<cluster>_agents, whose hosts are the members. Whatever else such a
 group holds (a variable the UI has no field for, a value it can't read back, the member groups' own vars, a
 member the Servers page doesn't list) was set by hand and is written back as it was. So is a server's spread
-group or extra disks that its field can't show (a template, say): the server keeps it until a value is entered.
+group, extra disks or extra network cards that its field can't show (a template, say): the server keeps it until a
+value is entered.
 """
 
 import json
@@ -28,6 +32,7 @@ import yaml
 from ansible.parsing.vault import VaultLib, VaultSecret
 
 from .config import Settings
+from .readings import Plain, Unsafe, templated, ui_switch
 from .schema import Invalid, Schema, display_value, parse_value
 
 VAULT_NAMES = ("vault_admin_password", "vault_pve_api_token_id", "vault_pve_api_token_secret",
@@ -47,10 +52,13 @@ SERVER_HOST_VARS = ("pve_vmid", "vm_cores", "vm_memory_mb", "vm_disk_gb", "net_m
 # Host variables that hold text the user typed (written as !unsafe).
 SERVER_TEXT_VARS = ("pve_node", "vm_os", "vm_install_method", "vm_spread_group")
 # Host variables whose value, if the field can't show it, is kept as written (a server's "kept").
-SERVER_KEPT_VARS = ("vm_spread_group", "vm_extra_disks")
+SERVER_KEPT_VARS = ("vm_spread_group", "vm_extra_disks", "vm_extra_nics")
 # Fields written as plain strings, so Ansible fills in their placeholder, when the whole value matches the field's
 # pattern (which allows no other template text); any other value is written as !unsafe.
 TEMPLATE_FIELDS = ("github_keys_url",)
+# The template the UI writes as firewall_allow to add each server's own rules to those for every server (under the
+# names before 0.7.0 too): any other firewall_allow was set by hand.
+UI_FIREWALL_ALLOW = re.compile(r"\{\{ webui_(firewall|ufw)_allow \+ \(webui_\1_allow_host \| default\(\[\]\)\) \}\}\Z")
 # Names an inventory written before 0.7.0 may hold, and the fields they now fill (the playbooks read both until 1.0).
 OLD_NAMES = {"ufw_ssh_limit": "firewall_ssh_limit", "ufw_ssh_sources": "firewall_ssh_sources"}
 # The servers' group, and its name before 0.7.0: an older inventory is read from it and written back as servers.
@@ -60,10 +68,6 @@ SERVER_GROUPS = ("servers", "ubuntu_servers")
 def vault_name_known(name: str) -> bool:
     """A name the UI keeps in the Vault: its own secrets and the clusters' join tokens."""
     return name in VAULT_NAMES or bool(K8S_TOKEN_NAME.match(name))
-
-
-class Unsafe(str):
-    """A value Ansible must not template (written as !unsafe)."""
 
 
 class _Dumper(yaml.SafeDumper):
@@ -84,12 +88,23 @@ def _represent_unsafe(dumper: yaml.SafeDumper, data: Unsafe) -> yaml.ScalarNode:
     return dumper.represent_scalar("!unsafe", text, style="'")
 
 
+def _represent_plain(dumper: yaml.SafeDumper, data: Plain) -> yaml.ScalarNode:
+    """An untagged string read from the inventory: written untagged again, as it was."""
+    return dumper.represent_str(str(data))
+
+
 _Dumper.add_representer(Unsafe, _represent_unsafe)
-_Loader.add_constructor("!unsafe", lambda loader, node: loader.construct_scalar(node))
+_Dumper.add_representer(Plain, _represent_plain)
+# Each string keeps the form it was written in (readings.py): !unsafe text as Unsafe, an untagged string as Plain.
+_Loader.add_constructor("!unsafe", lambda loader, node: Unsafe(loader.construct_scalar(node)))
+_Loader.add_constructor("tag:yaml.org,2002:str", lambda loader, node: Plain(loader.construct_scalar(node)))
 
 
 def _mark(value: Any) -> Any:
-    """Tags every string in a user-supplied value as unsafe."""
+    """Tags every string in a value as unsafe, except one read from the inventory and kept as it was (Plain or
+    Unsafe), which keeps its form. Any other string (typed in a form, built by the web UI) becomes !unsafe."""
+    if isinstance(value, Plain | Unsafe):
+        return value
     if isinstance(value, str):
         return Unsafe(value)
     if isinstance(value, list):
@@ -97,6 +112,29 @@ def _mark(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _mark(v) for k, v in value.items()}
     return value
+
+
+def _kind(value: Any) -> str:
+    """A value's YAML type, telling a bool from an int (True == 1 in Python)."""
+    for kind, types in (("bool", bool), ("int", int), ("float", float), ("str", str), ("list", list), ("dict", dict)):
+        if isinstance(value, types):
+            return kind
+    return "null" if value is None else type(value).__name__
+
+
+def is_default(value: Any, default: Any) -> bool:
+    """Whether a value is the role default, so the inventory can leave it out: the same value of the same type,
+    in each item too (a hand-written 0 for a switch whose default is false is kept). Text marked !unsafe is never
+    a template the role default is, and a template the role default is counts only if read as one."""
+    if _kind(value) != _kind(default):
+        return False
+    if isinstance(value, list):
+        return len(value) == len(default) and all(is_default(v, d) for v, d in zip(value, default, strict=True))
+    if isinstance(value, dict):
+        return value.keys() == default.keys() and all(is_default(value[k], default[k]) for k in value)
+    if isinstance(value, str) and templated(default) and not isinstance(value, Plain):
+        return False
+    return bool(value == default)
 
 
 def dump_yaml(data: Any) -> str:
@@ -130,7 +168,8 @@ class Config:
     secrets: dict[str, str] = field(default_factory=dict)  # Vault values
     servers: list[dict[str, Any]] = field(default_factory=list)
     node_addresses: dict[str, str] = field(default_factory=dict)  # Proxmox node name -> its SSH address
-    authorize_ui_key: bool = True
+    # webui_authorize_ui_key as written: a bool, or something set by hand that readings.ui_switch reads.
+    authorize_ui_key: Any = True
     # The Kubernetes clusters, in inventory order (Cluster). A server's membership is its k8s_cluster and k8s_role.
     clusters: list["Cluster"] = field(default_factory=list)
 
@@ -291,30 +330,39 @@ class Store:
         for name in self.schema.by_name:
             if name in all_vars and not self.schema.by_name[name].vault:
                 config.values[name] = all_vars[name]
-        # The rules for every server are kept apart from each server's own (see save), under either name.
-        for kept, combined in (("webui_firewall_allow", "firewall_allow"), ("webui_ufw_allow", "ufw_allow")):
-            if kept in all_vars or isinstance(all_vars.get(combined), str):
-                config.values["firewall_allow"] = all_vars.get(kept, [])
-                break
+        # The rules for every server are kept apart from each server's own (see save), under either name. A
+        # firewall_allow (or ufw_allow) other than the UI's template was set by hand: those are the rules.
+        combined = next((name for name in ("firewall_allow", "ufw_allow") if name in all_vars), None)
+        if combined and not (isinstance(all_vars[combined], str) and UI_FIREWALL_ALLOW.match(all_vars[combined])):
+            config.values["firewall_allow"] = all_vars[combined]
         else:
-            if isinstance(all_vars.get("ufw_allow"), list) and "firewall_allow" not in all_vars:
-                config.values["firewall_allow"] = all_vars["ufw_allow"]
-        keys = list(config.values.get("admin_extra_ssh_keys") or [])
-        ui_key = self.ui_public_key()
-        config.authorize_ui_key = bool(all_vars.get("webui_authorize_ui_key", True))
-        if ui_key:
-            keys = [k for k in keys if k.strip() != ui_key]
-        config.values["admin_extra_ssh_keys"] = keys
+            config.values.pop("firewall_allow", None)
+            for kept in ("webui_firewall_allow", "webui_ufw_allow"):
+                if kept in all_vars:
+                    config.values["firewall_allow"] = all_vars[kept]
+                    break
+            else:
+                if combined:
+                    config.values["firewall_allow"] = []
+        config.authorize_ui_key = all_vars.get("webui_authorize_ui_key", True)
+        keys = config.values.get("admin_extra_ssh_keys")
+        if keys is None or isinstance(keys, list):
+            # The UI's own key is added at every save (if authorized), so the field shows only the others.
+            ui_key = self.ui_public_key()
+            config.values["admin_extra_ssh_keys"] = [k for k in keys or []
+                                                     if not (ui_key and isinstance(k, str) and k.strip() == ui_key)]
         nodes = ((children.get("proxmox_nodes") or {}).get("hosts") or {})
         for name, node in nodes.items():
-            config.node_addresses[str(name)] = str((node or {}).get("ansible_host", ""))
+            address = (node or {}).get("ansible_host", "")
+            config.node_addresses[str(name)] = address if isinstance(address, str) else str(address)
         hosts: dict[str, Any] = {}
         for group in SERVER_GROUPS:
             for name, host in ((children.get(group) or {}).get("hosts") or {}).items():
                 hosts.setdefault(name, host)
         for name, host in hosts.items():
             host = host or {}
-            server = {"name": str(name), "ansible_host": str(host.get("ansible_host", ""))}
+            address = host.get("ansible_host", "")
+            server = {"name": str(name), "ansible_host": address if isinstance(address, str) else str(address)}
             for var in SERVER_HOST_VARS + SERVER_TEXT_VARS:
                 if var not in host:
                     continue
@@ -322,6 +370,10 @@ class Store:
                     server.setdefault("kept", {})[var] = host[var]
                 else:
                     server[var] = host[var]
+            # The gateway on the first card that extra cards written by hand may need ("" with a default route of
+            # their own), kept with them.
+            if "vm_extra_nics" in server.get("kept", {}) and "net_gateway" in host:
+                server["kept"]["net_gateway"] = host["net_gateway"]
             server["firewall_ports"] = host.get("webui_firewall_allow_host", host.get("webui_ufw_allow_host", []))
             config.servers.append(server)
         self._load_clusters(config, top, children)
@@ -428,20 +480,25 @@ class Store:
                 continue
             # Values equal to the role default are left out, so a new release's default applies; admin_user is
             # always written because the inventory's ansible_user refers to it.
-            if value is None or (value == f.default and name != "admin_user"):
+            if value is None or (is_default(value, f.default) and name != "admin_user"):
                 continue
             if name in TEMPLATE_FIELDS and isinstance(value, str) and re.match(f.ui_pattern or "(?!)", value):
                 all_vars[name] = value
             else:
                 all_vars[name] = _mark(value)
 
-        extra_keys = list(config.values.get("admin_extra_ssh_keys") or [])
-        ui_key = self.ui_public_key()
-        if ui_key and config.authorize_ui_key:
-            extra_keys = [ui_key, *[k for k in extra_keys if k != ui_key]]
-        if extra_keys:
+        extra_keys = config.values.get("admin_extra_ssh_keys")
+        if extra_keys is None or isinstance(extra_keys, list):
+            extra_keys = list(extra_keys or [])
+            ui_key = self.ui_public_key()
+            if ui_key and ui_switch(config.authorize_ui_key):
+                extra_keys = [ui_key, *[k for k in extra_keys if k != ui_key]]
+            if extra_keys:
+                all_vars["admin_extra_ssh_keys"] = _mark(extra_keys)
+        else:
+            # Set by hand as something other than a list of keys (a template): kept as it was, without the UI's key.
             all_vars["admin_extra_ssh_keys"] = _mark(extra_keys)
-        all_vars["webui_authorize_ui_key"] = config.authorize_ui_key
+        all_vars["webui_authorize_ui_key"] = _mark(config.authorize_ui_key)
 
         # Secrets come from the Vault, by name (templates, not values).
         all_vars["admin_password"] = "{{ vault_admin_password }}"  # noqa: S105
@@ -459,7 +516,9 @@ class Store:
 
         # Firewall rules for every server plus each server's own: a host's firewall_allow would replace the
         # group's, so the inventory combines them per host.
-        common_rules = list(config.values.get("firewall_allow") or [])
+        common_rules = config.values.get("firewall_allow")
+        if common_rules is None or isinstance(common_rules, list):
+            common_rules = list(common_rules or [])
         if common_rules or any(srv.get("firewall_ports") for srv in config.servers):
             all_vars["webui_firewall_allow"] = _mark(common_rules)
             all_vars["firewall_allow"] = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
@@ -467,27 +526,28 @@ class Store:
         hosts: dict[str, Any] = {}
         for srv in config.servers:
             # A server on DHCP may have no address here: then the playbooks ask its guest agent.
-            host: dict[str, Any] = {"ansible_host": Unsafe(srv["ansible_host"])} if srv.get("ansible_host") else {}
+            host: dict[str, Any] = {"ansible_host": _mark(srv["ansible_host"])} if srv.get("ansible_host") else {}
             for var in SERVER_HOST_VARS:
                 if srv.get(var) not in (None, "", []) and not (var == "net_mode" and srv[var] == "static"):
                     host[var] = _mark(srv[var])
             for var in SERVER_TEXT_VARS:
                 if srv.get(var):
-                    host[var] = Unsafe(str(srv[var]))
+                    host[var] = _mark(srv[var])
             for var, value in (srv.get("kept") or {}).items():
                 host.setdefault(var, value)  # set by hand, as it was
             # An extra card with the default route replaces the group's gateway on net0.
-            if any(nic.get("gateway") for nic in srv.get("vm_extra_nics") or []):
+            nics = srv.get("vm_extra_nics")
+            if isinstance(nics, list) and any(isinstance(nic, dict) and nic.get("gateway") for nic in nics):
                 host["net_gateway"] = ""
             if srv.get("firewall_ports"):
-                host["webui_firewall_allow_host"] = _mark(list(srv["firewall_ports"]))
+                host["webui_firewall_allow_host"] = _mark(srv["firewall_ports"])
             hosts[str(srv["name"])] = host  # a host name (checked against the roles' pattern)
 
         children: dict[str, Any] = {}
         # One host per node with an SSH address, named like the node (a host name, checked against the roles'
         # pattern): build-installer and provisioning reach each node the servers use through it, as pve_ssh_user.
         user = Unsafe(self.node_user(config))
-        nodes = {name: {"ansible_host": Unsafe(address), "ansible_user": user}
+        nodes = {name: {"ansible_host": _mark(address), "ansible_user": user}
                  for name, address in sorted(config.node_addresses.items()) if address}
         if nodes:
             children["proxmox_nodes"] = {"hosts": nodes}
@@ -521,7 +581,7 @@ class Store:
             variables: dict[str, Any] = dict(cluster.extra_vars)
             for name, value in cluster.values.items():
                 variables.pop(name, None)
-                if value is not None and value != defaults.get(name):
+                if value is not None and not is_default(value, defaults.get(name)):
                     variables[name] = _mark(value)
             body: dict[str, Any] = {"vars": variables} if variables else {}
             members: dict[str, Any] = {}
