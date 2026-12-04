@@ -328,7 +328,7 @@ still read until 1.0)
 | `vm_extra_nics` | `[]` | More network cards, each with a bridge, VLAN, and a static address, DHCP or none ([docs/interfaces.md](docs/interfaces.md#networks)). |
 | `vm_cores`, `vm_memory_mb`, `vm_disk_gb` | `2`, `2048`, `32` | The VM's size. |
 | `vm_secure_boot` | `true` | Secure Boot: Microsoft's keys are pre-enrolled in the EFI disk, so the VM boots only signed code. `false` opts a new VM out. |
-| `vm_disk_encryption` | `false` | Encrypt the root disk (LUKS2) and unlock it at boot with a vTPM, the passphrase (`vm_disk_passphrase: "{{ vault_disk_passphrase }}"`) kept as the recovery key. Read [what it protects](docs/security.md#secure-boot-and-disk-encryption) first. |
+| `vm_disk_encryption` | `false` | Encrypt the root disk (LUKS2; Ubuntu 26.04 or newer, from the Ubuntu installer) and unlock it at boot with a vTPM, the passphrase (`vm_disk_passphrase: "{{ vault_disk_passphrase }}"`) kept as the recovery key. Read [what it protects](docs/security.md#secure-boot-and-disk-encryption) first. |
 | `net_prefix`, `net_gateway` | `24`, (required for `static`) | The network prefix length and the default gateway. |
 | `net_dns`, `net_search` | `[]`, `[]` | DNS servers (IPv4 or IPv6) and search domains. |
 | `net6_mode` | `none` | IPv6 on the first card: `none`, `auto` (from the router's announcements) or `static` ([docs/interfaces.md](docs/interfaces.md#ipv6)). |

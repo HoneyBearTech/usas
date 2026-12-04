@@ -275,6 +275,16 @@ and `vm_disk_passphrase: "{{ vault_disk_passphrase }}"` (set on the web UI's **D
 refuses encryption without Secure Boot keys, the `lvm` or `lvm-split` layout or a passphrase), are checked
 on the real cluster.
 
+- [ ] Encryption is refused on Ubuntu 24.04 in the web UI. With disk encryption saved on the **Defaults** page,
+  choosing **Default OS** Ubuntu 24.04 there and saving is refused, and so is Ubuntu 24.04 as one server's **OS**
+  on the **Servers** page, each with "needs Ubuntu 26.04 or newer, not Ubuntu 24.04". Put both pages back as they
+  were.
+
+- [ ] Before `test-05` exists, the playbooks refuse it too, before anything is created:
+  `make provision LIMIT=test-05 ARGS="-e vm_os=ubuntu-24.04"` stops at "test-05: vm_disk_encryption needs Ubuntu
+  26.04 or newer, not Ubuntu 24.04", and on the node `qm status 9005` says the VM doesn't exist. Then provision it
+  with its own release (26.04).
+
 - [ ] Both VMs have an EFI disk with pre-enrolled keys, and only the encrypted one has a TPM state volume,
   version 2.0, on `pve_tpmstate_storage`. Note whether the EFI disks carry `ms-cert=2023k`:
 

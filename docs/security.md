@@ -276,7 +276,8 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
 - The API token, the admin password and the other secrets (the mail relay password, the webhook URL and the
   disk passphrase) are stored only in the Ansible Vault file; once saved they are never sent back to the
   browser; run logs mask them. The Defaults page refuses disk encryption without Secure Boot, the `lvm` or
-  `lvm-split` layout and a passphrase that matches the role's pattern, as the role would, and `lvm-split` volume
+  `lvm-split` layout, a release that can encrypt (Ubuntu 26.04 or newer) and a passphrase that matches the role's
+  pattern, as the role would, and `lvm-split` volume
   sizes in a format the role refuses (the playbooks refuse sizes that don't fit a server's disk before the VM is
   created). The SSH private key never leaves the data volume.
 - Every value the UI writes into the inventory is validated against the roles' own allowlist patterns (or
@@ -513,7 +514,15 @@ the installer's `lvm` layout with a passphrase, or the `lvm-split` layout's own 
 passphrase as its key, puts the volume group on an encrypted partition (`/boot` and the EFI system partition
 stay unencrypted, as Ubuntu does). With `lvm-split`, every volume, swap included, is in that encrypted
 group. The VM gets a virtual TPM 2.0 (Proxmox
-`tpmstate0`). Enrolling the TPM happens in two steps, both during provisioning:
+`tpmstate0`).
+
+*Which releases.* Ubuntu 26.04 or newer, from the Ubuntu installer; provisioning and the web UI refuse
+`vm_disk_encryption` on an older release before a VM is created. The TPM unlock needs dracut and its TPM2
+modules, which the 22.04 and 24.04 server installers don't have (their initramfs-tools can't unlock a disk
+with a key from the TPM), and `systemd-cryptenroll` options their systemd lacks: `--unlock-key-file` on 22.04
+(systemd 249) and `--unlock-tpm2-device` on 24.04 (systemd 255). An install on either would fail partway.
+
+Enrolling the TPM happens in two steps, both during provisioning:
 
 1. At the end of the install, the TPM is reachable from the installer, which runs `systemd-cryptenroll
    --tpm2-device=auto --tpm2-pcrs=` in the new system: a TPM2 key slot not yet bound to any PCR. It also adds
