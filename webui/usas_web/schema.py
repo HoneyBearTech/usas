@@ -792,9 +792,10 @@ def lvm_volumes_valid(volumes: Any, formats: dict[str, Any]) -> bool:
 
 def format_lvm_volumes(volumes: Any, formats: dict[str, Any]) -> str:
     """The volume sizes as the field shows them: as "name size, ..." text only for a mapping the role takes whose
-    text reads back as the same folders and sizes; any other stored value as written in JSON (YAML's flow form),
-    which the field refuses, so an unchanged save never turns what the role would refuse into something else (the
-    browser's one-line input drops line breaks, and an empty field means the defaults)."""
+    text reads back as the same folders and sizes; text as it is; any other stored value as written in JSON (YAML's
+    flow form). A value set by hand is kept as written while the field isn't changed (main.unchanged)."""
+    if isinstance(volumes, str):
+        return volumes
     if lvm_volumes_valid(volumes, formats):
         text = ", ".join(f"{name} {size}" for name, size in volumes.items())
         try:

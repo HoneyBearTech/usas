@@ -39,6 +39,16 @@ from .auth import Auth, csrf_ok, password_problem
 from .config import LOOPBACK_HOSTS, Settings, from_env
 from .keysettings import KeySettingsCheck
 from .passkeys import MAX_NAME, MAX_PASSKEYS, PasskeyError, Passkeys, clean_name, loggable
+from .readings import (
+    MODULE_SWITCHES,
+    READING_TEXT,
+    certainly_on,
+    readable_int,
+    switch_reading,
+    templated,
+    ui_switch,
+    ui_switch_text,
+)
 from .remote import KeyFetcher, KeySet, PveApi, RemoteProblem, VmLister, authorized_keys, test_proxmox, tls_verify
 from .runner import GATED, PLAYBOOKS, UPDATE_ACTIONS, Run, RunError, Runner, parse_limit
 from .schema import Field, Invalid, Schema, display_value, parse_value, token_vault_name
@@ -52,7 +62,7 @@ from .sshkeys import (
     saved_ca,
     vm_alias,
 )
-from .store import Config, Store, write_private
+from .store import Config, Store, is_default, write_private
 
 HERE = Path(__file__).parent
 # The page URLs and their titles (the browser tab shows the title before the app has loaded).
@@ -176,13 +186,95 @@ def field_json(f: Field, config: Config | None = None) -> dict[str, Any]:
     return data
 
 
+# A switch set by hand as anything but true or false shows as a choice of three; the first, this, keeps it as written.
+AS_WRITTEN = "as-written"
+
+
 def value_json(f: Field, value: Any) -> str | bool:
+    """What a field shows for a value: a switch ticked or not (AS_WRITTEN for a switch set by hand as something
+    else), the text of any other field."""
     if f.kind == "bool":
-        return bool(value)
+        return value if isinstance(value, bool) else AS_WRITTEN
     if f.kind == "secret":
         return ""  # a secret is never sent back
     shown = display_value(f, value)
     return "" if shown is None else str(shown)
+
+
+def written_text(value: Any) -> str:
+    """A value set by hand as the page names it: text as it is, anything else as YAML's flow form writes it."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, default=str)
+
+
+def shows_exactly(f: Field, value: Any) -> bool:
+    """Whether a field shows value as it is: what it shows reads back as the same value, of the same type."""
+    try:
+        return is_default(parse_value(f, display_value(f, value)), value) and not templated(value)
+    except (Invalid, TypeError, ValueError, AttributeError):
+        return False
+
+
+KEPT_NOTE = "kept as written until you change it."
+
+
+def value_note(f: Field, value: Any, reading: str = "") -> dict[str, str] | None:
+    """The note of a field whose value was set by hand as something it can't show as it is, which the page keeps
+    as written while it isn't changed: a switch as a choice of three (with how the playbooks read it, reading), a
+    drop-down with the value as an extra choice, any other field with the value as written."""
+    if f.kind == "secret" or (f.kind == "bool" and isinstance(value, bool)):
+        return None
+    if f.kind == "bool":
+        return {"kind": "switch", "written": written_text(value), "reading": reading,
+                "message": f"Set by hand in the inventory as {written_text(value)} ({reading}): {KEPT_NOTE} "
+                           "On or Off writes true or false."}
+    if f.kind == "choice" or (f.kind == "list" and f.choices is not None):
+        listed = (value in (f.choices or ()) if isinstance(value, str) and f.kind == "choice"
+                  else isinstance(value, list) and all(isinstance(v, str) and v in (f.choices or ()) for v in value))
+        if listed and not templated(value):
+            return None
+        what = "a template, which the playbooks fill in" if templated(value) else "a value this list doesn't offer"
+        return {"kind": "choice", "written": str(value_json(f, value)),
+                "message": f"Set by hand in the inventory as {what}: {KEPT_NOTE}"}
+    if shows_exactly(f, value):
+        return None
+    what = ("a template, which the playbooks fill in" if templated(value)
+            else "something this field doesn't take as it is")
+    return {"kind": "text", "message": f"Set by hand in the inventory as {what}: {KEPT_NOTE}"}
+
+
+def form_text(value: Any, single_line: bool) -> str:
+    """A form value as compared with what the page showed: line endings as the browser may send them don't count,
+    and a one-line input can't hold a line break at all."""
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("\n", "") if single_line else text
+
+
+class Changed(Invalid):
+    """A switch posted as kept as written whose stored value is now something else (the inventory changed since
+    the page was loaded)."""
+
+
+def unchanged(f: Field, stored: Any, raw: Any, single_line: bool | None = None) -> bool:
+    """Whether a form value is what the page showed for the stored value (absent counts as unchanged, except for
+    a tick box, which the browser leaves out when it isn't ticked): then the stored value is kept as it was. A
+    required field left empty is never unchanged, so it is checked."""
+    shown = value_json(f, stored)
+    if f.kind == "bool":
+        if shown != AS_WRITTEN:
+            if raw == AS_WRITTEN:
+                raise Changed(f"{f.label} was changed in the inventory since the page was loaded: reload the page.")
+            return False  # a tick box: read as ticked or not (the same value as stored if left alone)
+        return raw is None or raw == AS_WRITTEN
+    if f.required and stored in (None, "", []):
+        return False
+    if raw is None:
+        return True
+    if f.kind == "list" and f.choices is not None:  # ticked in the page's order, which may not be the stored one
+        return sorted(form_text(raw, False).split("\n")) == sorted(str(shown).split("\n"))
+    one_line = f.kind not in ("list", "multiline") if single_line is None else single_line
+    return form_text(raw, one_line) == form_text(shown, one_line)
 
 
 def create_app(settings: Settings | None = None, *, background: bool = True) -> FastAPI:
@@ -195,6 +287,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     # What an x86-64-v3 release needs of the node's CPU (roles/proxmox_vm/tasks/cpu_check.yml).
     x86_64_v3_ids = tuple(str(i) for i in schema.roles.var("os_catalog_x86_64_v3_ids"))
     x86_64_v3_flags = tuple(str(f) for f in schema.roles.var("provision_x86_64_v3_flags"))
+    # The words autoinstall_tmp_noexec may be written as (readings.WORD_SWITCHES).
+    bool_words = tuple(str(w) for w in schema.roles.var("provision_bool_words"))
     store = Store(settings, schema)
     auth = Auth(settings)
     passkeys = Passkeys(settings)
@@ -779,7 +873,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             ("Each Proxmox node's SSH address and trusted host key", nodes_ready(config), "/ssh"),
             ("Admin password, gateway and SSH keys for the servers",
              bool(config.secret_is_set("vault_admin_password") and gateway_set(config)
-                  and (v.get("github_user") or v.get("admin_extra_ssh_keys") or config.authorize_ui_key)),
+                  and (v.get("github_user") or v.get("admin_extra_ssh_keys") or ui_switch(config.authorize_ui_key))),
              "/defaults"),
             ("At least one server", bool(config.servers), "/servers"),
         ]
@@ -799,14 +893,32 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return {f.name: config.values.get(f.name, f.default) if not f.vault else config.secrets.get(f.vault, "")
                 for f in fields}
 
+    def reading(name: str, value: Any) -> str:
+        """How the playbooks read switch name set to value (readings.switch_reading)."""
+        return switch_reading(name, value, bool_words)
+
+    def is_on(config: Config, name: str) -> bool:
+        """Whether the playbooks certainly read a switch as on (a template or a value they refuse isn't)."""
+        return certainly_on(name, setting(config, name), bool_words)
+
+    def field_note(f: Field, value: Any) -> dict[str, str] | None:
+        return value_note(f, value, READING_TEXT[reading(f.name, value)] if f.kind == "bool" else "")
+
+    def notes_json(fields: list[Field], values: dict[str, Any]) -> dict[str, dict[str, str]]:
+        """The notes of the fields whose values were set by hand as something they can't show as it is."""
+        return {f.name: note for f in fields if f.name in values and (note := field_note(f, values[f.name]))}
+
     def apply_section(section: str, form, config: Config,
                       only: tuple[str, ...] = ()) -> Problems:
-        """Parses the section's fields (or only some) from form into config; returns the errors."""
+        """Parses the section's fields (or only some) from form into config; returns the errors. A field the form
+        sends as the page showed it keeps its stored value as it was, unchecked (unchanged)."""
         errors: dict[str, str] = {}
         for f in schema.sections[section]:
             if only and f.name not in only:
                 continue
             try:
+                if not f.vault and unchanged(f, config.values.get(f.name, f.default), form.get(f.name)):
+                    continue
                 value = parse_value(f, form.get(f.name))
             except Invalid as exc:
                 errors[f.name] = exc.message
@@ -822,18 +934,30 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 elif f.required and not config.secret_is_set(f.vault):
                     errors[f.name] = f"{f.label} is required."
                 continue
-            config.values[f.name] = value
+            if value is None:  # emptied: not set (the store writes a null only if it was read as one)
+                config.values.pop(f.name, None)
+            else:
+                config.values[f.name] = value
         return Problems(errors)
 
     def section_json(section: str, config: Config) -> dict[str, Any]:
         fields = schema.sections[section]
         values = form_values(fields, config)
         data: dict[str, Any] = {"title": SECTION_TITLES[section], "fields": [field_json(f, config) for f in fields],
-                                "values": {f.name: value_json(f, values[f.name]) for f in fields}}
+                                "values": {f.name: value_json(f, values[f.name]) for f in fields},
+                                "notes": notes_json(fields, config.values)}
         if section == "proxmox":
             data.update(cluster=store.cluster(), ca=saved_ca(settings))
         elif section == "defaults":
-            data.update(ui_key=keys.public_key() or "", authorize_ui_key=config.authorize_ui_key, timezones=timezones)
+            authorize = config.authorize_ui_key
+            data.update(ui_key=keys.public_key() or "", timezones=timezones,
+                        authorize_ui_key=authorize if isinstance(authorize, bool) else AS_WRITTEN)
+            if not isinstance(authorize, bool):
+                text = written_text(authorize)
+                data["notes"]["authorize_ui_key"] = {
+                    "kind": "switch", "written": text, "reading": ui_switch_text(authorize),
+                    "message": f"Set by hand in the inventory as {text} ({ui_switch_text(authorize)}): {KEPT_NOTE} "
+                               "On or Off writes true or false."}
         return data
 
     def node_problem(name: str) -> str:
@@ -874,13 +998,12 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if problems:
             return reply(422, errors=problems.errors)
         if action == "test":
-            v = config.values
             try:
                 result = test_proxmox(
-                    str(v["pve_api_host"]), int(v.get("pve_api_port") or 8006), str(v["pve_api_user"]),
+                    str(setting(config, "pve_api_host")), api_port(config), str(setting(config, "pve_api_user")),
                     config.secrets.get("vault_pve_api_token_id", ""),
                     config.secrets.get("vault_pve_api_token_secret", ""),
-                    bool(v.get("pve_validate_certs")), settings.ca_bundle,
+                    verify_certs(config), settings.ca_bundle,
                 )
             except RemoteProblem as exc:
                 return reply(test_error=exc.message)
@@ -950,11 +1073,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return [*(setting(config, name) for name in KEY_FIELDS), config.authorize_ui_key]
 
     def key_set(config: Config, reuse: bool) -> KeySet:
-        """The keys a run would install for the admin user now. It may download them: call it in a thread."""
-        ui_key = keys.public_key() if config.authorize_ui_key else ""
+        """The keys a run would install for the admin user now. It may download them: call it in a thread. Keys set
+        by hand as a template can't be known here and are left out."""
+        ui_key = keys.public_key() if ui_switch(config.authorize_ui_key) else ""
+        extra = config.values.get("admin_extra_ssh_keys")
+        extra = [str(k) for k in extra if isinstance(k, str) and not templated(k)] if isinstance(extra, list) else []
         return authorized_keys(key_fetcher, str(config.values.get("github_user") or ""),
-                               str(setting(config, "github_keys_url")),
-                               [str(k) for k in config.values.get("admin_extra_ssh_keys") or []], ui_key, reuse)
+                               str(setting(config, "github_keys_url")), extra, ui_key, reuse)
 
     @app.post("/api/defaults")
     async def defaults(request: Request):
@@ -962,9 +1087,15 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         form = await checked_form(request)
         config = store.load()
         before = key_settings(config)
-        config.authorize_ui_key = form.get("authorize_ui_key") is not None
         preview = form.get("action") == "preview"
         problems = apply_section("defaults", form, config, KEY_FIELDS if preview else ())
+        raw = form.get("authorize_ui_key")
+        if isinstance(config.authorize_ui_key, bool) and raw == AS_WRITTEN:
+            problems.errors["authorize_ui_key"] = ("Authorizing the UI's key was changed in the inventory since the "
+                                                   "page was loaded: reload the page.")
+        elif isinstance(config.authorize_ui_key, bool) or raw not in (None, AS_WRITTEN):
+            # A tick box (absent when not ticked), or On or Off of a value set by hand.
+            config.authorize_ui_key = raw in ("on", "true", "1")
         if not preview:
             disk_encryption_problems(config, problems.errors)
             default_os_problems(config, problems.errors)
@@ -1430,6 +1561,20 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         value = config.values.get(name)
         return schema.by_name[name].default if value in (None, "") else value
 
+    def number_setting(config: Config, name: str) -> int:
+        """A number setting for the web UI's own use: the role default if it was set by hand as something the web
+        UI can't read as a number (a template)."""
+        number = readable_int(setting(config, name))
+        return int(schema.by_name[name].default) if number is None else number
+
+    def api_port(config: Config) -> int:
+        return number_setting(config, "pve_api_port")
+
+    def verify_certs(config: Config) -> bool:
+        """Whether the web UI's own API calls check the certificate: as the Proxmox modules read pve_validate_certs,
+        and checked whenever that isn't certain (a template, or a value they refuse)."""
+        return reading(MODULE_SWITCHES[0], setting(config, "pve_validate_certs")) != "off"
+
     def pve_api(config: Config) -> PveApi | None:
         """The API with the saved token, or None until the Proxmox page has the host and the token."""
         host = str(config.values.get("pve_api_host") or "")
@@ -1437,9 +1582,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         secret = config.secrets.get("vault_pve_api_token_secret", "")
         if not (host and token_id and secret):
             return None
-        return PveApi(host, int(setting(config, "pve_api_port")), str(setting(config, "pve_api_user")), token_id,
-                      secret, verify=tls_verify(bool(setting(config, "pve_validate_certs")), settings.ca_bundle),
-                      timeout=min(int(setting(config, "pve_api_timeout")), VM_API_TIMEOUT))
+        return PveApi(host, api_port(config), str(setting(config, "pve_api_user")), token_id,
+                      secret, verify=tls_verify(verify_certs(config), settings.ca_bundle),
+                      timeout=min(number_setting(config, "pve_api_timeout"), VM_API_TIMEOUT))
 
     def vm_notes(data: dict[str, Any], verified: bool) -> list[dict[str, str]]:
         """Why some data is missing, and what to do about it."""
@@ -1493,11 +1638,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def plan_settings(config: Config) -> vmplan.Settings:
         rules = [vmplan.rule_text(r) for r in config.values.get("firewall_allow") or [] if isinstance(r, dict)]
         return vmplan.Settings(
-            admin_user=str(setting(config, "admin_user")), ssh_port=int(setting(config, "ssh_port")),
+            admin_user=str(setting(config, "admin_user")), ssh_port=number_setting(config, "ssh_port"),
             github_user=str(config.values.get("github_user") or ""),
             # The form doesn't set these: the roles' defaults apply.
             ssh_keys_exclusive=bool(schema.roles.default_for("ssh_keys_exclusive", "common")),
-            ui_key_authorized=config.authorize_ui_key and bool(keys.public_key()),
+            ui_key_authorized=ui_switch(config.authorize_ui_key) and bool(keys.public_key()),
             apt_upgrade=str(schema.roles.default_for("apt_upgrade", "common")),
             ufw_default_incoming=str(schema.roles.default_for("ufw_default_incoming", "firewall")),
             ufw_rules=rules, known_hosts=str(settings.known_hosts))
@@ -1520,7 +1665,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                           "updates": {name: list(values) for name, (_, values) in vmplan.UPDATE_OPTIONS.items()},
                           "default_preset": vmplan.DEFAULT_PRESET, "tags": list(vmplan.TAGS),
                           "max_hosts": vmplan.MAX_HOSTS, "user": str(setting(config, "admin_user")),
-                          "ssh_port": int(setting(config, "ssh_port")), "busy": runner.current() is not None,
+                          "ssh_port": number_setting(config, "ssh_port"), "busy": runner.current() is not None,
                           "key": bool(keys.public_key())})
 
     HOSTKEY_ACTIONS = ("scan", "trust", "forget", "test")

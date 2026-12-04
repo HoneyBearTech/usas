@@ -479,8 +479,9 @@ class Store:
             if name in ("firewall_allow", "admin_extra_ssh_keys"):
                 continue
             # Values equal to the role default are left out, so a new release's default applies; admin_user is
-            # always written because the inventory's ansible_user refers to it.
-            if value is None or (is_default(value, f.default) and name != "admin_user"):
+            # always written because the inventory's ansible_user refers to it. A null is written only as read (a
+            # field emptied on a page isn't set at all).
+            if is_default(value, f.default) and name != "admin_user":
                 continue
             if name in TEMPLATE_FIELDS and isinstance(value, str) and re.match(f.ui_pattern or "(?!)", value):
                 all_vars[name] = value

@@ -16,7 +16,7 @@ from usas_web import keysettings, remote
 from usas_web import main as m
 from usas_web.remote import PveResult, RemoteProblem
 from usas_web.sshkeys import HostKey, KeyProblem
-from usas_web.store import dump_yaml, load_yaml, write_private
+from usas_web.store import _kind, dump_yaml, load_yaml, write_private
 
 from .conftest import (
     DEFAULTS,
@@ -700,61 +700,32 @@ def test_disk_encryption_with_the_lvm_split_layout(ui):
     assert ui.app_state.store.load().values["autoinstall_storage_layout"] == "lvm-split"
 
 
-def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
-    """Sizes edited by hand in the inventory as a mapping the role takes (sizes as text too) are shown in the field's
-    format and saved again as numbers; anything the role would refuse is shown so that an unchanged save is
-    refused on the field."""
-    configure(ui)
-    for value, shown in (({"root": "12", "home": 3}, "root 12, home 3"), ({"root": "12G"}, '{"root": "12G"}'),
-                         (["root"], '["root"]'), (12, "12")):
-        inventory = load_yaml(settings.inventory_file.read_text())
-        inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
-        write_private(settings.inventory_file, dump_yaml(inventory))
-        data = get(ui, "/api/defaults").json()
-        assert data["values"]["autoinstall_lvm_volumes"] == shown
-        r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
-        if value != {"root": "12", "home": 3}:
-            assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, shown
-            continue
-        assert r.status_code == 200, shown
-        written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
-        assert written == {"root": 12, "home": 3}
-
-
-@pytest.mark.parametrize(("value", "shown"), [({"root": "10, home 4"}, '{"root": "10, home 4"}'),
-                                              ({"root": "10", "var": " 6"}, '{"root": "10", "var": " 6"}'),
-                                              ("root 10, home 4", '"root 10, home 4"'),
-                                              ({"root": "1\n0"}, '{"root": "1\\n0"}'), ({"": ""}, '{"": ""}')])
-def test_lvm_split_sizes_the_role_refuses_dont_turn_into_others_on_save(ui, settings, value, shown):
-    """A stored value the role refuses whose field text would read as other, valid volumes (a size holding more
-    sizes, a size with a space, text in the field's own syntax rather than a mapping) is shown as written, so an
-    unchanged save is refused on the field instead of writing new volumes."""
+@pytest.mark.parametrize("value", [{"root": "12", "home": 3}, {"root": "12G"}, ["root"], 12, {"root": "10, home 4"},
+                                   {"root": "10", "var": " 6"}, "root 10, home 4", {"root": "1\n0"}, {"": ""}, "", "  ",
+                                   None, {}, [], False])
+def test_lvm_split_sizes_set_by_hand_are_kept_as_written(ui, settings, value):
+    """Sizes set by hand in the inventory as anything but what the field writes (sizes as text, or a value the role
+    refuses) are shown as written, with a note, and a save that doesn't change the field keeps them as they were,
+    also as the browser's one-line input sends them: the role refuses a bad value before any VM is created. Changed
+    on the page, the field is checked like any typed value, and empty means the role's defaults."""
     configure(ui)
     inventory = load_yaml(settings.inventory_file.read_text())
     inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
     write_private(settings.inventory_file, dump_yaml(inventory))
-    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
-    # As shown (on one line, not blank), and as the browser's one-line input sends it (line breaks removed).
-    assert "\n" not in shown and "\r" not in shown and shown.strip()
+    data = get(ui, "/api/defaults").json()
+    shown = data["values"]["autoinstall_lvm_volumes"]
+    assert data["notes"]["autoinstall_lvm_volumes"]["kind"] == "text"
     for sent in (shown, shown.replace("\r", "").replace("\n", "")):
         r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": sent})
-        assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, sent
-        assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == value
-
-
-@pytest.mark.parametrize(("value", "shown"), [("", '""'), ("  ", '"  "'), (None, "null"), ({}, "{}"), ([], "[]"),
-                                              (False, "false")])
-def test_lvm_split_volumes_set_empty_by_hand_are_refused(ui, settings, value, shown):
-    """Only volume sizes not set at all are the role's defaults: an empty or other value the role would refuse,
-    set by hand, is shown as written and refused on save, on the field, never saved as the defaults."""
-    configure(ui)
-    inventory = load_yaml(settings.inventory_file.read_text())
-    inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
-    write_private(settings.inventory_file, dump_yaml(inventory))
-    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
-    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+        assert r.status_code == 200, (sent, r.json())
+        written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
+        assert written == value and isinstance(written, type(value)) and _kind(written) == _kind(value)
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 4"})
     assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
-    # Cleared on the page, the field takes the role's defaults.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 13, home 3"}
+                ).status_code == 200
+    assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == {
+        "root": 13, "home": 3}
     assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": ""}).status_code == 200
     assert "autoinstall_lvm_volumes" not in load_yaml(settings.inventory_file.read_text())["all"]["vars"]
 
@@ -970,7 +941,7 @@ def test_x86_64_v3_releases_need_the_node_s_cpu(ui, monkeypatch):
     assert r.status_code == 200  # web-00 has its own OS
     r = post(ui, "/servers", row)  # and now the default one
     assert r.status_code == 422 and r.json()["errors"]["servers-0-vm_os"].startswith("CentOS Stream 10 needs")
-    assert post(ui, "/defaults", {**DEFAULTS, "vm_install_method": "cloud_image"}).status_code == 200
+    assert post(ui, "/defaults", {**DEFAULTS, "vm_os": "", "vm_install_method": "cloud_image"}).status_code == 200
     assert post(ui, "/servers", row).status_code == 200
     r = post(ui, "/defaults", {**DEFAULTS, "vm_os": "centos-stream-10", "vm_install_method": "cloud_image"})
     assert r.status_code == 422
