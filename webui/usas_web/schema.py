@@ -9,6 +9,7 @@ token name); the UI checks them so that only plain values reach the inventory.
 """
 
 import datetime
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +59,10 @@ NOT_FORM_FORMATS = frozenset({
     "vm_os_image_sha256_pattern",
     # firewalld's zone on the RHEL family: fixed, not a setting.
     "firewall_os_zone",
+    # The words autoinstall_tmp_noexec may be written as: the form's switch writes only true or false.
+    "provision_bool_words",
+    # What the lvm-split layout's volumes leave for the boot partitions: the role checks the sum against the disk.
+    "provision_lvm_reserved_gb",
     # What an x86-64-v3 release needs of the CPU (roles/proxmox_vm/tasks/cpu_check.yml): checked against the node.
     "os_catalog_x86_64_v3_ids", "provision_x86_64_v2_cpu_types", "provision_x86_64_v3_flags", "provision_cpuinfo_file",
     # The inventory's server groups (servers, and ubuntu_servers before 0.7.0), for build-installer's plan.
@@ -106,6 +111,10 @@ DISK_FORMATS = ("data_disks_keys", "data_disks_fs", "data_disks_size_pattern", "
                 "data_disks_storage_pattern", "data_disks_mount_pattern", "data_disks_mount_reserved", "data_disks_max")
 # The size the role takes at most, checked inline in roles/data_disks/tasks/check.yml.
 DISK_SIZE_MAX = 65536
+# The lvm-split layout's volumes and sizes (roles/proxmox_vm/vars/main.yml), for the volume sizes field.
+LVM_FORMATS = ("provision_lvm_volumes", "provision_lvm_size_pattern", "provision_lvm_root_min_gb")
+# The fields whose ui_pattern names a format parsed by parse_value (with the role's formats) rather than a pattern.
+PARSED_FORMATS = ("ufw_rule", "network_cards", "data_disks", "lvm_volumes")
 
 # Formats the roles check inline in their assert tasks rather than in vars/main.yml (kept in step with
 # roles/*/tasks/main.yml; tests/test_schema.py reads those tasks to check).
@@ -306,8 +315,12 @@ SECTIONS: dict[str, tuple[Spec, ...]] = {
         S("net6_prefix", "IPv6 prefix length", "int", "proxmox_vm", pattern_var="provision_ipv6_prefix_pattern",
           minimum=IPV6_PREFIX_RANGE[0], maximum=IPV6_PREFIX_RANGE[1]),
         S("net6_gateway", "IPv6 gateway", "text", "proxmox_vm", pattern_var="provision_ipv6_pattern"),
-        S("autoinstall_storage_layout", "Disk layout", "choice", "proxmox_vm", ui_choices=("lvm", "direct", "zfs"),
+        S("autoinstall_storage_layout", "Disk layout", "choice", "proxmox_vm",
+          choices_var="provision_storage_layouts",
           help="For the Ubuntu installer; cloud images come with their own layout."),
+        S("autoinstall_lvm_volumes", "Volume sizes (lvm-split)", "text", "proxmox_vm", ui_pattern="lvm_volumes",
+          help="Comma-separated, each a folder and its size in GB, like root 20, var 10, swap 2."),
+        S("autoinstall_tmp_noexec", "No programs run from /tmp (lvm-split)", "bool", "proxmox_vm"),
         S("vm_secure_boot", "Secure Boot keys", "bool", "proxmox_vm", advanced=True),
         S("vm_disk_encryption", "Encrypt the root disk", "bool", "proxmox_vm",
           help="Only for VMs created from now on; existing VMs are left as they are."),
@@ -547,10 +560,10 @@ class Schema:
         else:
             choices = spec.ui_choices
         for p in patterns:
-            if p not in ("ufw_rule", "network_cards", "data_disks"):
+            if p not in PARSED_FORMATS:
                 re.compile(p)
-        names = {"network_cards": NIC_FORMATS, "data_disks": DISK_FORMATS, "ufw_rule": UFW_FORMATS}.get(
-            spec.ui_pattern or "", ())
+        names = {"network_cards": NIC_FORMATS, "data_disks": DISK_FORMATS, "ufw_rule": UFW_FORMATS,
+                 "lvm_volumes": LVM_FORMATS}.get(spec.ui_pattern or "", ())
         formats = {name: self.roles.var(name) for name in names}
         return Field(spec=spec, default=default, help=help_text, pattern=pattern, choices=choices, patterns=patterns,
                      formats=formats, choice_labels=labels)
@@ -570,6 +583,8 @@ class Schema:
                 used.update(DISK_FORMATS)
             if s.ui_pattern == "ufw_rule":
                 used.update(UFW_FORMATS)
+            if s.ui_pattern == "lvm_volumes":
+                used.update(LVM_FORMATS)
         return used
 
 
@@ -590,7 +605,7 @@ class Invalid(Problem, ValueError):
 
 def _check(patterns: tuple[str, ...], value: str, what: str) -> None:
     for pattern in patterns:
-        if pattern in ("ufw_rule", "network_cards", "data_disks"):
+        if pattern in PARSED_FORMATS:
             pass  # parsed with the role's formats by parse_value
         elif not re.match(pattern, value):
             raise Invalid(f"{what} isn't in the accepted format.")
@@ -723,6 +738,58 @@ def format_disk(disk: dict[str, Any]) -> str:
     return " ".join(words)
 
 
+def parse_lvm_volumes(text: str, formats: dict[str, Any]) -> dict[str, int]:
+    """'root 10, var 6, swap 2' -> an autoinstall_lvm_volumes mapping, in the role's order, each name and size checked
+    against the proxmox_vm role's own formats."""
+    names = list(formats["provision_lvm_volumes"])
+    volumes: dict[str, int] = {}
+    for item in split_list(text):
+        words = item.split()
+        if len(words) != 2:
+            raise Invalid(f"'{item}': write a folder and its size in GB, like var 6.")
+        name, size = words
+        if name not in names:
+            raise Invalid(f"'{item}': the folders are {', '.join(names)}.")
+        if name in volumes:
+            raise Invalid(f"'{item}': give {name} once.")
+        if not re.match(formats["provision_lvm_size_pattern"], size):
+            raise Invalid(f"'{item}': the size is a whole number of GB, at least 1.")
+        volumes[name] = int(size)
+    if "root" not in volumes:
+        raise Invalid("Give root (/) a size, like root 10.")
+    if volumes["root"] < formats["provision_lvm_root_min_gb"]:
+        raise Invalid(f"root needs at least {formats['provision_lvm_root_min_gb']} GB.")
+    return {name: volumes[name] for name in names if name in volumes}
+
+
+def lvm_volumes_valid(volumes: Any, formats: dict[str, Any]) -> bool:
+    """Whether roles/proxmox_vm/tasks/main.yml's check takes autoinstall_lvm_volumes as it is: a mapping of known
+    folders, root among them, each size a number or text matching the role's pattern, root at least its minimum."""
+    if not isinstance(volumes, dict) or "root" not in volumes:
+        return False
+    for name, size in volumes.items():
+        if name not in formats["provision_lvm_volumes"] or isinstance(size, bool) or not isinstance(size, int | str):
+            return False
+        if not re.match(formats["provision_lvm_size_pattern"], str(size)):
+            return False
+    return int(volumes["root"]) >= formats["provision_lvm_root_min_gb"]
+
+
+def format_lvm_volumes(volumes: Any, formats: dict[str, Any]) -> str:
+    """The volume sizes as the field shows them: as "name size, ..." text only for a mapping the role takes whose
+    text reads back as the same folders and sizes; any other stored value as written in JSON (YAML's flow form),
+    which the field refuses, so an unchanged save never turns what the role would refuse into something else (the
+    browser's one-line input drops line breaks, and an empty field means the defaults)."""
+    if lvm_volumes_valid(volumes, formats):
+        text = ", ".join(f"{name} {size}" for name, size in volumes.items())
+        try:
+            if parse_lvm_volumes(text, formats) == {name: int(size) for name, size in volumes.items()}:
+                return text
+        except Invalid:
+            pass
+    return json.dumps(volumes, default=str)
+
+
 def format_ufw_rule(rule: dict[str, Any]) -> str:
     text = f"{rule.get('port')}/{rule.get('proto', 'tcp')}"
     if rule.get("from") and rule.get("from") != "any":
@@ -788,6 +855,8 @@ def parse_value(f: Field, raw: Any) -> Any:
         if (f.minimum is not None and number < f.minimum) or (f.maximum is not None and number > f.maximum):
             raise Invalid(f"{f.label} must be between {f.minimum} and {f.maximum}.")
         return number
+    if f.pattern == "lvm_volumes":
+        return parse_lvm_volumes(text, f.formats)
     if f.kind == "choice":
         if text not in (f.choices or ()):
             raise Invalid(f"{f.label} must be one of: {', '.join(f.choices or ())}.")
@@ -799,6 +868,8 @@ def parse_value(f: Field, raw: Any) -> Any:
 
 def display_value(f: Field, value: Any) -> Any:
     """The value as the form shows it."""
+    if f.pattern == "lvm_volumes":
+        return format_lvm_volumes(value, f.formats)
     if value is None:
         return ""
     if isinstance(value, str):  # as submitted

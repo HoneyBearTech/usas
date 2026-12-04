@@ -75,6 +75,10 @@ all:
           # encryption"); the Vault passphrase stays the recovery key.
           # vm_disk_encryption: true
           # vm_disk_passphrase: "{{ vault_disk_passphrase }}"
+          # Separate volumes for /, /var, /var/log, /var/log/audit, /tmp, /home and swap (sizes in GB; together at
+          # most vm_disk_gb minus 4, the rest stays free in the volume group; docs/interfaces.md, "Disk layouts").
+          # autoinstall_storage_layout: lvm-split
+          # autoinstall_lvm_volumes: {root: 15, var: 20, var_log: 4, var_log_audit: 2, tmp: 4, home: 4, swap: 4}
           # A static IPv6 address too (the prefix length is net6_prefix, 64 by default).
           # net6_mode: static
           # net6_address: "2001:db8:10::62"

@@ -311,7 +311,8 @@ export function Defaults() {
     { legend: "Admin user", test: named("admin_user", "admin_password", "timezone") },
     { legend: "Network", test: named("net_gateway", "net_prefix", "net_dns", "net_search", "net6_mode", "net6_prefix",
                                      "net6_gateway") },
-    { legend: "Installation", test: named("autoinstall_storage_layout", "vm_secure_boot") },
+    { legend: "Installation", test: named("autoinstall_storage_layout", "autoinstall_lvm_volumes", "autoinstall_tmp_noexec",
+                                          "vm_secure_boot") },
     { legend: "Disk encryption (off by default)", test: named("vm_disk_encryption", "vm_disk_passphrase") },
   ]);
   const render = (f: FieldMeta) => (

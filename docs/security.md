@@ -111,6 +111,11 @@ defaults and the advice in the README's "Running it securely" section and in [we
   as it is, and one is the disk's own only when blkid reports exactly its file system type and label (blkid's
   output is read one field per newline, so no character in a label can make up another field). Adding the disks needs no new privilege (`VM.Config.Disk` and `Datastore.AllocateSpace` are already
   in the role), and `vm_spread_group` is checked from the VM list the token already reads.
+- The `lvm-split` layout's volumes (`autoinstall_lvm_volumes`) are checked before a VM is created: only the
+  known volume names, each size a whole number of GB matched by a `\Z`-anchored pattern, and the sum against
+  `vm_disk_gb`. The installer's storage description is built from the role's own table of folders and mount
+  options, never from the inventory's text, so no value can add a storage action, a mount option or a folder
+  (fuzzed in `tests/fuzz/fuzz_user_data.py`). The data disks' `mount` can't be /var/log/audit either.
 - A Kubernetes node's firewall rules (`kubernetes_node`) open k3s' ports to each other member's own address, never
   to the LAN's network: a neighbour inside the cluster's subnet that isn't a member can't reach etcd, the kubelet or
   the pod network. The only network allowed is k3s' own pod network (`10.42.0.0/16`), to the kubelet's port and, on
@@ -270,8 +275,10 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   checked on the server.
 - The API token, the admin password and the other secrets (the mail relay password, the webhook URL and the
   disk passphrase) are stored only in the Ansible Vault file; once saved they are never sent back to the
-  browser; run logs mask them. The Defaults page refuses disk encryption without Secure Boot, the `lvm`
-  layout and a passphrase that matches the role's pattern, as the role would. The SSH private key never leaves the data volume.
+  browser; run logs mask them. The Defaults page refuses disk encryption without Secure Boot, the `lvm` or
+  `lvm-split` layout and a passphrase that matches the role's pattern, as the role would, and `lvm-split` volume
+  sizes in a format the role refuses (the playbooks refuse sizes that don't fit a server's disk before the VM is
+  created). The SSH private key never leaves the data volume.
 - Every value the UI writes into the inventory is validated against the roles' own allowlist patterns (or
   a stricter format of the UI's) and tagged `!unsafe`, so no value can become an Ansible template (text that
   would load as a number, boolean or null, which can't hold a template, is written as a plain quoted string, so
@@ -474,6 +481,21 @@ removes its files; settings already loaded in the kernel stay until the next reb
   write or check them hide their values from the output. Addresses, the relay's host and user, and the URL are
   checked against `\Z`-anchored allowlist patterns (no spaces, quotes, line breaks, `%`, `<` or `>`), so a
   value can't add settings to apt, msmtp or Fail2Ban, or arguments to the webhook's `curl` command.
+- **Separate volumes** (`autoinstall_storage_layout: lvm-split`, the Ubuntu installer only, new VMs only):
+  /var, /var/log, /var/log/audit, /tmp, /home and swap each get their own LVM volume
+  ([interfaces.md](interfaces.md#disk-layouts)), in the spirit of the partitioning the CIS benchmarks
+  recommend ("CIS-style"). It is not a CIS conformance claim: the project isn't benchmarked against CIS, and
+  the rest of a benchmark (its many other settings) isn't applied. What it does: a full /var/log,
+  /var/log/audit, /tmp or /home no longer fills /, so logging, an upload or a user's files can't stop the
+  system from writing what it needs; the audit log has its own space (with `hardening_auditd_enabled`); and
+  `nodev,nosuid` on /var, /home and /tmp, and `noexec` on /tmp, /var/log and /var/log/audit, mean device
+  files and setuid programs there aren't honoured, and programs can't be run straight from /tmp or the logs.
+  `noexec` isn't a hard barrier: a script can still be run through its interpreter (`sh /tmp/x`), so it
+  stops careless or automated misuse rather than a determined attacker. Some installers unpack programs to
+  /tmp and run them from there, which `noexec` breaks: set `autoinstall_tmp_noexec: false` for those
+  servers. Off by default because the volumes' sizes need choosing for the server's workload, and a volume
+  that's too small fills up sooner than one shared root would; the free space left in the volume group is
+  there to grow one (`lvextend --resizefs`).
 
 ## Secure Boot and disk encryption
 
@@ -487,8 +509,10 @@ Secure Boot on for one is a Proxmox setting (a new EFI disk with pre-enrolled ke
 `vm_secure_boot: false` if it must run an unsigned kernel or out-of-tree modules.
 
 **Disk encryption** (`vm_disk_encryption: true`, off by default) installs the root file system on LUKS2:
-the installer's `lvm` layout with a passphrase puts the volume group on an encrypted partition (`/boot`
-and the EFI system partition stay unencrypted, as Ubuntu does). The VM gets a virtual TPM 2.0 (Proxmox
+the installer's `lvm` layout with a passphrase, or the `lvm-split` layout's own LUKS2 step with the
+passphrase as its key, puts the volume group on an encrypted partition (`/boot` and the EFI system partition
+stay unencrypted, as Ubuntu does). With `lvm-split`, every volume, swap included, is in that encrypted
+group. The VM gets a virtual TPM 2.0 (Proxmox
 `tpmstate0`). Enrolling the TPM happens in two steps, both during provisioning:
 
 1. At the end of the install, the TPM is reachable from the installer, which runs `systemd-cryptenroll
@@ -688,7 +712,8 @@ string, so the UI shell-quotes each word of them (`shlex.join`), and the node's 
   Argo CD made stay in the cluster when their option is turned off.
 - **The servers' applications and wider hardening.** The baseline covers access (SSH, firewall, brute
   force) and updates. It isn't a CIS or STIG benchmark, and it doesn't configure anything your applications
-  need. Disk encryption, auditd, AppArmor reporting and kernel parameters are opt-in (above).
+  need. Disk encryption, separate volumes (`lvm-split`), auditd, AppArmor reporting and kernel parameters are
+  opt-in (above).
 - **Between install and baseline.** A freshly installed server has key-only SSH but no firewall or
   Fail2Ban until the baseline has run; `make site` runs it straight away.
 - **Upstream components.** Vulnerabilities in Ubuntu, Proxmox VE, OpenSSH, Ansible or its collections

@@ -933,8 +933,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         needs = []
         if not setting(config, "vm_secure_boot"):
             needs.append("Secure Boot keys (under Installation, More settings)")
-        if setting(config, "autoinstall_storage_layout") != "lvm":
-            needs.append("the lvm disk layout")
+        if setting(config, "autoinstall_storage_layout") not in ("lvm", "lvm-split"):
+            needs.append("the lvm or lvm-split disk layout")
         if needs:
             errors["vm_disk_encryption"] = "Encrypting the root disk needs " + " and ".join(needs) + "."
         if not config.secret_is_set("vault_disk_passphrase") and passphrase not in errors:

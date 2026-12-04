@@ -184,9 +184,17 @@ The overview lists the steps and whether each is done.
    **Install method** (`vm_install_method`: **Ubuntu installer (autoinstall)**, the default, which takes only
    Ubuntu, or **Cloud image**, the vendor's image for any release, imported as the VM's disk), the
    gateway (needed for servers with a static address), prefix length, DNS servers and search domains, the
-   installer's disk layout (the Ubuntu installer's; cloud images come with their own), and **disk encryption** (`vm_disk_encryption`, off by default) with its
-   passphrase. Encryption needs **Secure Boot keys** (under Installation, More settings) and the `lvm`
-   layout, and the Ubuntu installer as every server's install method (a cloud image comes unencrypted); the
+   installer's disk layout (the Ubuntu installer's; cloud images come with their own: `lvm`, `direct`,
+   `zfs`, or `lvm-split` with separate volumes for /var, /var/log, /var/log/audit, /tmp, /home and swap), the
+   **Volume sizes (lvm-split)** in whole GB, typed like `root 10, var 6, var_log 3, var_log_audit 1, tmp 2,
+   home 2, swap 2` (`root` is required; a folder left out lives in the nearest folder above it that has a
+   volume, / at the latest; empty takes the role's defaults), and **No programs run from /tmp (lvm-split)** (on
+   by default; see [interfaces.md](interfaces.md#disk-layouts)). The page checks the sizes' format as the role
+   does (known folders, whole GB, `root` given and at least 5 GB); whether they fit a server's disk is checked by
+   the playbooks, which refuse sizes that don't before the VM is created. Then **disk encryption**
+   (`vm_disk_encryption`, off by default) with its
+   passphrase. Encryption needs **Secure Boot keys** (under Installation, More settings) and the `lvm` or
+   `lvm-split` layout, and the Ubuntu installer as every server's install method (a cloud image comes unencrypted); the
    page refuses to save it without them or without a passphrase. The passphrase goes to the
    Vault as `vault_disk_passphrase`, is never shown again (keep a copy: it is the recovery key at the VM's
    console), and applies to VMs created after it is saved; see

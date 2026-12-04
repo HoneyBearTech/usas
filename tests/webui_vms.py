@@ -50,7 +50,7 @@ def set_up(ui: UI) -> None:
                 "admin_extra_ssh_keys": "", "authorize_ui_key": "on", "admin_user": "sysadmin",
                 "admin_password": ADMIN_PASSWORD, "timezone": "Etc/UTC", "net_gateway": "10.10.10.1",
                 "net_prefix": "24", "net_dns": "10.10.10.1", "net_search": "example.lan",
-                "autoinstall_storage_layout": "lvm"}
+                "autoinstall_storage_layout": "lvm", "autoinstall_tmp_noexec": "on"}
     check(ui.post("/defaults", {"action": "save", **defaults})[0] == 200, "the defaults are saved")
     hardening = {"ssh_port": "22", "ssh_permit_root_login": "no", "fail2ban_sshd_mode": "normal",
                  "fail2ban_maxretry": "5", "fail2ban_findtime": "10m", "fail2ban_bantime": "1h",

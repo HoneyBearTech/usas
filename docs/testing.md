@@ -23,7 +23,7 @@ on the new release change nothing, going back is refused; at least 80% task cove
 | OS catalog tool and pins | `tools/update_os_catalog.py` and `tools/update_k3s_catalog.py` offline, against made-up vendor indexes signed with a throwaway key: the newest build is chosen, signatures by other keys, changed checksum files and missing signatures are refused, unsafe values are refused, the catalog file reads back the same; at least 80% statement coverage. The same run checks that `requirements.yml` pins every collection to one exact `1.2.3` version (no range, missing version or duplicate) and that `scripts/tested-versions.sh` fails when an installed collection differs from its pin | `make catalog-test` (needs `gpg`) | every pull request and push to `main`, in "Lint + syntax check" (required) |
 | OS catalog check | every image the catalog pins, against the real vendors: the signature on the checksum file (pinned keys), the checksum, and that the image can still be downloaded; newer builds are listed | `make catalog-check` | pull requests that change the catalog, the script or its keys; weekly, opening or updating an issue when a pin fails or a newer build is out (and closing it when the catalog checks out again) |
 | k3s catalog check | every pin in the k3s catalog, against GitHub, GHCR and `get.helm.sh`: each binary's SHA-256 against k3s' own `sha256sum-<arch>.txt`, that it can still be downloaded, each image's digest against what GHCR serves for its tag, Helm's archives and Argo CD's chart against their signed checksum and provenance files (`gpgv`); newer k3s patch releases, kube-vip images, Helm and chart releases are listed | `make k3s-catalog-check` | with the OS catalog check, in the same workflow and issue |
-| Real installer ISO | the real Ubuntu 26.04 live-server ISO the OS catalog pins, checked against the catalog's checksum and again against Ubuntu's real signature on `SHA256SUMS` with the shipped key (as for an unpinned point release), and its remastering; then an install from it in QEMU with Secure Boot and a TPM 2.0, with an encrypted disk, and boots of the result | `tests/real-iso.sh` (set `USAS_ISO_CACHE` to a folder holding the ISO to skip the download, and `USAS_LOG_DIR` to keep each play's log; a failed play shows its failed tasks), then `tests/secure-boot-install.sh` (Linux with KVM) | weekly, and on pull requests that change the installer roles, the OS catalog or the installer's configuration; CI caches the ISO by its SHA-256 and keeps the logs of a failed run for 7 days |
+| Real installer ISO | the real Ubuntu 26.04 live-server ISO the OS catalog pins, checked against the catalog's checksum and again against Ubuntu's real signature on `SHA256SUMS` with the shipped key (as for an unpinned point release), and its remastering; then three installs from it in QEMU with Secure Boot and a TPM 2.0 (an encrypted disk with the `lvm` layout, then the `lvm-split` layout encrypted and unencrypted), and boots of the results | `tests/real-iso.sh` (set `USAS_ISO_CACHE` to a folder holding the ISO to skip the download, and `USAS_LOG_DIR` to keep each play's log; a failed play shows its failed tasks), then `tests/secure-boot-install.sh` (Linux with KVM) | weekly, and on pull requests that change the installer roles, the OS catalog or the installer's configuration; CI caches the ISO by its SHA-256 and keeps the logs of a failed run for 7 days |
 | Real cloud images | every cloud image the OS catalog pins, downloaded and checked against the catalog's checksum, then booted in QEMU with KVM, OVMF with Secure Boot and the proxmox_vm role's own cloud-init seed; then the baseline, twice, `tests/verify-baseline.yml`, and again on port 2222, with SELinux enforcing on the RHEL family | `tests/cloud-image-boot.sh <id>` (Linux with KVM; set `USAS_IMAGE_CACHE` to a folder that keeps the images) | weekly, by hand, and on pull requests that change the catalog, the seed templates or the test; one job per release; CI caches each image by its checksum and keeps the serial console and the playbook logs of a failed job for 14 days |
 | Real run | a disposable VM on a real Proxmox VE node | `make provision`, `make baseline` with `LIMIT=` | no, by hand (see the test policy), and before every release with the [pre-release checklist](release-checklist.md) |
 
@@ -148,6 +148,16 @@ run; your own `~/.ssh` is never touched. The steps:
    enrollment script itself then runs in a container with stubbed `blkid`, `systemd-cryptenroll` and
    `dracut`: it must add `tpm2-device=auto` to the root disk's crypttab line only, write the dracut drop-in,
    and change nothing on a second run.
+   **The lvm-split layout**: an unknown layout name, and volume sizes without `root`, with an unknown name, a
+   size of 0, 1.5, `10G` or text, a root under 5 GB, or a value that isn't a mapping, must stop the run before
+   anything is created, as must sizes that don't fit `vm_disk_gb` (the message gives the sum) and lvm-split
+   encryption without Secure Boot. Then `srv-split` (the default volumes), `srv-split-luks` (encrypted, its own
+   sizes, one written as text, and /tmp without `noexec`, with the first-boot enrollment and the removal of the
+   installer's copy checked as for `srv-luks`) and `srv-split-root` (`{root: 20}` on a 24 GB disk, the
+   smallest that fits) are provisioned, a rerun changes nothing, and `tests/verify-disk-layout.yml` checks the
+   storage description each installer got: the boot partitions, the LUKS step only where encrypted, each
+   volume's name and size, the mount options, no swap file, and the late commands that set /tmp's and
+   /var/log/audit's permissions.
 4. **A node user other than root**: `prepare-node.yml` must refuse `root` and a storage that doesn't allow
    ISO images, then create `usas-build` (twice: the second run changes nothing). As that user,
    **build-installer** (a rebuild, then a run that changes nothing, then the NFS storage) and
@@ -424,7 +434,8 @@ What the containers can't show, `tests/secure-boot-install.sh` checks in a real 
 KVM, after `tests/real-iso.sh` has remastered the real ISO (`.github/workflows/installer-iso.yml`). The VM is
 set up as Proxmox sets up the role's VMs: q35, OVMF with Secure Boot and Microsoft's keys enrolled, a
 TPM 2.0 (swtpm), a VirtIO SCSI disk and the two CD-ROMs, with the seed rendered from the role's own
-template for an encrypted disk. It installs unattended, then:
+template. It installs three times, each on a fresh disk, TPM and EFI variables, and prints how long each
+install took. The first install, an encrypted disk with the `lvm` layout, installs unattended, then:
 
 - the installed system reports Secure Boot enabled (the shim, GRUB and kernel from the remastered ISO, and
   then the installed ones, were verified by the firmware);
@@ -441,8 +452,21 @@ template for an encrypted disk. It installs unattended, then:
   wrong passphrases, each of which must bring the prompt back, then the right one), comes up, and
   enrolling the TPM again brings back unattended boots.
 
+The second install is the `lvm-split` layout, encrypted, with the role's default volumes; it gets the same
+checks as the first (first boot, `first_boot.yml`, the passphrase on no file, recovery), and the third is
+`lvm-split` unencrypted. On both, the test checks the volumes: each one's size, that it is mounted where it
+belongs as ext4 with its mount options (and without the ones it shouldn't have), swap in use on the swap
+volume and no swap file, /boot and the EFI system partition on their own partitions, the volume group's
+size (the disk less the EFI system partition and /boot as the seed sizes them, less at most 64 MiB for the
+partition table and the LUKS and LVM headers) and free space (its size less the volumes'), the physical volume
+on LUKS or on the partition, /tmp `1777` and
+/var/log/audit `700` (both `root`), and /var, /var/log and /home with the same permissions as on the `lvm`
+install. `USAS_SB_CASES` picks the installs (`lvm lvm-split-luks lvm-split`) and `UBUNTU_CODENAME` the
+release the ISO is (`resolute`).
+
 The VM's serial logs, screen dumps and the LUKS header dump are kept as a workflow artifact when it fails.
-It needs about 3 GB for the ISO and up to 8 GB for the VM's disk, and takes 20 to 30 minutes.
+It needs about 3 GB for the ISO and up to 8 GB for the VM's disk (one install at a time), and takes 20 to
+30 minutes for each install.
 
 ## Real cloud images in a VM
 
@@ -517,7 +541,7 @@ filters and tests, and checks a property for every input the role would accept:
 
 | Target | What it renders | Property |
 | --- | --- | --- |
-| `fuzz_user_data.py` | `roles/proxmox_vm/templates/user-data.j2` and `meta-data.j2`, and a cloud image's `cloud-user-data.j2` and `network-config.j2` | the YAML parses and every field holds exactly the given value; the two root shell commands split into exactly the expected words; exactly one IPv4 default route, and IPv6 only on `net0` and as `net6_mode` says (`accept-ra` only with `auto`, the address and the `::/0` route only with `static`), with every accepted IPv6 value and DNS server a real address; each OS family's `network-config` as that family needs it, and on the RHEL family one first-boot command, the same for every input and run last (so its exit status is runcmd's), that sets the cards without IPv6 to link-local and turns IPv4 off on exactly the extra cards with `mode: none` (their MAC addresses after the word `no-ipv4`); with disk encryption, the passphrase is exactly the layout's password and the key file's content and nowhere else, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII characters without braces |
+| `fuzz_user_data.py` | `roles/proxmox_vm/templates/user-data.j2` and `meta-data.j2`, and a cloud image's `cloud-user-data.j2` and `network-config.j2` | the YAML parses and every field holds exactly the given value; the two root shell commands split into exactly the expected words; exactly one IPv4 default route, and IPv6 only on `net0` and as `net6_mode` says (`accept-ra` only with `auto`, the address and the `::/0` route only with `static`), with every accepted IPv6 value and DNS server a real address; each OS family's `network-config` as that family needs it, and on the RHEL family one first-boot command, the same for every input and run last (so its exit status is runcmd's), that sets the cards without IPv6 to link-local and turns IPv4 off on exactly the extra cards with `mode: none` (their MAC addresses after the word `no-ipv4`); with the `lvm-split` layout, the storage description is exactly the one the accepted volumes give (the boot partitions, the LUKS step only with encryption, each volume's size and its folder's mount options, /tmp's `noexec` as `autoinstall_tmp_noexec` says, no swap file), and every set of volumes the role's checks accept names only known folders, root among them, with whole numbers of GB (root at least 5) that fit the disk with 4 GB to spare; with disk encryption, the passphrase is exactly the layout's (or the LUKS step's) key and the key file's content and nowhere else, the enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII characters without braces |
 | `fuzz_ssh_keys.py` | the authorized-keys expression in `proxmox_vm`, `common` and `proxmox_node_user` | all three roles agree; every entry is one trimmed line of the input that starts with a key type |
 | `fuzz_node_user.py` | `pve_ssh_user_pattern`, and the expression in `os_catalog` that reads the ISO folder from the file `prepare-node.yml` writes | the user pattern accepts exactly what `common_username_pattern` does; the folder taken is the storage's entry, an absolute path without control characters, or nothing |
 | `fuzz_checksums.py` | the checksum expression in `installer_iso` | the result is empty or a checksum from a line naming exactly the ISO |

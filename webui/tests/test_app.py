@@ -596,9 +596,120 @@ def test_disk_encryption_needs_secure_boot_lvm_and_a_passphrase(ui):
     assert r.status_code == 422
     errors = r.json()["errors"]
     assert errors["vm_disk_encryption"] == ("Encrypting the root disk needs Secure Boot keys (under Installation, "
-                                            "More settings) and the lvm disk layout.")
+                                            "More settings) and the lvm or lvm-split disk layout.")
     assert "Set a disk passphrase" in errors["vm_disk_passphrase"]
     assert "vm_disk_encryption" not in ui.app_state.store.load().values  # nothing was saved
+
+
+SPLIT = {**DEFAULTS, "autoinstall_storage_layout": "lvm-split"}
+
+
+def test_lvm_split_layout_and_its_volume_sizes(ui, settings):
+    data = get(ui, "/api/defaults").json()
+    fields = {f["name"]: f for f in data["fields"]}
+    # The layouts and the sizes' default come from the role.
+    assert fields["autoinstall_storage_layout"]["choices"] == ["lvm", "lvm-split", "direct", "zfs"]
+    assert fields["autoinstall_lvm_volumes"]["default"] == ("root 10, var 6, var_log 3, var_log_audit 1, tmp 2, "
+                                                            "home 2, swap 2")
+    assert data["values"]["autoinstall_lvm_volumes"] == fields["autoinstall_lvm_volumes"]["default"]
+    assert fields["autoinstall_tmp_noexec"]["kind"] == "bool" and data["values"]["autoinstall_tmp_noexec"] is True
+    # Saved in the role's order, as whole numbers, with /tmp noexec off.
+    form = {**SPLIT, "autoinstall_lvm_volumes": "swap 1,\n var 8, root 12", "autoinstall_tmp_noexec": ""}
+    r = post(ui, "/defaults", {"action": "save", **form})
+    assert r.status_code == 200, r.json()
+    inventory = load_yaml(settings.inventory_file.read_text())["all"]["vars"]
+    assert inventory["autoinstall_storage_layout"] == "lvm-split"
+    assert list(inventory["autoinstall_lvm_volumes"].items()) == [("root", 12), ("var", 8), ("swap", 1)]
+    assert inventory["autoinstall_tmp_noexec"] is False
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == "root 12, var 8, swap 1"
+    # Left empty, the role's defaults apply and the inventory doesn't set them.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": ""}).status_code == 200
+    assert "autoinstall_lvm_volumes" not in settings.inventory_file.read_text()
+    assert "autoinstall_tmp_noexec" not in settings.inventory_file.read_text()
+
+
+@pytest.mark.parametrize(("sizes", "message"), [
+    ("var 6", "Give root (/) a size"),
+    ("root 4", "root needs at least 5 GB"),
+    ("root 10, opt 2", "the folders are root, var, var_log, var_log_audit, tmp, home, swap"),
+    ("root 10, var 0", "whole number of GB, at least 1"),
+    ("root 10, var 1.5", "whole number of GB, at least 1"),
+    ("root 10G", "whole number of GB, at least 1"),
+    ("root 10, root 12", "give root once"),
+    ("root=10", "write a folder and its size in GB"),
+    ("root 10 var 6", "write a folder and its size in GB"),
+    ("root {{x}}", "whole number of GB, at least 1"),
+])
+def test_lvm_split_sizes_the_role_would_refuse_are_refused(ui, sizes, message):
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": sizes})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
+    assert message in r.json()["errors"]["autoinstall_lvm_volumes"]
+    assert "autoinstall_lvm_volumes" not in ui.app_state.store.load().values
+
+
+def test_disk_encryption_with_the_lvm_split_layout(ui):
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION, "autoinstall_storage_layout": "lvm-split"})
+    assert r.status_code == 200, r.json()
+    assert ui.app_state.store.load().values["autoinstall_storage_layout"] == "lvm-split"
+
+
+def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
+    """Sizes edited by hand in the inventory as a mapping the role takes (sizes as text too) are shown in the field's
+    format and saved again as numbers; anything the role would refuse is shown so that an unchanged save is
+    refused on the field."""
+    configure(ui)
+    for value, shown in (({"root": "12", "home": 3}, "root 12, home 3"), ({"root": "12G"}, '{"root": "12G"}'),
+                         (["root"], '["root"]'), (12, "12")):
+        inventory = load_yaml(settings.inventory_file.read_text())
+        inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
+        write_private(settings.inventory_file, dump_yaml(inventory))
+        data = get(ui, "/api/defaults").json()
+        assert data["values"]["autoinstall_lvm_volumes"] == shown
+        r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+        if value != {"root": "12", "home": 3}:
+            assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, shown
+            continue
+        assert r.status_code == 200, shown
+        written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
+        assert written == {"root": 12, "home": 3}
+
+
+@pytest.mark.parametrize(("value", "shown"), [({"root": "10, home 4"}, '{"root": "10, home 4"}'),
+                                              ({"root": "10", "var": " 6"}, '{"root": "10", "var": " 6"}'),
+                                              ("root 10, home 4", '"root 10, home 4"'),
+                                              ({"root": "1\n0"}, '{"root": "1\\n0"}'), ({"": ""}, '{"": ""}')])
+def test_lvm_split_sizes_the_role_refuses_dont_turn_into_others_on_save(ui, settings, value, shown):
+    """A stored value the role refuses whose field text would read as other, valid volumes (a size holding more
+    sizes, a size with a space, text in the field's own syntax rather than a mapping) is shown as written, so an
+    unchanged save is refused on the field instead of writing new volumes."""
+    configure(ui)
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
+    # As shown (on one line, not blank), and as the browser's one-line input sends it (line breaks removed).
+    assert "\n" not in shown and "\r" not in shown and shown.strip()
+    for sent in (shown, shown.replace("\r", "").replace("\n", "")):
+        r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": sent})
+        assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, sent
+        assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == value
+
+
+@pytest.mark.parametrize(("value", "shown"), [("", '""'), ("  ", '"  "'), (None, "null"), ({}, "{}"), ([], "[]"),
+                                              (False, "false")])
+def test_lvm_split_volumes_set_empty_by_hand_are_refused(ui, settings, value, shown):
+    """Only volume sizes not set at all are the role's defaults: an empty or other value the role would refuse,
+    set by hand, is shown as written and refused on save, on the field, never saved as the defaults."""
+    configure(ui)
+    inventory = load_yaml(settings.inventory_file.read_text())
+    inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+    assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
+    # Cleared on the page, the field takes the role's defaults.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": ""}).status_code == 200
+    assert "autoinstall_lvm_volumes" not in load_yaml(settings.inventory_file.read_text())["all"]["vars"]
 
 
 @pytest.mark.parametrize("passphrase", ["too short", "has {{ braces }} in it", "tab\there is not ok",

@@ -4,6 +4,45 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-03: the lvm-split disk layout
+
+Job `lvm-split-layout`, [#249](https://github.com/HoneyBearTech/usas/pull/249).
+
+**Decision:** a new layout, `lvm-split`, written as the installer's full storage description, with separate volumes
+for `/var`, `/var/log`, `/var/log/audit`, `/tmp`, `/home` and swap, sizes in whole GB, and the rest of the volume
+group left free. The maintainer chose this from the roadmap's "more disk layouts" (separate volumes, and a root
+size with the rest free, which `{root: N}` alone gives).
+
+- **Why a full storage description:** the installer's named `lvm` layout can only be scaled as a whole; separate
+  volumes need curtin's `storage: config:`, which replaces `layout:`. So `lvm`, `direct` and `zfs` are left as they
+  were and render byte for byte as before.
+- **Fixed mount options:** `nodev,nosuid,noexec` on `/tmp`, `/var/log` and `/var/log/audit`, `nodev,nosuid` on
+  `/var` and `/home`, following the CIS benchmarks' layout without claiming to meet them. Only `/tmp`'s `noexec` can
+  be switched off, as some installers run programs from it.
+- **Root at least 5 GB** (the plan said at least 1): a smaller root can't hold the install.
+- **4 GB reserved** for the EFI partition (1 GB), `/boot` (2 GB), the partition table and the LUKS and LVM headers,
+  so the fit check is `sum + 4 <= vm_disk_gb`.
+- **No swap file:** without a swap volume there is no swap at all.
+- **An unknown layout name is now refused** for every VM; before, it went to the installer unchecked.
+- **The `/tmp` switch is checked** to be a real true/false or a word the bool filter reads unambiguously; a typo
+  like `ture` would otherwise drop `noexec` silently.
+- **The web UI checks the sizes field, not the fit.** The plan had the web UI check each server's sizes against its
+  disk. Three review rounds showed that needs Ansible's variable precedence (host_vars files and folders, group
+  entries, host ranges, group membership changing in the same save) and kept finding valid saves refused or bad
+  ones let through. The maintainer chose to drop it: the playbooks refuse a size that doesn't fit before any VM is
+  created. A stored value the role would refuse is shown as JSON, so an unchanged save can't turn it into a valid
+  one.
+- **Not done here:**
+  - Showing text switches the way the playbooks read them, for every switch. Tried in fix round 1 and reverted:
+    it let an unrelated save turn off disk encryption (a template shown unticked) or TLS checks
+    (`pve_validate_certs: "f"`). On the roadmap.
+  - Encryption on Ubuntu 22.04/24.04 (`dracut` missing, `systemd-cryptenroll` too old). It affects the `lvm`
+    layout too. On the roadmap; the checklist's 24.04 case is unencrypted.
+  - Templates in Defaults-page fields written back as `!unsafe` text: this happens on `main` for every such field.
+    On the roadmap.
+- **Rejected findings:** none. Every review finding was fixed, removed with the fit check, or moved to the roadmap
+  as above.
+
 ## 2026-12-03: the Kubernetes node fuzz target skips sources no firewall can hold
 
 Job `fuzz-k8s-ipv6-zone`, [#252](https://github.com/HoneyBearTech/usas/pull/252).

@@ -97,7 +97,7 @@ test("set up, connect, pick the node and run a playbook by keyboard", async ({ p
       github_user: "test", github_keys_url: env.keysUrl(), admin_extra_ssh_keys: "", authorize_ui_key: "on",
       admin_user: "sysadmin", admin_password: "admin password", timezone: "America/Chicago",
       net_gateway: "10.10.10.1", net_prefix: "24", net_dns: "10.10.10.1", net_search: "example.lan",
-      autoinstall_storage_layout: "lvm",
+      autoinstall_storage_layout: "lvm", autoinstall_tmp_noexec: "on",
     };
     await post(page, "/defaults", { action: "save", ...defaults });
     await post(page, "/servers", {

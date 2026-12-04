@@ -53,8 +53,18 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
   virtual TPM ([security.md](security.md#secure-boot-and-disk-encryption)), which the web UI's Defaults
   page can also turn on.
 - Done: optional IPv6 on a VM's first network card (`net6_mode`: `none`, `auto` or `static`), IPv6 sources in
-  the firewall, and UFW filtering IPv6 ([interfaces.md](interfaces.md#ipv6)). Still open: more disk layouts; IPv6 on
-  extra network cards; IPv6-only VMs; k3s with IPv6.
+  the firewall, and UFW filtering IPv6 ([interfaces.md](interfaces.md#ipv6)). Still open: IPv6 on extra network
+  cards; IPv6-only VMs; k3s with IPv6.
+- Done: the `lvm-split` disk layout for VMs built with the Ubuntu installer: separate volumes for `/var`, `/var/log`,
+  `/var/log/audit`, `/tmp` and `/home` with locked-down mount options, sizes in whole GB, the rest of the volume
+  group left free, with or without disk encryption ([interfaces.md](interfaces.md#disk-layouts)). Still open: other
+  layouts (`/var/tmp`, cloud-image VMs).
+- Disk encryption on Ubuntu 22.04 and 24.04: the encryption late-command runs `dracut`, which the 24.04 server
+  image doesn't have, and first boot's `systemd-cryptenroll --unlock-tpm2-device` needs systemd 256 or newer. Find
+  out with a real install, then make it work there or refuse those releases before a VM is created (both layouts).
+- Web UI: a switch written by hand as text (`"false"`, `"off"`) shows as on, so saving the page turns it on; and
+  a template in a Defaults-page field is written back as `!unsafe` text on any save (a template in
+  `vm_extra_nics` is dropped). A fix must not let an unrelated save turn a security switch off.
 - Done: an extra network card with `mode: none` gets no IPv4 address on AlmaLinux 10 either, and provisioning stops
   when cloud-init reports an error on a cloud image's first boot ([interfaces.md](interfaces.md#networks)).
 - Done: extra data disks, formatted and mounted by label while blank, and spread groups that keep a set of

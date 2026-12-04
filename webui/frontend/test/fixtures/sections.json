@@ -425,16 +425,39 @@
     "name": "autoinstall_storage_layout",
     "label": "Disk layout",
     "kind": "choice",
-    "help": "For the Ubuntu installer; cloud images come with their own layout. Lvm, direct or zfs.",
+    "help": "For the Ubuntu installer; cloud images come with their own layout. The installer's disk layout: lvm (one volume group, all of it for /), direct (no LVM), zfs, or lvm-split (separate volumes for the folders in autoinstall_lvm_volumes, the rest of the volume group left free). New VMs only.",
     "required": false,
     "advanced": false,
     "variable": "autoinstall_storage_layout",
     "default": "lvm",
     "choices": [
      "lvm",
+     "lvm-split",
      "direct",
      "zfs"
     ]
+   },
+   {
+    "name": "autoinstall_lvm_volumes",
+    "label": "Volume sizes (lvm-split)",
+    "kind": "text",
+    "help": "Comma-separated, each a folder and its size in GB, like root 20, var 10, swap 2. With lvm-split: the size of each volume in whole GB. root (/, at least 5) is required; var (/var), var_log (/var/log), var_log_audit (/var/log/audit), tmp (/tmp), home (/home) and swap (a swap volume) are optional, each at least 1. A folder left out lives on the nearest folder above it that has a volume (/ at the latest: with {root: 10, var: 6}, /var/log uses /var's space), and without swap there's no swap at all. Besides the volumes, the disk holds the EFI system partition and /boot (3 GB) and needs a little room for the partition table and LVM (and LUKS) headers, so together they may take at most vm_disk_gb minus 4; what they don't take stays free in the volume group, for growing a volume later (docs/interfaces.md). /var, /home: nodev,nosuid; /var/log, /var/log/audit and /tmp: nodev,nosuid,noexec. Give /var more for Docker or Kubernetes (images, volumes).",
+    "required": false,
+    "advanced": false,
+    "variable": "autoinstall_lvm_volumes",
+    "default": "root 10, var 6, var_log 3, var_log_audit 1, tmp 2, home 2, swap 2",
+    "choices": null
+   },
+   {
+    "name": "autoinstall_tmp_noexec",
+    "label": "No programs run from /tmp (lvm-split)",
+    "kind": "bool",
+    "help": "With lvm-split and a tmp volume: mount /tmp noexec, so no program can be run from it. Set false for software that unpacks programs to /tmp and runs them there.",
+    "required": false,
+    "advanced": false,
+    "variable": "autoinstall_tmp_noexec",
+    "default": "true",
+    "choices": null
    },
    {
     "name": "vm_secure_boot",
@@ -451,7 +474,7 @@
     "name": "vm_disk_encryption",
     "label": "Encrypt the root disk",
     "kind": "bool",
-    "help": "Only for VMs created from now on; existing VMs are left as they are. Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm layout. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.",
+    "help": "Only for VMs created from now on; existing VMs are left as they are. Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm or lvm-split layout. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.",
     "required": false,
     "advanced": false,
     "variable": "vm_disk_encryption",
@@ -490,6 +513,8 @@
    "net6_prefix": "64",
    "net6_gateway": "",
    "autoinstall_storage_layout": "lvm",
+   "autoinstall_lvm_volumes": "root 10, var 6, var_log 3, var_log_audit 1, tmp 2, home 2, swap 2",
+   "autoinstall_tmp_noexec": true,
    "vm_secure_boot": false,
    "vm_disk_encryption": false,
    "vm_disk_passphrase": ""

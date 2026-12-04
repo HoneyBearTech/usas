@@ -272,8 +272,8 @@ VMs, but not on Proxmox itself. Here the test VM (Secure Boot is the default) an
 with disk encryption, `test-05` (VM ID `9005`, address `192.0.2.14`), with `vm_disk_encryption: true`
 and `vm_disk_passphrase: "{{ vault_disk_passphrase }}"` (set on the web UI's **Defaults** page, under
 **Disk encryption**, if the release touches it: the saved passphrase is never shown again, and the page
-refuses encryption without Secure Boot keys, the `lvm` layout or a passphrase), are checked on the real
-cluster.
+refuses encryption without Secure Boot keys, the `lvm` or `lvm-split` layout or a passphrase), are checked
+on the real cluster.
 
 - [ ] Both VMs have an EFI disk with pre-enrolled keys, and only the encrypted one has a TPM state volume,
   version 2.0, on `pve_tpmstate_storage`. Note whether the EFI disks carry `ms-cert=2023k`:
@@ -337,6 +337,57 @@ cluster.
 
 - [ ] A Proxmox backup of `test-05` restores to a VM that boots unattended (the backup carries the TPM
   state, as [security.md](security.md#secure-boot-and-disk-encryption) says), then delete the restored VM.
+
+## The lvm-split disk layout
+
+If the release touches the installer's storage, the `lvm-split` layout or the web UI's Defaults page: a third
+disposable VM, `test-07` (VM ID `9007`, address `192.0.2.16`), with `vm_os: ubuntu-24.04` in its inventory
+entry and `autoinstall_storage_layout: lvm-split` in `host_vars/test-07.yml` next to the inventory (a web UI save
+keeps that file, but drops a host variable it has no field for from the inventory entry), the default volumes
+(`autoinstall_lvm_volumes` left out) and the default 32 GB disk, provisioned with `make site LIMIT=test-07,<node>` (`<node>` is the node `test-07` is on,
+which builds the 24.04 installer ISO: a limit without it leaves that node out of the build, and provisioning
+stops at "... is not on <node>" unless an earlier run built that ISO). CI installs the layout in QEMU from the
+newest release's ISO; this checks the other supported release on Proxmox itself. Check the web UI first: on the
+**Defaults** page, `lvm-split` is in **Disk layout**, and with it chosen, **Volume sizes** `root 4` is refused
+("root needs at least 5 GB") and so is `var 6` ("Give root (/) a size"); put the page back as it was.
+
+- [ ] Before `test-07` exists, provisioning refuses volumes that don't fit its disk, before anything is created:
+  `make provision LIMIT=test-07 ARGS="-e vm_disk_gb=29"` stops at "autoinstall_lvm_volumes add up to 26 GB, and
+  with the 4 GB the boot partitions and headers take, that's 30 GB: more than vm_disk_gb (29)", and on the node
+  `qm status 9007` says the VM doesn't exist.
+
+- [ ] The volumes are the default ones, each mounted with its options, and the volume group keeps the rest
+  of the disk free (about 3 GB):
+
+  ```bash
+  ssh -t sysadmin@192.0.2.16 'sudo lvs ubuntu-vg; sudo vgs ubuntu-vg'   # root 10g, var 6g, var_log 3g, var_log_audit 1g, tmp 2g, home 2g, swap 2g
+  ssh sysadmin@192.0.2.16 'for p in / /var /var/log /var/log/audit /tmp /home /boot /boot/efi; do findmnt -no TARGET,SOURCE,OPTIONS --mountpoint "$p" || echo "$p: not mounted"; done'
+  ssh sysadmin@192.0.2.16 'swapon --show; ls /swap.img'   # the swap volume only; no /swap.img
+  ```
+
+  /tmp, /var/log and /var/log/audit have `nodev,nosuid,noexec`; /var and /home `nodev,nosuid`; / none of
+  them; /boot and /boot/efi are partitions, not volumes.
+- [ ] Permissions are Ubuntu's, and nothing runs from /tmp:
+
+  ```bash
+  ssh sysadmin@192.0.2.16 'stat -c "%n %a %U:%G" /tmp /var/log/audit /var /var/log /home'   # /tmp 1777, /var/log/audit 700, root:root
+  ssh sysadmin@192.0.2.16 'cp /usr/bin/true /tmp/t && /tmp/t; rm -f /tmp/t'   # Permission denied
+  ```
+
+- [ ] The baseline with `hardening_auditd_enabled: true` passes, and auditd writes to its own volume:
+  `ssh -t sysadmin@192.0.2.16 'sudo ls -l /var/log/audit'` lists `audit.log`.
+- [ ] A volume grows from the free space while mounted, as
+  [interfaces.md](interfaces.md#disk-layouts) describes, and a reboot comes back up with it (the boot ID
+  changes, so the size after it is the rebooted system's):
+
+  ```bash
+  ssh -t sysadmin@192.0.2.16 'sudo lvextend --resizefs -L +1G ubuntu-vg/var && df -h /var'   # about 1G more
+  before="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)" || before=""
+  ssh -t sysadmin@192.0.2.16 'sudo systemctl reboot'; sleep 60
+  after="$(ssh sysadmin@192.0.2.16 cat /proc/sys/kernel/random/boot_id)" || after=""
+  [ -n "$before" ] && [ -n "$after" ] && [ "$after" != "$before" ] && echo rebooted   # rebooted (nothing: a read failed, or no reboot)
+  ssh sysadmin@192.0.2.16 'df -h /var'   # the size lvextend gave it
+  ```
 
 ## Several nodes
 
@@ -724,11 +775,12 @@ registries ([verifying-releases.md](verifying-releases.md#the-container-image)):
   qm stop 9004; qm destroy 9004 --purge     # on hyve
   qm stop 9005; qm destroy 9005 --purge     # the encrypted test VM (its TPM state volume goes too)
   qm stop 9006; qm destroy 9006 --purge     # the VM made by hand for the VMs page's runs
+  qm stop 9007; qm destroy 9007 --purge     # the lvm-split test VM
   for vm in 9010 9011 9012; do qm stop $vm; qm destroy $vm --purge; done   # the cloud-image VMs
   for vm in 9020 9021 9022 9023 9024; do qm stop $vm; qm destroy $vm --purge; done   # the k3s test cluster, or the IDs you gave it (extra disks go too)
   rm -f "$(pvesm path <iso-storage>:iso/seed-test-01.iso)"
   rm -rf /var/tmp/ubuntu-server-auto-setup/seed-test-01 /var/tmp/ubuntu-server-auto-setup/seed-test-03 \
-    /var/tmp/ubuntu-server-auto-setup/seed-test-04
+    /var/tmp/ubuntu-server-auto-setup/seed-test-04 /var/tmp/ubuntu-server-auto-setup/seed-test-07
   ```
 
 - [ ] Remove the k3s test cluster's leftovers on the control node and in the Vault: the read-only kubeconfig
@@ -767,6 +819,8 @@ Real Proxmox run (docs/release-checklist.md), <date>
 - build-installer, provision-vms, baseline: failed=0; second runs changed=0
 - Hand checks: key-only SSH, password and root refused, UFW, Fail2Ban, unattended-upgrades, hostname,
   sudo needs a password, SSH port change (or: not tested, why)
+- lvm-split on Ubuntu <release>: volumes, mount options, permissions, swap, free space, lvextend (or: not
+  tested, why)
 - Web UI: setup, sign-in, passkey added and used (authenticator), cross-site and token-less posts refused,
   run streamed, status API off (404), token made, used and revoked, version <version>
 - Kubernetes: k3s <old> -> <new> on <n> servers + <n> agents (OS of each), VIP failover <s> s, upgrade and

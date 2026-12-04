@@ -1,0 +1,115 @@
+---
+# After tests/run.sh provisioned srv-split (the lvm-split layout's default volumes), srv-split-luks (encrypted, its
+# own volumes, /tmp without noexec) and srv-split-root (a root volume only). The node's test xorriso kept a copy of
+# each seed's user-data in /srv/seed-copies/ (tests/fixtures/xorriso).
+- name: Verify the installer's storage description for the lvm-split layout
+  hosts: pve-test   # the node the servers were created on
+  gather_facts: false
+  vars:
+    passphrase: "{{ hostvars['srv-split-luks'].vm_disk_passphrase }}"
+    # The EFI system partition, /boot and the partition for the volume group, as every lvm-split disk has them.
+    boot_actions:
+      - {type: disk, id: disk-0, match: {size: largest}, ptable: gpt, wipe: superblock-recursive, preserve: false,
+         grub_device: false}
+      - {type: partition, id: partition-0, device: disk-0, number: 1, size: 1G, flag: boot, grub_device: true,
+         wipe: superblock, preserve: false}
+      - {type: format, id: format-efi, volume: partition-0, fstype: fat32, preserve: false}
+      - {type: partition, id: partition-1, device: disk-0, number: 2, size: 2G, wipe: superblock, preserve: false}
+      - {type: format, id: format-boot, volume: partition-1, fstype: ext4, preserve: false}
+      - {type: partition, id: partition-2, device: disk-0, number: 3, size: -1, wipe: superblock, preserve: false}
+    boot_mounts:
+      - {type: mount, id: mount-boot, device: format-boot, path: /boot}
+      - {type: mount, id: mount-efi, device: format-efi, path: /boot/efi}
+  tasks:
+    - name: Read the user-data the installers got
+      ansible.builtin.slurp:
+        src: /srv/seed-copies/seed-{{ item }}/user-data
+      loop: [srv-split, srv-split-luks, srv-split-root]
+      register: verify_seeds
+
+    - name: Check the default volumes, unencrypted
+      vars:
+        doc: "{{ verify_seeds.results[0].content | b64decode | from_yaml }}"
+        seed: "{{ doc.autoinstall }}"
+        volume_actions:
+          - {type: lvm_volgroup, id: lvm_volgroup-0, name: ubuntu-vg, devices: [partition-2], preserve: false}
+          - {type: lvm_partition, id: lv-root, volgroup: lvm_volgroup-0, name: root, size: 10G, wipe: superblock, preserve: false}
+          - {type: format, id: format-root, volume: lv-root, fstype: ext4, preserve: false}
+          - {type: lvm_partition, id: lv-var, volgroup: lvm_volgroup-0, name: var, size: 6G, wipe: superblock, preserve: false}
+          - {type: format, id: format-var, volume: lv-var, fstype: ext4, preserve: false}
+          - {type: lvm_partition, id: lv-var_log, volgroup: lvm_volgroup-0, name: var_log, size: 3G, wipe: superblock,
+             preserve: false}
+          - {type: format, id: format-var_log, volume: lv-var_log, fstype: ext4, preserve: false}
+          - {type: lvm_partition, id: lv-var_log_audit, volgroup: lvm_volgroup-0, name: var_log_audit, size: 1G,
+             wipe: superblock, preserve: false}
+          - {type: format, id: format-var_log_audit, volume: lv-var_log_audit, fstype: ext4, preserve: false}
+          - {type: lvm_partition, id: lv-tmp, volgroup: lvm_volgroup-0, name: tmp, size: 2G, wipe: superblock, preserve: false}
+          - {type: format, id: format-tmp, volume: lv-tmp, fstype: ext4, preserve: false}
+          - {type: lvm_partition, id: lv-home, volgroup: lvm_volgroup-0, name: home, size: 2G, wipe: superblock, preserve: false}
+          - {type: format, id: format-home, volume: lv-home, fstype: ext4, preserve: false}
+          - {type: lvm_partition, id: lv-swap, volgroup: lvm_volgroup-0, name: swap, size: 2G, wipe: superblock, preserve: false}
+          - {type: format, id: format-swap, volume: lv-swap, fstype: swap, preserve: false}
+          - {type: mount, id: mount-root, device: format-root, path: /}
+        volume_mounts:
+          - {type: mount, id: mount-var, device: format-var, path: /var, options: "nodev,nosuid"}
+          - {type: mount, id: mount-var_log, device: format-var_log, path: /var/log, options: "nodev,nosuid,noexec"}
+          - {type: mount, id: mount-var_log_audit, device: format-var_log_audit, path: /var/log/audit,
+             options: "nodev,nosuid,noexec"}
+          - {type: mount, id: mount-tmp, device: format-tmp, path: /tmp, options: "nodev,nosuid,noexec"}
+          - {type: mount, id: mount-home, device: format-home, path: /home, options: "nodev,nosuid"}
+          - {type: mount, id: mount-swap, device: format-swap, path: ""}
+      ansible.builtin.assert:
+        that:
+          - doc.keys() | list == ['autoinstall']
+          - seed.storage.keys() | sort == ['config', 'swap']
+          - "seed.storage.swap == {'size': 0}"
+          - seed.storage.config == boot_actions + volume_actions + boot_mounts + volume_mounts
+          - seed['late-commands'][2:] == ['chmod 1777 /target/tmp', 'chmod 0700 /target/var/log/audit']
+          - "'tpm2-tools' not in seed.packages"
+        quiet: true
+
+    - name: Check the encrypted one's LUKS step, its volumes and /tmp without noexec
+      vars:
+        doc: "{{ verify_seeds.results[1].content | b64decode | from_yaml }}"
+        seed: "{{ doc.autoinstall }}"
+        actions: "{{ seed.storage.config }}"
+        lvs: "{{ actions | selectattr('type', 'eq', 'lvm_partition') | list }}"
+        mount_actions: "{{ actions | selectattr('type', 'eq', 'mount') | list }}"
+        mounts: >-
+          {{ dict(mount_actions | map(attribute='path') | zip(mount_actions | map(attribute='options', default=''))) }}
+      ansible.builtin.assert:
+        that:
+          - doc.keys() | sort == ['autoinstall', 'write_files']
+          - actions[:6] == boot_actions
+          - "actions[6] == {'type': 'dm_crypt', 'id': 'dm_crypt-0', 'volume': 'partition-2', 'key': passphrase, 'preserve': false}"
+          - actions[7].type == 'lvm_volgroup' and actions[7].devices == ['dm_crypt-0']
+          - lvs | map(attribute='name') | list == ['root', 'var', 'var_log', 'tmp', 'swap']
+          - lvs | map(attribute='size') | list == ['8G', '12G', '4G', '1G', '1G']
+          - mounts.keys() | list == ['/', '/boot', '/boot/efi', '/var', '/var/log', '/tmp', '']
+          - mounts['/'] == '' and mounts['/var'] == 'nodev,nosuid' and mounts['/var/log'] == 'nodev,nosuid,noexec'
+          - mounts['/tmp'] == 'nodev,nosuid'
+          - "seed.storage.swap == {'size': 0}"
+          - "'tpm2-tools' in seed.packages"
+          - >-
+            seed['late-commands'][2:]
+            == ['chmod 1777 /target/tmp', 'curtin in-target -- sh /run/usas/enroll-tpm2.sh', 'rm -rf /run/usas']
+          - doc.write_files | map(attribute='path') | list == ['/run/usas/disk-key', '/run/usas/enroll-tpm2.sh']
+        quiet: true
+
+    - name: Check a root volume alone, no swap and no other folders
+      vars:
+        doc: "{{ verify_seeds.results[2].content | b64decode | from_yaml }}"
+        seed: "{{ doc.autoinstall }}"
+        root_actions:
+          - {type: lvm_volgroup, id: lvm_volgroup-0, name: ubuntu-vg, devices: [partition-2], preserve: false}
+          - {type: lvm_partition, id: lv-root, volgroup: lvm_volgroup-0, name: root, size: 20G, wipe: superblock,
+             preserve: false}
+          - {type: format, id: format-root, volume: lv-root, fstype: ext4, preserve: false}
+          - {type: mount, id: mount-root, device: format-root, path: /}
+      ansible.builtin.assert:
+        that:
+          - doc.keys() | list == ['autoinstall']
+          - seed.storage.config == boot_actions + root_actions + boot_mounts
+          - "seed.storage.swap == {'size': 0}"
+          - seed['late-commands'] | length == 2
+        quiet: true

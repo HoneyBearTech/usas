@@ -106,6 +106,14 @@ def assert_conditions(path, name):
     raise KeyError(f"no assert task {name!r} in {path}")
 
 
+def assert_raw_vars(path, name):
+    """The task vars of the assert task with this name, as written (render them with render())."""
+    for task in _walk(yaml.safe_load((ROOT / path).read_text())):
+        if task.get("name") == name:
+            return task.get("vars") or {}
+    raise KeyError(f"no assert task {name!r} in {path}")
+
+
 def accepted(conditions, context):
     """Whether an assert task with these conditions passes."""
     try:
