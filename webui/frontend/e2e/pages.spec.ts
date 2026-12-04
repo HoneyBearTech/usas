@@ -359,7 +359,9 @@ test.describe("keyboard", () => {
 
     // Leave the flow's server and the settings as they were, for the tests after this one.
     await post(page, "/servers", { server_count: "1", "servers-0-name": "srv-01", "servers-0-ansible_host": "10.10.10.61",
-      "servers-0-pve_vmid": "4061", "servers-0-firewall_ports": "443/tcp" });
+      "servers-0-pve_vmid": "4061", "servers-0-firewall_ports": "443/tcp",
+      // A column left out keeps its stored value: the membership is emptied.
+      "servers-0-k8s_cluster": "", "servers-0-k8s_role": "none" });
     await post(page, "/clusters", { cluster_count: "0" });
   });
 
