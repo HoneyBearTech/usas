@@ -104,17 +104,22 @@ def parse(form: Any, schema: Schema, config: Config,
     old = {c.name: c for c in config.clusters}
     result = Parsed(clusters=[])
     seen: dict[str, int] = {}
+    matched: set[str] = set()
     for i in range(count):
         prefix = f"clusters-{i}-"
         original = str(form.get(prefix + "original") or "")
+        if original in matched:  # each saved cluster is one row's: another row naming it is a new cluster
+            original = ""
         cluster = Cluster(name="")
         if original in old:  # kept as it was where the form has no field for it
+            matched.add(original)
             kept = old[original]
             cluster = Cluster(name=original, extra_vars=dict(kept.extra_vars), member_vars=dict(kept.member_vars),
                               other_children=dict(kept.other_children), other_members=dict(kept.other_members),
-                              member_host_vars=dict(kept.member_host_vars), under_servers=kept.under_servers)
+                              member_host_vars=dict(kept.member_host_vars), under_servers=kept.under_servers,
+                              stored=dict(kept.stored))
         for f in schema.cluster_fields:
-            raw: Any = form.get(prefix + f.name)
+            raw: Any = form_value(form, prefix + f.name, f)
             if f.kind == "list" and f.choices is not None:
                 raw = "\n".join(str(v) for v in form.getlist(prefix + f.name))
             try:
@@ -221,15 +226,18 @@ def generate_token() -> str:
 
 
 def apply_renames(config: Config, parsed: Parsed) -> None:
-    """Moves the servers and the saved tokens of a renamed cluster to its new name."""
+    """Moves the servers and the saved tokens of a renamed cluster to its new name, all at once (two clusters may
+    swap names in one save)."""
+    for server in config.servers:
+        if server.get("k8s_cluster") in parsed.renamed:
+            server["k8s_cluster"] = parsed.renamed[server["k8s_cluster"]]
+    moved: dict[str, str] = {}
     for old, new in parsed.renamed.items():
-        for server in config.servers:
-            if server.get("k8s_cluster") == old:
-                server["k8s_cluster"] = new
         for template in ("vault_k8s_token_{}", "vault_k8s_agent_token_{}"):
             before, after = template.format(old.replace("-", "_")), template.format(new.replace("-", "_"))
-            if before in config.secrets and after not in parsed.tokens:
-                config.secrets[after] = config.secrets.pop(before)
+            if before in config.secrets:
+                moved[after] = config.secrets.pop(before)
+    config.secrets.update({after: token for after, token in moved.items() if after not in parsed.tokens})
 
 
 def drain(config: Config, cluster: Cluster | None, default: Any, vmid: int | None = None) -> bool:

@@ -1180,7 +1180,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                     if row.get(var) in (None, "", [])}
             if "vm_extra_nics" not in kept:
                 kept.pop("net_gateway", None)
-            row.update(_index=i, _same=same, _kept=kept)
+            row.update(_index=i, _same=same, _kept=kept, _original=original if stored is not None else None)
             rows.append(row)
         seen: dict[str, dict[Any, int]] = {"name": {}, "ansible_host": {}, "pve_vmid": {}, "net_mac": {}}
         # Servers and nodes are hosts of the same inventory, so their names can't be the same.
@@ -1411,6 +1411,12 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             return reply(422, errors=errors)
         config.servers = [{k: v for k, v in r.items() if not k.startswith("_")} | ({"kept": r["_kept"]} if r["_kept"]
                                                                                    else {}) for r in parsed]
+        # Each row's host vars as read, and its vars set in a cluster's member group, go with it to its new name.
+        renamed = {str(r["_original"]): str(r["name"]) for r in parsed if r["_original"] is not None}
+        config.stored_hosts = {new: config.stored_hosts[old] for old, new in renamed.items()
+                               if old in config.stored_hosts}
+        for cluster in config.clusters:
+            cluster.member_host_vars = {renamed[h]: v for h, v in cluster.member_host_vars.items() if h in renamed}
         store.save(config)
         return reply(message=f"Saved {len(config.servers)} server(s).")
 
