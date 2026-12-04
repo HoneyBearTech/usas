@@ -549,6 +549,17 @@ report "h['vm-4094']['status'] == 'unreachable' and \"isn't trusted as usas-mock
 if $ERRATA; then EXTRA=1.0; else EXTRA=1.1; fi
 expect_versions "$UPD1" usas-test-tool=1.2 usas-test-extra=$EXTRA
 expect_versions "$UPD2" usas-test-tool=1.2 usas-test-extra=$EXTRA
+# The certificate setting is read as the playbooks' modules read it (the mock's certificate is self-signed): "n"
+# turns the check off, and a word they would refuse in the cluster file stops the run instead of doing the same.
+# vm-4092 is in no static inventory, so only the cluster inventory can list it.
+sed 's/^    pve_validate_certs: .*/    pve_validate_certs: "n"/' tests/inventory/updates-cluster.yml >"$TEST_TMP/updates-cluster-n.yml"
+grep -q '^    pve_validate_certs: "n"$' "$TEST_TMP/updates-cluster-n.yml"
+ansible-inventory -i "$TEST_TMP/updates-cluster-n.yml" -i "$TEST_TMP/cluster.usas_pve.yml" --graph >"$TEST_TMP/n-graph.txt" 2>&1 \
+  && grep -q "vm-4092" "$TEST_TMP/n-graph.txt" \
+  || { cat "$TEST_TMP/n-graph.txt"; echo 'ERROR: pve_validate_certs: "n" did not list the cluster' >&2; exit 1; }
+printf 'plugin: usas_pve\nvalidate_certs: nope\n' >"$TEST_TMP/nope.usas_pve.yml"
+play_fails "validate_certs in the cluster file" -i tests/inventory/updates-cluster.yml \
+  -i "$TEST_TMP/nope.usas_pve.yml" --check
 # A cluster inventory that can't be read stops the run (any_unparsed_is_failed), rather than leaving its VMs out.
 printf 'plugin: usas_pve\nexclude: ["4087; rm -rf /"]\n' >"$TEST_TMP/bad.usas_pve.yml"
 play_fails "exclude has values that aren't plain names" -i tests/inventory/updates-cluster.yml \
