@@ -122,7 +122,7 @@ def test_the_ui_key_is_authorized_unless_turned_off(store, settings):
     assert "AAAAUIKEY" in settings.inventory_file.read_text()
     loaded = store.load()
     assert loaded.authorize_ui_key and loaded.values["admin_extra_ssh_keys"] == config.values["admin_extra_ssh_keys"]
-    loaded.authorize_ui_key = False
+    loaded.authorize_ui_key, loaded.ui_switch_changed = False, True  # unticked on the Defaults page
     store.save(loaded)
     assert "AAAAUIKEY" not in settings.inventory_file.read_text()
     assert store.load().authorize_ui_key is False

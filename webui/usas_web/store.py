@@ -600,21 +600,35 @@ class Store:
                 found.update(str(k) for k in data)
         return found
 
+    def ui_key_kept(self, config: Config) -> bool:
+        """Whether a save writes the UI's own key into admin_extra_ssh_keys. As stored, whatever else changes (the
+        other keys, the switch set by hand), unless the Defaults page's tick box (or On or Off) changed from what it
+        showed (ui_switch_changed), or the key itself is new (made or uploaded on the SSH page): then as the switch
+        now says (ui_key_wanted)."""
+        if config.ui_switch_changed or self.ui_public_key() != config.ui_key_read:
+            return ui_key_wanted(config)
+        stored = config.stored.get("admin_extra_ssh_keys", MISSING)
+        ui_key = config.ui_key_read
+        return bool(ui_key) and isinstance(stored, list) and any(
+            isinstance(k, str) and k.strip() == ui_key for k in stored)
+
     def extra_keys(self, config: Config) -> Any:
-        """admin_extra_ssh_keys as a save writes it (MISSING: left out). While neither the keys, nor the switch, nor
-        the UI's own key changed, as stored, the UI's key in it or not. Otherwise the keys shown, after the UI's key
-        if authorized (ui_key_wanted); keys set by hand as anything but a list (a template) stay as they are."""
+        """admin_extra_ssh_keys as a save writes it (MISSING: left out). While neither the keys nor whether the UI's
+        own key is in them (ui_key_kept) changed, as stored. Otherwise the keys shown, after the UI's key if it is
+        kept; keys set by hand as anything but a list (a template) stay as they are."""
         stored = config.stored.get("admin_extra_ssh_keys", MISSING)
         keys = config.values.get("admin_extra_ssh_keys")
         ui_key = self.ui_public_key()
-        switch_read = config.stored.get("webui_authorize_ui_key", True)
+        kept = self.ui_key_kept(config)
+        in_stored = bool(config.ui_key_read) and isinstance(stored, list) and any(
+            isinstance(k, str) and k.strip() == config.ui_key_read for k in stored)
         if (config.shown_keys is not MISSING and same(keys, config.shown_keys) and ui_key == config.ui_key_read
-                and same(config.authorize_ui_key, switch_read) and not config.ui_switch_changed):
+                and kept == in_stored):
             return stored
         if keys is not None and not isinstance(keys, list):
             return keys  # set by hand as a template: kept as it was, without the UI's key
         keys = list(keys or [])
-        if ui_key and ui_key_wanted(config):
+        if ui_key and kept:
             keys = [ui_key, *[k for k in keys if k != ui_key]]
         if isinstance(stored, list) and keys == stored:
             return stored  # the same keys as read (an empty list too)
@@ -623,13 +637,11 @@ class Store:
         return _mark(keys)
 
     def ui_key_installed(self, config: Config) -> bool:
-        """Whether a run installs the UI's own key: in the keys a save writes, and the switch true or false itself
-        or, set by hand as something else, read as on (readings.ui_switch). A null or a template there (which the
-        UI can't read) counts as without it."""
+        """Whether a run installs the UI's own key: in the keys a save writes (the playbooks install all of
+        admin_extra_ssh_keys; webui_authorize_ui_key is the web UI's alone). A null or a template there (which the UI
+        can't read) counts as without it."""
         keys, ui_key = self.extra_keys(config), self.ui_public_key()
-        authorized = isinstance(config.authorize_ui_key, bool) or ui_switch(config.authorize_ui_key)
-        return (bool(ui_key) and authorized and isinstance(keys, list)
-                and any(isinstance(k, str) and k.strip() == ui_key for k in keys))
+        return bool(ui_key) and isinstance(keys, list) and any(isinstance(k, str) and k.strip() == ui_key for k in keys)
 
     def ui_switch_shown(self, config: Config) -> Any:
         """The Defaults page's "Also authorize this UI's SSH key" for the inventory as read: whether the UI's key is

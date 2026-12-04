@@ -94,7 +94,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   client that leaves out a saved token, or a cluster's components, keeps them. Extra keys set as a template are
   listed in the key previews and no longer block a run. The SSH limit and sources changed on the Hardening page
   apply to every server without its own, whichever name `all` set them under, and a server's own under the old
-  name still wins.
+  name still wins. Editing the other extra keys no longer adds or removes the UI's key: only changing "Also
+  authorize this UI's SSH key" (or making the key) does.
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it

@@ -565,3 +565,42 @@ def browser_defaults_of(ui, section: str) -> dict:
     from .test_kept import browser_form
     return {**browser_form(get(ui, f"/api/{section}").json()), "action": "save"}
 
+
+# --- The UI's own key while other keys are edited -----------------------------------------------------------------
+OTHER_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXvN4hTFWhqcLvuKq0xEuTCHUoOfNUzvN0MXnXT1uSb other"
+
+
+def test_editing_other_keys_doesnt_add_the_ui_key_the_keys_lacked(ui, settings):
+    from .conftest import EXTRA_KEY
+    configure(ui)
+    assert post(ui, "/ssh", {"action": "generate"}).status_code == 200
+    hand_edit(settings, admin_extra_ssh_keys=[EXTRA_KEY], webui_authorize_ui_key=True)
+    form = browser_defaults(ui)
+    assert "authorize_ui_key" not in form  # shown unticked: the keys lack it
+    form["admin_extra_ssh_keys"] = OTHER_KEY
+    r = post(ui, "/defaults", {**form, "action": "preview"})
+    assert not any(k["source"] == "ui" for k in r.json()["keys"]["keys"])
+    assert post(ui, "/defaults", {**form, "action": "save"}).status_code == 200
+    assert all_vars(settings)["admin_extra_ssh_keys"] == [OTHER_KEY]
+    # Ticked, the key is added and the switch says so.
+    save_untouched(ui, "defaults", authorize_ui_key="on")
+    key = ui.get("/api/ssh").json()["public_key"]
+    assert all_vars(settings)["admin_extra_ssh_keys"] == [key, OTHER_KEY]
+    assert all_vars(settings)["webui_authorize_ui_key"] is True
+
+
+@pytest.mark.parametrize("switch", [False, "off", Plain("{{ ui_on }}")], ids=["false", "off", "template"])
+def test_editing_other_keys_doesnt_remove_the_ui_key_the_keys_held(ui, settings, switch):
+    from .conftest import EXTRA_KEY
+    configure(ui)
+    assert post(ui, "/ssh", {"action": "generate"}).status_code == 200
+    key = ui.get("/api/ssh").json()["public_key"]
+    hand_edit(settings, admin_extra_ssh_keys=[key, EXTRA_KEY], webui_authorize_ui_key=switch)
+    form = {**browser_defaults(ui), "admin_extra_ssh_keys": OTHER_KEY}
+    r = post(ui, "/defaults", {**form, "action": "preview"})
+    assert any(k["source"] == "ui" for k in r.json()["keys"]["keys"])
+    assert post(ui, "/defaults", {**form, "action": "save"}).status_code == 200
+    saved = all_vars(settings)
+    assert saved["admin_extra_ssh_keys"] == [key, OTHER_KEY]
+    assert saved["webui_authorize_ui_key"] == switch
+

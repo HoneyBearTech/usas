@@ -537,12 +537,14 @@ Each page shows such a value as it is and says so under the field:
   key", is on when it isn't set at all (its default) or set to `true` or a word the bool filter reads as on;
   anything else set by hand (`null`, `""`, `0.0`, `f`, ` true` with a space, a template) counts as off, so the
   UI's key is never added where the inventory doesn't clearly ask for it. Nor is it added to extra keys set by
-  hand as a template, and the key preview and the VMs page's lockout check don't count it then. A save that
-  changes neither the extra keys nor this switch (nor the UI's key, on the SSH page) leaves
-  `admin_extra_ssh_keys` exactly as stored: the UI's key is neither added nor removed, and extra keys set to
-  `null` stay `null` (no keys, so the UI's key counts as not installed). Where the stored keys and the switch
-  disagree (the switch on, but the keys lack the UI's key), the tick box shows what the keys hold, with a note:
-  ticking it and saving adds the key. Extra keys set as a template, whole or some of them, are listed as written
+  hand as a template. Whether the UI's key is in `admin_extra_ssh_keys` changes only when you change this
+  switch from what the page showed, or make or upload the UI's key on the SSH page: editing the other keys, or
+  any other save, never adds or removes it. Changed, the switch is written as you set it and the key follows
+  it. A save that changes neither the extra keys nor this switch leaves `admin_extra_ssh_keys` exactly as
+  stored, and extra keys set to `null` stay `null`. The playbooks install every key in `admin_extra_ssh_keys`
+  (they don't read the switch), so the key preview, the Run page and the VMs page's lockout check count the
+  UI's key exactly when it is there. Where the stored keys and the switch disagree (the switch on, but the keys
+  lack the UI's key), the tick box shows what the keys hold, with a note: ticking it and saving adds the key. Extra keys set as a template, whole or some of them, are listed as written
   in the key previews and the Run page: the playbooks install what they give, which the UI can't show, and a
   run that installs keys asks for the "These are my keys" tick instead of refusing to start. This choice
   exists so a save never turns a switch written as text into a real `true` or `false` you didn't choose: a tick
