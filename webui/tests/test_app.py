@@ -601,6 +601,53 @@ def test_disk_encryption_needs_secure_boot_lvm_and_a_passphrase(ui):
     assert "vm_disk_encryption" not in ui.app_state.store.load().values  # nothing was saved
 
 
+def needs_newer(release):
+    return f"Disk encryption (Defaults page) needs Ubuntu 26.04 or newer, not {release}."
+
+
+@pytest.mark.parametrize(("os_id", "release"), [("ubuntu-22.04", "Ubuntu 22.04"), ("ubuntu-24.04", "Ubuntu 24.04"),
+                                                ("debian-13", "Debian 13")])
+def test_disk_encryption_needs_a_new_enough_default_os(ui, os_id, release):
+    # Before any server is listed: every server that doesn't pick its own OS gets the Default OS.
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION, "vm_os": os_id})
+    assert r.status_code == 422 and r.json()["errors"] == {"vm_disk_encryption": needs_newer(release)}
+    assert "vm_disk_encryption" not in ui.app_state.store.load().values
+    # Without encryption the release is fine, and so is a cloud image's own refusal: no release message for it.
+    assert post(ui, "/defaults", {"action": "save", **DEFAULTS, "vm_os": os_id,
+                                  "vm_install_method": "cloud_image"}).status_code == 200
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION, "vm_os": os_id, "vm_install_method": "cloud_image"})
+    assert r.status_code == 200  # no server yet to build from a cloud image
+
+
+def test_disk_encryption_checks_each_server_s_release(ui):
+    configure(ui)  # web-00, with the default OS
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION, "vm_os": "ubuntu-24.04"})
+    assert r.status_code == 422 and r.json()["errors"] == {
+        "vm_disk_encryption": "web-00: " + needs_newer("Ubuntu 24.04")}
+    assert post(ui, "/defaults", {"action": "save", **ENCRYPTION, "vm_os": "ubuntu-26.04"}).status_code == 200
+    # On the Servers page: a server's own release.
+    row = {"server_count": "1", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
+           "servers-0-pve_vmid": "4000"}
+    for os_id, release in (("ubuntu-22.04", "Ubuntu 22.04"), ("ubuntu-24.04", "Ubuntu 24.04")):
+        r = post(ui, "/servers", {**row, "servers-0-vm_os": os_id})
+        assert r.status_code == 422 and r.json()["errors"] == {"servers-0-vm_os": needs_newer(release)}
+    assert post(ui, "/servers", {**row, "servers-0-vm_os": "ubuntu-26.04"}).status_code == 200
+    # A cloud image is refused as one, whatever its release.
+    r = post(ui, "/servers", {**row, "servers-0-vm_os": "ubuntu-24.04", "servers-0-vm_install_method": "cloud_image"})
+    assert r.status_code == 422 and "a cloud image comes unencrypted" in r.json()["errors"][
+        "servers-0-vm_install_method"]
+    # A server's own older release, saved without encryption, stops it being turned on (the Default OS is new enough).
+    assert post(ui, "/defaults", {"action": "save", **DEFAULTS}).status_code == 200
+    assert post(ui, "/servers", {**row, "servers-0-vm_os": "ubuntu-24.04"}).status_code == 200
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION})
+    assert r.status_code == 422 and r.json()["errors"] == {
+        "vm_disk_encryption": "web-00: " + needs_newer("Ubuntu 24.04")}
+    # And the other way round: a server with its own new enough release doesn't excuse an older Default OS.
+    assert post(ui, "/servers", {**row, "servers-0-vm_os": "ubuntu-26.04"}).status_code == 200
+    r = post(ui, "/defaults", {"action": "save", **ENCRYPTION, "vm_os": "ubuntu-24.04"})
+    assert r.status_code == 422 and r.json()["errors"] == {"vm_disk_encryption": needs_newer("Ubuntu 24.04")}
+
+
 SPLIT = {**DEFAULTS, "autoinstall_storage_layout": "lvm-split"}
 
 

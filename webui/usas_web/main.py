@@ -1096,11 +1096,15 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return (f"{storage} doesn't allow Import content, which cloud images need. Allow it in Proxmox (Datacenter → "
                 f"Storage → {storage} → Edit → Content: Import), then test the connection again.")
 
+    def encryption_release_problem(os_id: str) -> str:
+        return (f"Disk encryption (Defaults page) needs Ubuntu {schema.encryption_min_ubuntu} or newer, not "
+                f"{schema.os_names.get(os_id, os_id)}.")
+
     def os_problems(config: Config, server: dict[str, Any]) -> list[OsProblem]:
         """What roles/os_catalog and roles/proxmox_vm would refuse about a server's OS before creating its VM: an
-        install method the release doesn't have, disk encryption with a cloud image, an ISO storage without Import
-        content (if the last connection test listed it), and an x86-64-v3 release on a node whose CPU lacks it (if
-        the SSH page's login test read the node's CPU)."""
+        install method the release doesn't have, disk encryption with a cloud image or a release too old for it, an
+        ISO storage without Import content (if the last connection test listed it), and an x86-64-v3 release on a node
+        whose CPU lacks it (if the SSH page's login test read the node's CPU)."""
         os_id, method = server_os(config, server)
         name = schema.os_names.get(os_id, os_id)
         found = []
@@ -1111,6 +1115,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         elif method != "autoinstall" and setting(config, "vm_disk_encryption"):
             found.append(OsProblem("vm_install_method", "encryption", (
                 "Disk encryption (Defaults page) needs the Ubuntu installer: a cloud image comes unencrypted.")))
+        elif setting(config, "vm_disk_encryption") and not schema.can_encrypt(os_id):
+            found.append(OsProblem("vm_os", "encryption", encryption_release_problem(os_id)))
         storage = str(setting(config, "pve_iso_storage"))
         imports = store.cluster().get("import_storages")
         if method == "cloud_image" and imports is not None and storage not in imports:
@@ -1125,13 +1131,17 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return found
 
     def default_os_problems(config: Config, errors: dict[str, str]) -> None:
-        """os_problems of the servers that use the Defaults page's OS or install method, on those fields."""
+        """os_problems of the servers that use the Defaults page's OS or install method, on those fields; and disk
+        encryption with a Default OS too old for it, whether or not a server uses it yet."""
         for srv in config.servers:
             for p in os_problems(config, srv):
                 if p.kind == "encryption":
                     errors.setdefault("vm_disk_encryption", f"{srv['name']}: {p.message}")
                 elif not srv.get(p.field):
                     errors.setdefault(p.field, f"{srv['name']}: {p.message}")
+        os_id, method = server_os(config, {})
+        if setting(config, "vm_disk_encryption") and method == "autoinstall" and not schema.can_encrypt(os_id):
+            errors.setdefault("vm_disk_encryption", encryption_release_problem(os_id))
 
     def net6_problem(mode: str, address: str) -> str:
         """roles/proxmox_vm/tasks/main.yml's check of a server's IPv6 mode and address: an address with static only,
