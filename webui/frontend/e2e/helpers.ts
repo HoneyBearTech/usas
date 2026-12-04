@@ -20,6 +20,7 @@ export const env = {
   pvePort: () => need("USAS_PVE_PORT"),
   pveCa: () => readFileSync(need("USAS_PVE_CA"), "utf8"),
   keysUrl: () => need("USAS_KEYS_URL"),
+  dataDir: () => need("USAS_DATA_DIR"), // the server's, for a test that edits hosts.yml by hand
 };
 
 // The axe-core rules the UI must pass: WCAG 2.0 and 2.1, levels A and AA (docs/accessibility.md).

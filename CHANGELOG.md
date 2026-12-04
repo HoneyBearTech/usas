@@ -61,6 +61,48 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
+- **The web UI no longer rewrites values set by hand that you didn't change.** A save used to write back every
+  field of the page: a switch written as text (`"false"`, `off`, `0`, a template) became whatever its tick box
+  showed, a template in an untouched field was written `!unsafe` (so Ansible stopped filling it in), and a
+  value the field couldn't show could be changed or refused. Now a save writes only what you changed on the
+  page (on the Proxmox, Defaults, Hardening, Updates and Servers pages, the Kubernetes clusters, and the
+  "Also authorize this UI's SSH key" switch), and keeps every other value as written: plain stays plain,
+  `!unsafe` stays `!unsafe`, and anything typed or built by the UI is still written `!unsafe`. Such a switch
+  shows as a choice of **As written** (with how the playbooks read it), **On** or **Off**; a drop-down offers
+  the value as written; other fields show it with a note. The pages' checks read these values as the playbooks
+  do where that is certain and leave templates to the playbooks. Extra network cards, firewall rules and the
+  components a cluster leaves out set by hand as templates are kept too
+  ([docs/web-ui.md](docs/web-ui.md#values-set-by-hand)). A value kept this way stays even at the role default,
+  and a field an API client leaves out of a form is kept rather than cleared (the pages send a hidden
+  `<name>__shown` beside each tick box). Variables of `all` or of a server that the UI has no field for are kept
+  as written instead of dropped, so a template elsewhere that uses one (`encrypt_all`, say) keeps working; an
+  old `ubuntu_point_release` is kept too. Firewall rules set by hand (`firewall_allow` or `ufw_allow`, `[]`
+  included) are kept as written until they are changed on the Hardening page, without the servers' own rules
+  added: a server's leftover rules no longer open ports. The UI's own key is added only where
+  `webui_authorize_ui_key` is unset, `true` or a word the bool filter reads as on, and never to extra keys set
+  as a template. The UI's own Proxmox calls refuse an API host or port set as a template instead of trying port
+  8006 with the token, and verify the certificate unless `pve_validate_certs` is `false` itself.
+  A save that changes nothing there now also keeps: the `servers` group's own variables and other children,
+  the `proxmox_nodes` group's variables and each node's other variables, other groups and hosts of `all`; the
+  SSH limit and sources under their names before 0.7.0 (so a server's own `ufw_ssh_limit` still wins); every
+  firewall variable, so no save starts or drops the UI's template or turns a server's leftover rules on;
+  references to the Vault set by hand; `admin_extra_ssh_keys` as stored (`null` too), the UI's key neither
+  added nor removed; an address set to `null` or a number; a server's `net_gateway` set by hand; an empty
+  ISO storage or address mode in a drop-down. A first setup at the default admin user writes `admin_user`,
+  which the servers' `ansible_user` needs. A VMs page run adds a VM's own rules to those the inventory gives
+  (rules set by hand, not the UI's leftovers). The UI's Proxmox calls refuse a port set empty or `null`. An API
+  client that leaves out a saved token, or a cluster's components, keeps them. Extra keys set as a template are
+  listed in the key previews and no longer block a run. The SSH limit and sources changed on the Hardening page
+  apply to every server without its own, whichever name `all` set them under, and a server's own under the old
+  name still wins. Editing the other extra keys no longer adds or removes the UI's key: only changing "Also
+  authorize this UI's SSH key" (or making the key) does. A save that would turn on another server's leftover
+  firewall rules, or hide its own set by hand, by starting the UI's template is refused and names the server.
+  A firewall save that would set, change or move a variable for a server whose rules involve a template set by
+  hand is refused too: the UI can't tell what that template reads.
+  A changed SSH limit or sources is refused, naming the place, where a group also sets it (in `hosts.yml` or
+  `group_vars/`, `all` too) or a file next to the inventory can't be read, rather than written where it wouldn't
+  apply.
+  Extra keys set as a template count as without the UI's key.
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it

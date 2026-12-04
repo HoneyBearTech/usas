@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { formData, post } from "../api";
 import { HostResults } from "../components/HostResults";
 import { Icon } from "../components/Icons";
-import { KeysTable, keysProblem } from "../components/KeysTable";
+import { KeysTable, keysProblem, TemplatedKeys } from "../components/KeysTable";
 import { LogView } from "../components/LogView";
 import { ErrorMessage, Loading, Notice, PageHead, StatusBadge } from "../components/Parts";
 import { useData } from "../data";
@@ -175,6 +175,7 @@ function RunKeysPart({ keys, check, onRetry }: { keys: RunKeys; check: boolean; 
           ) : null}
           {keys.keys.length ? <KeysTable keys={keys} id="run-keys" /> : null}
           <div id="run-keys-warnings">
+            <TemplatedKeys keys={keys} />
             {warnings.no_github_keys ? (
               <Notice notice={{ kind: "warning", message: `${keys.github_user} has no public keys on GitHub: only the ${
                 ""}keys above would be left on the servers. Check the GitHub user on the Defaults page.` }} />

@@ -1,5 +1,6 @@
 """The inventory and the Vault the UI writes: readable by Ansible, user values never templated."""
 
+import json
 import os
 import shutil
 import stat
@@ -9,8 +10,9 @@ from pathlib import Path
 
 import pytest
 from usas_web.main import create_app
+from usas_web.readings import Plain
 from usas_web.schema import Schema
-from usas_web.store import Config, Store, Unsafe, dump_yaml, load_yaml, write_private
+from usas_web.store import Config, ReadUnsafe, Store, Unsafe, dump_yaml, is_default, load_yaml, write_private
 
 from .conftest import REPO, TOKEN_SECRET
 
@@ -120,7 +122,7 @@ def test_the_ui_key_is_authorized_unless_turned_off(store, settings):
     assert "AAAAUIKEY" in settings.inventory_file.read_text()
     loaded = store.load()
     assert loaded.authorize_ui_key and loaded.values["admin_extra_ssh_keys"] == config.values["admin_extra_ssh_keys"]
-    loaded.authorize_ui_key = False
+    loaded.authorize_ui_key, loaded.ui_switch_changed = False, True  # unticked on the Defaults page
     store.save(loaded)
     assert "AAAAUIKEY" not in settings.inventory_file.read_text()
     assert store.load().authorize_ui_key is False
@@ -279,7 +281,7 @@ def test_variables_set_in_host_vars(store, settings):
     assert store.host_vars_set("../host_vars/web-01") == store.host_vars_set(".hidden") == set()
 
 
-def test_an_inventory_from_before_0_7_0_is_read_and_written_with_the_new_names(store, settings):
+def test_an_inventory_from_before_0_7_0_keeps_its_names_until_the_rules_change(store, settings):
     # What the web UI wrote before 0.7.0: the group ubuntu_servers, ufw_* names, the point release field.
     store.save(sample(store))
     settings.inventory_file.write_text(dump_yaml({"all": {
@@ -295,13 +297,30 @@ def test_an_inventory_from_before_0_7_0_is_read_and_written_with_the_new_names(s
     assert config.servers[0]["firewall_ports"] == [{"port": "443", "proto": "tcp"}]
     store.save(config)
     text = settings.inventory_file.read_text()
-    assert "ufw_" not in text and "ubuntu_point_release" not in text and "ubuntu_servers" not in text
+    assert "ubuntu_servers" not in text and "firewall_" not in text
     inventory = load_yaml(text)["all"]
-    assert inventory["vars"]["firewall_ssh_sources"] == ["10.0.0.0/8"]
-    combined = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
-    assert inventory["vars"]["firewall_allow"] == combined
-    assert inventory["children"]["servers"]["hosts"]["web-01"]["webui_firewall_allow_host"] == [
+    # Unchanged, every variable stays under the name it was read by: the playbooks read the same.
+    assert inventory["vars"]["ubuntu_point_release"] == "26.04.1"
+    assert inventory["vars"]["ufw_ssh_limit"] is False and inventory["vars"]["ufw_ssh_sources"] == ["10.0.0.0/8"]
+    assert inventory["vars"]["ufw_allow"] == "{{ webui_ufw_allow + (webui_ufw_allow_host | default([])) }}"
+    assert inventory["children"]["servers"]["hosts"]["web-01"]["webui_ufw_allow_host"] == [
         {"port": "443", "proto": "tcp"}]
+    # The rules changed on the Hardening page are the UI's under the new names, each server's own with them; the
+    # SSH limit changed stays under its old name, which a server's own ufw_ssh_limit overrides.
+    config = store.load()
+    config.values["firewall_allow"] = [{"port": "81", "proto": "tcp"}]
+    config.values["firewall_ssh_limit"] = True
+    config.values["firewall_ssh_sources"] = ["10.1.0.0/16"]
+    store.save(config)
+    inventory = load_yaml(settings.inventory_file.read_text())["all"]
+    combined = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
+    assert inventory["vars"]["firewall_allow"] == combined and "ufw_allow" not in inventory["vars"]
+    assert inventory["vars"]["webui_firewall_allow"] == [{"port": "81", "proto": "tcp"}]
+    assert "webui_ufw_allow" not in inventory["vars"]
+    host = inventory["children"]["servers"]["hosts"]["web-01"]
+    assert host["webui_firewall_allow_host"] == [{"port": "443", "proto": "tcp"}] and "webui_ufw_allow_host" not in host
+    assert "ufw_ssh_limit" not in inventory["vars"]  # the default: the role's applies, and a server's own
+    assert inventory["vars"]["ufw_ssh_sources"] == ["10.1.0.0/16"] and "firewall_ssh_sources" not in inventory["vars"]
     # Rules set by hand under the old name, without the UI's split, are kept too.
     settings.inventory_file.write_text(dump_yaml({"all": {"vars": {"ufw_allow": [{"port": "22", "proto": "tcp"}]}}}))
     assert store.load().values["firewall_allow"] == [{"port": "22", "proto": "tcp"}]
@@ -331,3 +350,233 @@ def test_the_app_repairs_the_vault_when_it_starts(store, settings, caplog):
         create_app(settings)
     assert "Rewrote the Vault" in caplog.text
     assert "vault_admin_password: '123456'" in store._vault().decrypt(settings.vault_file.read_bytes()).decode()
+
+
+# --- Values set by hand keep the form they were written in (readings.Plain and Unsafe) -------------------------
+
+HAND_WRITTEN = """\
+all:
+  vars:
+    pve_api_host: pve.example.lan
+    pve_node: pve-1
+    admin_user: sysadmin
+    timezone: "{{ 'Etc/' ~ 'UTC' }}"
+    github_user: !unsafe '{{ not_filled_in }}'
+    net_dns: ["10.0.0.1", "{{ dns_two }}", !unsafe '{{ literal_dns }}']
+    vm_disk_encryption: "{{ encrypt_all }}"
+    admin_sudo_nopasswd: "false"
+    firewall_ssh_limit: 1
+    hardening_sysctl_enabled: 0
+    admin_extra_ssh_keys: "{{ my_keys }}"
+    firewall_allow: "{{ my_rules }}"
+    webui_authorize_ui_key: "off"
+  children:
+    proxmox_nodes:
+      hosts:
+        pve-1: {ansible_host: "{{ node_address }}", ansible_user: root}
+    servers:
+      hosts:
+        web-01:
+          ansible_host: "{{ '10.0.0.' ~ 11 }}"
+          pve_vmid: 4001
+          pve_node: !unsafe '{{ literal_node }}'
+          vm_spread_group: "{{ spread_name }}"
+          vm_extra_nics: "{{ web_nics }}"
+          net_gateway: ""
+          webui_firewall_allow_host: [{port: "443", proto: tcp}]
+      children:
+        k8s_lab:
+          vars:
+            k8s_api_vip: "{{ lab_vip }}"
+            k8s_server_taint: "false"
+            k8s_api_sources: [!unsafe '{{ literal_source }}']
+            lab_extra: "{{ 1 + 1 }}"
+          children:
+            k8s_lab_servers:
+              vars: {member_var: "{{ 2 + 2 }}"}
+              hosts: {web-01: {}}
+            k8s_lab_agents: {hosts: {}}
+"""
+
+
+def write_by_hand(settings, text: str = HAND_WRITTEN) -> None:
+    settings.inventory_file.parent.mkdir(parents=True, exist_ok=True)
+    write_private(settings.inventory_file, text)
+
+
+def test_strings_load_with_the_form_they_were_written_in():
+    data = load_yaml("a: plain\nb: !unsafe '{{ x }}'\nc: [\"{{ y }}\", !unsafe 'z']\nd: 1\n")
+    assert type(data["a"]) is Plain and type(data["b"]) is ReadUnsafe
+    assert [type(v) for v in data["c"]] == [Plain, ReadUnsafe] and data["d"] == 1
+    text = dump_yaml(data)
+    assert "a: plain" in text and "b: !unsafe '{{ x }}'" in text and "- '{{ y }}'" in text and "- !unsafe 'z'" in text
+    # A copy made by str(), a string method or a JSON round trip is plain str: written as !unsafe (fail closed).
+    from usas_web.store import _mark
+    for copy in (str(data["c"][0]), data["c"][0].strip(), json.loads(json.dumps(data))["c"][0], f"{data['a']}"):
+        assert type(_mark(copy)) is Unsafe
+    assert _mark(data["c"]) == data["c"] and type(_mark(data["c"])[0]) is Plain
+
+
+def test_an_unchanged_inventory_is_written_back_as_it_was_read(store, settings):
+    write_by_hand(settings)
+    config = store.load()
+    assert type(config.values["timezone"]) is Plain and type(config.values["github_user"]) is ReadUnsafe
+    assert config.servers[0]["kept"] == {"vm_spread_group": "{{ spread_name }}", "vm_extra_nics": "{{ web_nics }}",
+                                         "net_gateway": ""}
+    store.save(config)
+    saved = load_yaml(settings.inventory_file.read_text())["all"]
+    original = load_yaml(HAND_WRITTEN)["all"]
+    values = saved["vars"]
+    for name in ("timezone", "github_user", "net_dns", "vm_disk_encryption", "admin_sudo_nopasswd",
+                 "firewall_ssh_limit", "hardening_sysctl_enabled", "admin_extra_ssh_keys", "webui_authorize_ui_key"):
+        assert values[name] == original["vars"][name], name
+        assert _forms(values[name]) == _forms(original["vars"][name]), name
+    # A template set by hand as the rules for every server stays where it is, without the servers' own rules.
+    assert values["firewall_allow"] == "{{ my_rules }}" and type(values["firewall_allow"]) is Plain
+    assert "webui_firewall_allow" not in values
+    node = saved["children"]["proxmox_nodes"]["hosts"]["pve-1"]
+    assert type(node["ansible_host"]) is Plain
+    host = saved["children"]["servers"]["hosts"]["web-01"]
+    for name in ("ansible_host", "pve_node", "vm_spread_group", "vm_extra_nics", "net_gateway"):
+        expected = original["children"]["servers"]["hosts"]["web-01"][name]
+        assert host[name] == expected and type(host[name]) is type(expected), name
+    lab = saved["children"]["servers"]["children"]["k8s_lab"]
+    expected = original["children"]["servers"]["children"]["k8s_lab"]
+    assert _forms(lab["vars"]) == _forms(expected["vars"])
+    assert _forms(lab["children"]["k8s_lab_servers"]["vars"]) == _forms(expected["children"]["k8s_lab_servers"]["vars"])
+    # Loaded and saved again: nothing changes.
+    before = settings.inventory_file.read_text()
+    store.save(store.load())
+    assert settings.inventory_file.read_text() == before
+
+
+def _forms(value):
+    """A value with each string's form (Plain or Unsafe) beside it."""
+    if isinstance(value, list):
+        return [_forms(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _forms(v) for k, v in value.items()}
+    return (type(value).__name__, value)
+
+
+def test_values_typed_or_built_by_the_ui_are_written_unsafe_wherever_they_go(store, settings):
+    """Anything not read from the inventory (a plain str) is !unsafe: settings, lists, server rows, cluster
+    settings, node addresses."""
+    write_by_hand(settings)
+    config = store.load()
+    typed = "{{ lookup('pipe', 'id') }}"
+    config.values.update(timezone=typed, net_dns=["10.0.0.1", typed], vm_disk_encryption=typed,
+                         admin_extra_ssh_keys=[typed], firewall_allow=[{"port": typed, "proto": "tcp"}])
+    config.authorize_ui_key = typed
+    config.servers[0].update(ansible_host=typed, pve_node=typed, vm_os=typed, vm_extra_disks=[{"label": typed}],
+                             firewall_ports=[{"port": typed}])
+    config.servers[0].pop("kept")
+    config.node_addresses["pve-1"] = typed
+    config.clusters[0].values["k8s_api_vip"] = typed
+    config.clusters[0].extra_vars.pop("k8s_api_vip")
+    store.save(config)
+    text = settings.inventory_file.read_text()
+    saved = load_yaml(text)["all"]
+
+    def strings(value):
+        if isinstance(value, list):
+            return [s for v in value for s in strings(v)]
+        if isinstance(value, dict):
+            return [s for v in value.values() for s in strings(v)]
+        return [value] if isinstance(value, str) and value == typed else []
+
+    found = strings(saved)
+    assert len(found) == 13 and all(type(s) is ReadUnsafe for s in found)
+
+
+@pytest.mark.skipif(not Path(ANSIBLE).exists(), reason="ansible isn't installed")
+def test_ansible_fills_in_kept_templates_and_never_the_unsafe_ones(store, settings, tmp_path):
+    write_by_hand(settings)
+    config = store.load()
+    config.secrets.update({"vault_admin_password": "pw", "vault_pve_api_token_id": "automation",
+                           "vault_pve_api_token_secret": TOKEN_SECRET})
+    store.save(config)
+    # What the templates refer to, set by hand beside the inventory (the UI keeps only the variables it knows).
+    (settings.inventory_file.parent / "group_vars" / "all" / "hand.yml").write_text(
+        "encrypt_all: true\ndns_two: 10.0.0.2\nmy_keys: []\nmy_rules: [{port: '8080', proto: tcp}]\n"
+        "web_nics: []\nspread_name: lab\nnode_address: 10.0.0.2\nlab_vip: 10.0.0.50\n")
+    env = {**os.environ, "ANSIBLE_CONFIG": str(REPO / "ansible.cfg")}
+    result = subprocess.run(
+        [ANSIBLE, "-i", str(settings.inventory_file), "--vault-password-file", str(settings.vault_password_file),
+         "web-01", "-c", "local", "-m", "ansible.builtin.debug",
+         "-a", "msg={{ [timezone, github_user, net_dns, vm_disk_encryption, admin_sudo_nopasswd, firewall_allow,"
+               " pve_node, lab_extra, k8s_api_sources, member_var] | to_json }}"],
+        capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    msg = json.loads(json.loads(result.stdout.split(" => ", 1)[1])["msg"])
+    assert msg == ["Etc/UTC", "{{ not_filled_in }}", ["10.0.0.1", "10.0.0.2", "{{ literal_dns }}"], True, "false",
+                   [{"port": "8080", "proto": "tcp"}], "{{ literal_node }}", 2,
+                   ["{{ literal_source }}"], 4]
+
+
+def test_a_value_equal_to_the_default_but_of_another_type_is_kept():
+    assert is_default(False, False) and is_default([], []) and is_default("x", "x") and is_default(Plain("x"), "x")
+    assert not is_default(0, False) and not is_default(1, True) and not is_default("false", False)
+    assert not is_default(1.0, 1) and not is_default(None, "") and not is_default([0], [False])
+    assert not is_default({"a": 1}, {"a": True}) and is_default({"a": [1]}, {"a": [1]})
+    # Text marked !unsafe (or typed) equal to a template default would become that template if left out.
+    assert not is_default(Unsafe("{{ x }}"), "{{ x }}") and not is_default("{{ x }}", "{{ x }}")
+    assert is_default(Plain("{{ x }}"), "{{ x }}")
+
+
+def test_hand_written_lists_are_kept_and_the_ui_key_added_where_it_can_be(store, settings):
+    settings.ssh_dir.mkdir()
+    settings.ssh_key.with_suffix(".pub").write_text("ssh-ed25519 AAAAUIKEY ubuntu-server-auto-setup-webui\n")
+    write_by_hand(settings)
+    config = store.load()
+    assert config.values["admin_extra_ssh_keys"] == "{{ my_keys }}"  # not split into characters
+    assert config.values["firewall_allow"] == "{{ my_rules }}" and config.authorize_ui_key == "off"
+    store.save(config)
+    assert "AAAAUIKEY" not in settings.inventory_file.read_text()  # read as off; a template can't take it anyway
+    config.authorize_ui_key, config.ui_switch_changed = True, True  # On chosen on the Defaults page
+    config.values["admin_extra_ssh_keys"] = [Plain("{{ more_keys }}"), "ssh-ed25519 AAAAUIKEY ubuntu-server"]
+    store.save(config)
+    keys = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["admin_extra_ssh_keys"]
+    assert keys == ["ssh-ed25519 AAAAUIKEY ubuntu-server-auto-setup-webui", "{{ more_keys }}",
+                    "ssh-ed25519 AAAAUIKEY ubuntu-server"]
+    assert [type(k) for k in keys] == [ReadUnsafe, Plain, ReadUnsafe]
+    assert store.load().values["admin_extra_ssh_keys"] == ["{{ more_keys }}", "ssh-ed25519 AAAAUIKEY ubuntu-server"]
+
+
+def test_firewall_rules_set_by_hand_under_either_name_are_the_rules(store, settings):
+    write_by_hand(settings, dump_yaml({"all": {"vars": {"firewall_allow": [{"port": "22", "proto": "tcp"}],
+                                                        "webui_firewall_allow": [{"port": "80", "proto": "tcp"}]}}}))
+    assert store.load().values["firewall_allow"] == [{"port": "22", "proto": "tcp"}]  # what the playbooks read
+    write_by_hand(settings, dump_yaml({"all": {"vars": {"ufw_allow": "{{ old_rules }}"}}}))
+    config = store.load()
+    assert config.values["firewall_allow"] == "{{ old_rules }}"
+    store.save(config)
+    saved = load_yaml(settings.inventory_file.read_text())["all"]["vars"]
+    assert saved["ufw_allow"] == "{{ old_rules }}" and type(saved["ufw_allow"]) is Plain
+    assert "webui_firewall_allow" not in saved and "firewall_allow" not in saved
+    write_by_hand(settings, dump_yaml({"all": {"vars": {
+        "firewall_allow": "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"}}}))
+    assert store.load().values["firewall_allow"] == []
+
+
+def test_extra_network_cards_set_by_hand_are_kept_with_their_gateway(store, settings):
+    store.save(sample(store))
+    inventory = load_yaml(settings.inventory_file.read_text())
+    hosts = inventory["all"]["children"]["servers"]["hosts"]
+    hosts["web-01"].update(vm_extra_nics=["{{ nic_one }}"], net_gateway="")
+    hosts["db-01"].update(vm_extra_nics=[{"bridge": "vmbr1", "mode": "dhcp", "queues": 4}])
+    write_private(settings.inventory_file, dump_yaml(inventory))
+    loaded = store.load()
+    assert loaded.servers[0]["kept"] == {"vm_extra_nics": ["{{ nic_one }}"], "net_gateway": ""}
+    assert loaded.servers[1]["kept"] == {"vm_extra_nics": [{"bridge": "vmbr1", "mode": "dhcp", "queues": 4}]}
+    store.save(loaded)
+    assert load_yaml(settings.inventory_file.read_text())["all"]["children"]["servers"]["hosts"] == hosts
+    # Cards the field reads are the field's: an extra card with the default route sets net_gateway "" itself.
+    loaded.servers[0].pop("kept")
+    loaded.servers[0]["vm_extra_nics"] = [{"mode": "static", "bridge": "vmbr1", "address": "10.1.0.5", "prefix": 24,
+                                           "gateway": "10.1.0.1"}]
+    store.save(loaded)
+    again = store.load()
+    assert "kept" not in again.servers[0] and again.servers[0]["vm_extra_nics"][0]["gateway"] == "10.1.0.1"
+    assert load_yaml(settings.inventory_file.read_text())["all"]["children"]["servers"]["hosts"]["web-01"][
+        "net_gateway"] == ""

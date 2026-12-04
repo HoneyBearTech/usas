@@ -462,7 +462,9 @@ too, add an HA node affinity rule (Proxmox VE 9) or HA group (Proxmox VE 8) for 
 
 The web UI's Servers page has a field for each (**Extra disks**, **Spread group**), checked against the same
 formats. A value it can't show (a template, say) set by hand in `hosts.yml` is kept as written until one is
-entered there. `host_vars/<server>.yml` next to the inventory still works, and applies over `hosts.yml`: the UI
+entered there, and so is any value set by hand that the page leaves as shown, in the form it was written in
+(plain, so Ansible fills in a template, or `!unsafe`); see
+[Values set by hand](web-ui.md#values-set-by-hand). `host_vars/<server>.yml` next to the inventory still works, and applies over `hosts.yml`: the UI
 never writes that folder, and the page notes a field whose variable is set there. The `k8s_*` groups are the
 UI's own (Defaults, Kubernetes clusters), and it keeps what was set in them by hand.
 

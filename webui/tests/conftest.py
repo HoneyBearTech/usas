@@ -10,6 +10,7 @@ from usas_web import remote
 from usas_web.config import from_env
 from usas_web.main import create_app
 from usas_web.remote import RemoteProblem
+from usas_web.schema import Schema
 
 REPO = Path(__file__).resolve().parents[2]
 PASSWORD = "correct horse battery staple"
@@ -171,11 +172,17 @@ def ui(client):
     return client
 
 
+def shown(section: str) -> dict[str, str]:
+    """The hidden <name>__shown each switch's tick box comes with on a page: with it and without the box, the
+    box was unticked (off)."""
+    return {f"{f.name}__shown": "1" for f in Schema(REPO).sections[section] if f.kind == "bool"}
+
+
 PROXMOX = {
     "pve_api_host": "pve.example.lan", "pve_api_port": "8006", "pve_api_user": "ansible@pve",
     "pve_api_token_id": "automation", "pve_api_token_secret": TOKEN_SECRET, "pve_validate_certs": "on",
     "pve_node": "pve-1", "pve_storage": "local-lvm", "pve_efidisk_format": "raw", "pve_bridge": "vmbr0",
-    "pve_vlan": "", "pve_iso_storage": "local",
+    "pve_vlan": "", "pve_iso_storage": "local", **shown("proxmox"),
 }
 DEFAULTS = {
     "github_user": "octocat", "github_keys_url": "https://github.com/{{ github_user }}.keys",
@@ -183,14 +190,14 @@ DEFAULTS = {
     "admin_password": "admin pass {{ x }}", "timezone": "Europe/Berlin", "net_gateway": "10.0.0.1",
     "net_prefix": "24", "net_dns": "10.0.0.1, 1.1.1.1", "net_search": "example.lan",
     "time_sync_servers": "ntp1.example.lan, 192.0.2.123", "autoinstall_storage_layout": "lvm",
-    "autoinstall_tmp_noexec": "on",
+    "autoinstall_tmp_noexec": "on", **shown("defaults"), "authorize_ui_key__shown": "1",
 }
 HARDENING = {
     "ssh_port": "22", "ssh_allow_users": "", "ssh_permit_root_login": "no", "admin_sudo_nopasswd": "on",
     "firewall_ssh_limit": "on", "firewall_ssh_sources": "any", "firewall_allow": "", "fail2ban_ignoreip": "10.0.0.0/24",
     "fail2ban_maxretry": "5", "fail2ban_findtime": "10m", "fail2ban_bantime": "1h",
     "fail2ban_bantime_increment": "on", "fail2ban_bantime_maxtime": "1w", "fail2ban_sshd_mode": "normal",
-    "fail2ban_banaction": "",
+    "fail2ban_banaction": "", **shown("hardening"),
 }
 
 

@@ -228,10 +228,12 @@ The overview lists the steps and whether each is done.
    `data_disks` role's formats (no system folder such as `/var/lib` as the mount, each label and mount its
    own) and added to new VMs only. Servers with the same **Spread group** (letters, digits, `.`, `_` and `-`,
    such as `k8s-lab-servers`) get their VMs on different nodes
-   ([interfaces.md](interfaces.md#disks-and-placement)). A spread group or extra disks set by hand in
-   `hosts.yml` as something the field can't show (a template, say) is kept as it was, and the field says so,
-   until you enter a value there. A value in `inventory/host_vars/<server>.yml` applies over the page's, and the
-   field says that too: the UI never writes that folder.
+   ([interfaces.md](interfaces.md#disks-and-placement)). A spread group, extra disks or extra network cards
+   set by hand in `hosts.yml` as something the field can't show (a template, say) are kept as they were, and
+   the field says so, until you enter a value there; every other column keeps a value set by hand while you
+   leave it as shown ([Values set by hand](#values-set-by-hand)). A value in
+   `inventory/host_vars/<server>.yml` applies over the page's, and the field says that too: the UI never
+   writes that folder.
 5. **Hardening**: the SSH port, the users allowed to log in over SSH, root login, passwordless sudo, the
    firewall's SSH sources and rules for every server, whether Docker-published ports obey the firewall (and
    which sources and ports may reach them), and the Fail2Ban settings. Below them, off until you
@@ -490,8 +492,111 @@ docker exec -it usas ansible-playbook -i /data/inventory/hosts.yml \
   --vault-password-file /data/.vault-pass playbooks/baseline.yml --tags firewall --limit web-01
 ```
 
-Hand edits to `hosts.yml` survive only as far as the UI can read them back: it keeps the variables it has
-fields for, and rewrites the file when you save a page.
+The UI rewrites `hosts.yml` when you save a page. Hand edits survive it: a variable of `all` or of a server
+that the UI has no field for (`encrypt_all`, say, that a template in another setting uses, or an old name such
+as `ubuntu_point_release` that the playbooks still read) is written back exactly as it was, and so is a value
+the UI has a field for until you change it on its page (below). So are the groups: the `servers` group's own
+variables (its `ansible_user` and `ansible_become_password` too, if you changed them) and its children other
+than the clusters, the `proxmox_nodes` group's variables and each node's other variables (its address and user
+while unchanged, `null` included), any other group or host of `all`. The references to the Vault
+(`admin_password: "{{ vault_admin_password }}"` and the like) set by hand as another reference, or the UI's own
+while a file next to the inventory holds the value, stay until that secret is changed on its page. What the UI
+writes itself is the exception: its own key and known_hosts paths, and the servers and nodes it lists.
+
+#### Values set by hand
+
+A value set by hand in `hosts.yml` for a field the UI has is kept exactly as written until you change it on
+its page: a save writes back only what you changed there. "Unchanged" means the field still holds what the
+page showed for the value stored when you save (a line break or Windows line ending the browser adds doesn't
+count). The Proxmox, Defaults, Hardening, Updates and Servers pages, the Kubernetes clusters and the
+"Also authorize this UI's SSH key" switch all work this way; a server row is matched to its stored server by
+the name it was loaded with, so renaming one keeps the rest of its row (and its variables set in a cluster's
+member group). A value is kept even if the playbooks would refuse it: they still check it at the next run. It
+is kept even if it is the role default (`firewall_ssh_limit: true`, `vm_extra_nics: []`): written out, it may
+be there to override a value set elsewhere. Only a value you change to the default on its page is left out, so
+a new release's default applies.
+
+A field left out of a form entirely, as an API client may send it, is kept too, not cleared. For a tick box the
+pages send a hidden `<name>__shown` field beside it: with that field and without the box, the box was unticked
+(off); without either, the switch wasn't sent and stays as it was.
+
+Kept means kept in the form it was written in, too. A plain string is written back plain, so Ansible still
+fills in a template in it (`{{ my_vm_os }}`), and text tagged `!unsafe` stays `!unsafe`. Anything you type, and
+anything the UI builds from what you typed, is written with `!unsafe`, as before: a value only stays a template
+if it was read from the file as one and left alone.
+
+Each page shows such a value as it is and says so under the field:
+
+- A **switch** written as something other than `true` or `false` (`"false"`, `off`, `0`, `yes`, a template)
+  becomes a choice of three: **As written: `off` (the playbooks read it as off)**, **On** and **Off**. The
+  first keeps it; On or Off writes a real `true` or `false`. How the playbooks read it depends on the setting:
+  most use Ansible's `bool` filter (only `true`, `yes`, `on` and `1`, in any case, are on), the Proxmox modules
+  read `pve_validate_certs` as a module's switch (`y`, `t` and spaces around the word count too), and some
+  settings are refused unless they are one of a few words (the note then says "the playbooks refuse this
+  value"); for a template it says "depends on the template". The UI's own switch, "Also authorize this UI's SSH
+  key", is on when it isn't set at all (its default) or set to `true` or a word the bool filter reads as on;
+  anything else set by hand (`null`, `""`, `0.0`, `f`, ` true` with a space, a template) counts as off, so the
+  UI's key is never added where the inventory doesn't clearly ask for it. Nor is it added to extra keys set by
+  hand as a template. Whether the UI's key is in `admin_extra_ssh_keys` changes only when you change this switch
+  from what the page showed, or make or upload the UI's key on the SSH page: editing the other keys, or any
+  other save, never adds or removes it. Changed, the switch is written as you set it and the key follows it. A
+  save that changes neither the extra keys nor this switch leaves `admin_extra_ssh_keys` exactly as stored, and
+  extra keys set to `null` stay `null`. The playbooks install every key in `admin_extra_ssh_keys` (they don't
+  read the switch), so the key preview, the Run page and the VMs page's lockout check count the UI's key exactly
+  when it is there. Where the stored keys and the switch disagree (the switch on, but the keys lack the UI's
+  key), the tick box shows what the keys hold, with a note: ticking it and saving adds the key. Extra keys set
+  as a template count as without the UI's key: replacing them with keys on the page doesn't add it unless you
+  tick the box too. Extra keys set as a template, whole or some of them, are listed as written in the key
+  previews and the Run page: the playbooks install what they give, which the UI can't show, and a
+  run that installs keys asks for the "These are my keys" tick instead of refusing to start. This choice
+  exists so a save never turns a switch written as text into a real `true` or `false` you didn't choose: a tick
+  box can only show on or off, and a save used to write whatever it showed, even for a template.
+- A **drop-down** offers the value as its first choice, **As written: …** (an empty value too, rather than the
+  first choice); a set of tick boxes offers it as a ticked **As written** box, which keeps it while it alone is
+  ticked (untick it and tick the components you want to replace it). Like a switch, a set of tick boxes comes
+  with a hidden `<name>__shown`: an API client that leaves both out keeps the setting.
+- **Any other field** shows the value as written, with a note when it is a template or something the field
+  wouldn't take as typed.
+
+The pages' own checks read such values the way the playbooks do where that is certain (encryption set to
+`yes` is on, Secure Boot set to `"no"` is off), and leave a template to the playbooks' own checks rather than
+refusing the page: a number setting or an OS set as a template, a template among the allowed SSH users, extra
+network cards set by hand (which may carry the default route), a server's own `net_gateway`, an OS or install
+method the catalog doesn't have (kept while unchanged; the playbooks refuse it before creating a VM). Text set
+by hand as the users allowed to log in over SSH gets a warning: the SSH hardening role would read it letter by
+letter and lock every user out. For its own previews, the UI uses the role default for a number it can't read
+(the SSH port, say). Its own Proxmox calls (the connection test, the VMs page, the status) don't guess: with the
+API host or port set as a template, empty, `null`, or a port it can't read, it doesn't call the API at all and
+says why, so the token goes nowhere else; only a port that isn't set at all is 8006. They verify the certificate unless
+`pve_validate_certs` is `false` itself, as the Proxmox page writes it; text set by hand, `"false"` too, keeps
+the check on.
+
+**Firewall rules set by hand.** The UI writes the rules for every server as `webui_firewall_allow` and each
+server's own as `webui_firewall_allow_host`, joined by its template `firewall_allow: "{{ webui_firewall_allow
++ (webui_firewall_allow_host | default([])) }}"`. A `firewall_allow` (or `ufw_allow`) set by hand as anything
+else, a list, a template, even `[]` or a copy of that template tagged `!unsafe`, is kept exactly as written,
+and the UI doesn't add the servers' own rules to it: a server's rules left over from before don't open ports
+the inventory doesn't open. The Servers page says so beside each server's rules. Once you change the rules for
+every server on the Hardening page, they are the UI's again, written with its template. While a server has rules
+of its own that nothing reads, that change is refused (it would turn them on): clear them on the Servers page and
+save first, or change them there, which makes them that server's rules once the Hardening page's are saved.
+
+A save that changes no rules (on the Hardening page for every server, on the Servers page for one) leaves every
+firewall variable as it was, so the playbooks read the same rules on every server: the UI's template (under either
+name), its variables, rules set by hand, a server's rules left over without the template, which nothing reads. A
+server's own rules changed on the Servers page go under the name the rules for every server read them by; where
+`all` sets no rules at all, that save starts the UI's template, with none for every server (as the Hardening page
+shows). Rules for every server changed on the Hardening page apply to every server that read those of `all`
+before. Neither save may change what the firewall opens on another server, whose rules you didn't change: if
+starting the UI's template would turn on that server's rules left over (which nothing read), or hide its own
+`firewall_allow` or `ufw_allow` set by hand, the save is refused and names the server, what it reads now and what
+it would read. Clear or change that server's rules on the Servers page (in the same save there; before saving the
+Hardening page): a server whose rules you changed gets the rules shown. Where a server's rules involve a template
+set by hand (its own `firewall_allow`, say, or rules for every server set as a template), or a value that isn't a
+list of rules, the UI can't tell what the template reads: a save that sets, changes or moves any firewall variable
+for that server (under either name) is refused the same way, and the UI never moves one from one name to another
+for it. A VMs page run that gives a VM its own rules adds them to the rules for every server the inventory gives
+it, as the preview shows them.
 
 ### Backing up and moving
 
@@ -514,9 +619,23 @@ users on the servers can do).
 
 From 0.7.0 the UI writes the servers' group as `servers` and the firewall settings as `firewall_*`
 (`webui_firewall_allow`, `webui_firewall_allow_host`). It reads an inventory written by an older version
-(`ubuntu_servers`, `ufw_*`, `webui_ufw_*`) and writes it back with the new names the next time you save any
-page. The **Ubuntu point release** field is gone: the OS catalog pins the point release, and a value saved
-before is dropped on that save.
+(`ubuntu_servers`, `ufw_*`, `webui_ufw_*`). The group is written back as `servers` the next time you save any
+page; the variables keep their old names until you change them. The firewall rules move to the new names when you
+change the rules for every server on the Hardening page. The SSH limit and sources changed on the Hardening page
+apply to every server that doesn't set its own, and a server's own (under either name) still applies to it: where
+`all` sets `firewall_ssh_limit` (or `firewall_ssh_sources`), the value is written there (even at the default,
+where the old name is set too); else under `ufw_ssh_limit` and `ufw_ssh_sources` where `all` or a server (in
+`hosts.yml` or `host_vars/`) sets the old name (the role reads the new names from the old ones, so a server's own
+`ufw_ssh_limit` still overrides them); else under the new name. Before writing a changed value, the UI looks for
+both names wherever else Ansible reads them: `all.hosts` and every group and host in `hosts.yml`, and
+`group_vars/` and `host_vars/` next to it (files named `.yml`, `.yaml`, `.json` or without an extension, and
+folders of them at any depth). A server's own value there is kept applying as above. The change is refused, with
+the place named, where a group sets either name (`group_vars/all/ssh.yml` too, which applies over `hosts.yml`),
+where a server's own value under the old name would be hidden by `all`'s new name (a template there too), or where
+a file or folder there can't be read (an encrypted file, say): change it there, then save here. The **Ubuntu point
+release** field is gone: the OS catalog pins the point release. A value saved before is kept as written, like any
+variable the UI has no field for, and the playbooks still read it: remove `ubuntu_point_release` from `hosts.yml`
+to follow the catalog.
 
 ## Settings
 

@@ -6,6 +6,8 @@ USAS_UPDATE_FIXTURES=1 python -m pytest tests/test_frontend_fixtures.py (see doc
 import json
 import os
 
+from usas_web.store import dump_yaml, load_yaml, write_private
+
 from .conftest import DEFAULTS, HARDENING, PROXMOX, REPO, post
 
 FIXTURES = REPO / "webui" / "frontend" / "test" / "fixtures" / "sections.json"
@@ -32,6 +34,16 @@ def answers(ui) -> dict:
                                                 "clusters")}
     data["defaults"]["timezones"] = ["America/Chicago", "Etc/UTC", "Europe/Berlin"]  # a few are enough
     data["updates"]["timezones"] = data["defaults"]["timezones"]
+    # Values set by hand in hosts.yml that the pages keep as written: their notes and the switches' three choices.
+    path = ui.app_state.settings.inventory_file
+    inventory = load_yaml(path.read_text())
+    inventory["all"]["vars"].update(
+        admin_sudo_nopasswd="false", hardening_sysctl_enabled=0, fail2ban_maxretry="{{ retries }}",
+        vm_disk_encryption="{{ encrypt_all }}", net6_mode="{{ v6 }}", net_dns=["10.0.0.1", "{{ dns_two }}"],
+        webui_authorize_ui_key="off")
+    write_private(path, dump_yaml(inventory))
+    data["kept"] = {k: ui.get(f"/api/{k}").json() for k in ("defaults", "hardening")}
+    data["kept"]["defaults"]["timezones"] = data["defaults"]["timezones"]
     return data
 
 

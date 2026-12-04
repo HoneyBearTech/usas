@@ -10,10 +10,12 @@ write-only: they go into the Vault and are never sent back, and their values nev
 import ipaddress
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .schema import Field, Invalid, Schema, parse_value, token_vault_name
+from .readings import certainly_on, readable_int, templated
+from .schema import SHOWN, Field, Invalid, Schema, form_value, parse_value, token_vault_name
 from .store import MEMBER_GROUPS, Cluster, Config
 
 MAX_CLUSTERS = 16
@@ -84,28 +86,53 @@ def address_problem(address: str, config: Config) -> str:
     return ""
 
 
-def parse(form: Any, schema: Schema, config: Config) -> Parsed:
+def stored_value(cluster: Cluster, f: Field) -> Any:
+    """A cluster's value for a field as the page shows it: the form's, else one set by hand that the field can't
+    show as it is (kept as written), else the default."""
+    if f.name in cluster.values:
+        return cluster.values[f.name]
+    return cluster.extra_vars.get(f.name, f.default)
+
+
+def parse(form: Any, schema: Schema, config: Config,
+          unchanged: Callable[[Field, Any, Any], bool] = lambda f, stored, raw: False) -> Parsed:
     """The clusters of the Defaults page's form (clusters-<row>-<field>, cluster_count rows, a row's "original"
-    being the name it was loaded with) and the errors by field name."""
+    being the name it was loaded with) and the errors by field name. A field of a saved cluster that is
+    unchanged(field, stored value, form value) keeps its stored value as it was (main.unchanged)."""
     text = str(form.get("cluster_count", "0"))
     count = min(int(text) if text.isdigit() else 0, MAX_CLUSTERS)
     old = {c.name: c for c in config.clusters}
     result = Parsed(clusters=[])
     seen: dict[str, int] = {}
+    matched: set[str] = set()
     for i in range(count):
         prefix = f"clusters-{i}-"
         original = str(form.get(prefix + "original") or "")
+        if original in matched:  # each saved cluster is one row's: another row naming it is a new cluster
+            original = ""
         cluster = Cluster(name="")
         if original in old:  # kept as it was where the form has no field for it
+            matched.add(original)
             kept = old[original]
             cluster = Cluster(name=original, extra_vars=dict(kept.extra_vars), member_vars=dict(kept.member_vars),
                               other_children=dict(kept.other_children), other_members=dict(kept.other_members),
-                              member_host_vars=dict(kept.member_host_vars), under_servers=kept.under_servers)
+                              member_host_vars=dict(kept.member_host_vars), under_servers=kept.under_servers,
+                              stored=dict(kept.stored))
         for f in schema.cluster_fields:
-            raw: Any = form.get(prefix + f.name)
+            raw: Any = form_value(form, prefix + f.name, f)
             if f.kind == "list" and f.choices is not None:
-                raw = "\n".join(str(v) for v in form.getlist(prefix + f.name))
+                # A box per choice: none ticked is a list without them if the form had the boxes (their hidden
+                # <name>__shown beside them), else left out of the form (an API client's): kept as it was.
+                ticked = [str(v) for v in form.getlist(prefix + f.name)]
+                shown = form.get(prefix + f.name + SHOWN) is not None
+                raw = "\n".join(ticked) if ticked or shown else None
             try:
+                if original in old and f.name != "name" and unchanged(f, stored_value(old[original], f), raw):
+                    if f.name in old[original].values:  # kept as it was (one set by hand stays in extra_vars)
+                        cluster.values[f.name] = old[original].values[f.name]
+                    elif f.name not in cluster.extra_vars:
+                        cluster.values[f.name] = f.default
+                    continue
                 value = parse_value(f, raw)
             except Invalid as exc:
                 result.errors[prefix + f.name] = exc.message
@@ -116,8 +143,6 @@ def parse(form: Any, schema: Schema, config: Config) -> Parsed:
                     result.errors[prefix + "name"] = "Another cluster already has this name."
                 seen[value] = i
                 continue
-            if f.name in cluster.extra_vars and value in (None, "", [], f.default):
-                continue  # left empty: the value set by hand stays
             cluster.values[f.name] = value
             cluster.extra_vars.pop(f.name, None)  # the form's value replaces one set by hand
         _check_cluster(cluster, prefix, result.errors)
@@ -139,12 +164,19 @@ def parse(form: Any, schema: Schema, config: Config) -> Parsed:
 
 
 def _check_cluster(cluster: Cluster, prefix: str, errors: dict[str, str]) -> None:
-    """What roles/k3s/tasks/check.yml refuses about one cluster's settings."""
-    values = cluster.values
-    vip, pool = str(values.get("k8s_api_vip") or ""), str(values.get("k8s_lb_pool") or "")
+    """What roles/k3s/tasks/check.yml refuses about one cluster's settings. Values set by hand count; one the web
+    UI can't read for certain (a template) is left to that check."""
+    def value(name: str) -> Any:
+        return cluster.values[name] if name in cluster.values else cluster.extra_vars.get(name)
+
+    vip, pool, disable = value("k8s_api_vip"), value("k8s_lb_pool"), value("k8s_disable")
+    if templated(vip) or templated(pool) or not isinstance(vip or "", str) or not isinstance(pool or "", str):
+        return
+    vip, pool = str(vip or ""), str(pool or "")
     if pool and not vip and prefix + "k8s_api_vip" not in errors:
         errors.setdefault(prefix + "k8s_lb_pool", "A LoadBalancer pool needs the API address: kube-vip announces both.")
-    if pool and "servicelb" not in (values.get("k8s_disable") or []) and prefix + "k8s_disable" not in errors:
+    known = disable is None or (isinstance(disable, list) and not templated(disable))
+    if pool and known and "servicelb" not in (disable or []) and prefix + "k8s_disable" not in errors:
         errors.setdefault(prefix + "k8s_lb_pool", "A LoadBalancer pool needs servicelb left out: k3s' own load "
                                                   "balancer would take the services' addresses too.")
     if vip and pool:
@@ -198,15 +230,18 @@ def generate_token() -> str:
 
 
 def apply_renames(config: Config, parsed: Parsed) -> None:
-    """Moves the servers and the saved tokens of a renamed cluster to its new name."""
+    """Moves the servers and the saved tokens of a renamed cluster to its new name, all at once (two clusters may
+    swap names in one save)."""
+    for server in config.servers:
+        if server.get("k8s_cluster") in parsed.renamed:
+            server["k8s_cluster"] = parsed.renamed[server["k8s_cluster"]]
+    moved: dict[str, str] = {}
     for old, new in parsed.renamed.items():
-        for server in config.servers:
-            if server.get("k8s_cluster") == old:
-                server["k8s_cluster"] = new
         for template in ("vault_k8s_token_{}", "vault_k8s_agent_token_{}"):
             before, after = template.format(old.replace("-", "_")), template.format(new.replace("-", "_"))
-            if before in config.secrets and after not in parsed.tokens:
-                config.secrets[after] = config.secrets.pop(before)
+            if before in config.secrets:
+                moved[after] = config.secrets.pop(before)
+    config.secrets.update({after: token for after, token in moved.items() if after not in parsed.tokens})
 
 
 def drain(config: Config, cluster: Cluster | None, default: Any, vmid: int | None = None) -> bool:
@@ -215,13 +250,16 @@ def drain(config: Config, cluster: Cluster | None, default: Any, vmid: int | Non
     if cluster is None:
         return default is True
     layers: list[Any] = []
-    server = next((s for s in config.servers if vmid is not None and s.get("pve_vmid") == vmid), None)
+    server = next((s for s in config.servers if vmid is not None and readable_int(s.get("pve_vmid")) == vmid), None)
     if server is not None and server.get("k8s_cluster") == cluster.name:
         kind = next((k for k, role in MEMBER_GROUPS.items() if role == server.get("k8s_role")), "")
-        layers += [cluster.member_host_vars.get(server["name"]), cluster.member_vars.get(kind)]
+        # Host vars first: the server's own under servers' hosts (read after the member groups, so they win), then
+        # those set in its member group, then the groups' vars.
+        layers += [config.stored_hosts.get(str(server["name"])), cluster.member_host_vars.get(server["name"]),
+                   cluster.member_vars.get(kind)]
     for values in (*layers, cluster.extra_vars, cluster.values):
         if isinstance(values, dict) and DRAIN_VAR in values:
-            return values[DRAIN_VAR] is True or str(values[DRAIN_VAR]).lower() == "true"
+            return certainly_on(DRAIN_VAR, values[DRAIN_VAR])  # a template or a refused value: not known to drain
     return default is True
 
 
@@ -229,7 +267,8 @@ def membership(config: Config, vmid: int | None, tags: list[str]) -> dict[str, A
     """A VM's cluster and role: from the inventory if it is a member there, else from its usas-k8s tag (a VM the
     inventory doesn't make a member, so no run treats it as one)."""
     for server in config.servers:
-        if vmid is not None and server.get("pve_vmid") == vmid and server.get("k8s_role") in ("server", "agent"):
+        if (vmid is not None and readable_int(server.get("pve_vmid")) == vmid
+                and server.get("k8s_role") in ("server", "agent")):
             return {"cluster": str(server["k8s_cluster"]), "role": str(server["k8s_role"]), "inventory": True}
     for tag in tags:
         match = TAG.match(str(tag))

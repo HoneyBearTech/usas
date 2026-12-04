@@ -969,10 +969,18 @@ input[type="radio"] {
 }
 
 .help,
-.saved {
+.saved,
+.note {
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+/* A value set by hand that the page keeps as written (main.py value_note), under its field. */
+.field .note,
+.check-group .note {
+  border-left: 3px solid var(--border);
+  padding-left: var(--space-2);
 }
 
 .help code,
@@ -1166,11 +1174,6 @@ td a {
   max-width: 14rem;
 }
 
-/* A value the page keeps or that host_vars sets, under its field. */
-.servers .note {
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
 
 /* --- VMs ---------------------------------------------------------------------------------------------------- */
 

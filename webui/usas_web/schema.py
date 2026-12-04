@@ -792,9 +792,10 @@ def lvm_volumes_valid(volumes: Any, formats: dict[str, Any]) -> bool:
 
 def format_lvm_volumes(volumes: Any, formats: dict[str, Any]) -> str:
     """The volume sizes as the field shows them: as "name size, ..." text only for a mapping the role takes whose
-    text reads back as the same folders and sizes; any other stored value as written in JSON (YAML's flow form),
-    which the field refuses, so an unchanged save never turns what the role would refuse into something else (the
-    browser's one-line input drops line breaks, and an empty field means the defaults)."""
+    text reads back as the same folders and sizes; text as it is; any other stored value as written in JSON (YAML's
+    flow form). A value set by hand is kept as written while the field isn't changed (main.unchanged)."""
+    if isinstance(volumes, str):
+        return volumes
     if lvm_volumes_valid(volumes, formats):
         text = ", ".join(f"{name} {size}" for name, size in volumes.items())
         try:
@@ -815,6 +816,20 @@ def format_ufw_rule(rule: dict[str, Any]) -> str:
 def split_list(raw: str, commas: bool = True) -> list[str]:
     separators = r"[\r\n,]+" if commas else r"[\r\n]+"
     return [item.strip() for item in re.split(separators, raw or "") if item.strip()]
+
+
+# The hidden field each switch's tick box comes with (<name>__shown): a form that has it but not the box sent the
+# box unticked; one that has neither left the switch out (an API client), and the stored value is kept.
+SHOWN = "__shown"
+
+
+def form_value(form: Any, name: str, f: Field) -> Any:
+    """A field's value as a form sent it: a switch's tick box sent unticked is "" (off), one not sent at all None,
+    like any other field left out."""
+    raw = form.get(name)
+    if raw is None and f.kind == "bool" and form.get(name + SHOWN) is not None:
+        return ""
+    return raw
 
 
 def parse_value(f: Field, raw: Any) -> Any:
@@ -892,8 +907,10 @@ def display_value(f: Field, value: Any) -> Any:
     if isinstance(value, bool):  # as YAML writes it
         return "true" if value else "false"
     if f.kind == "list":
+        if not isinstance(value, list):  # set by hand as something else (a number): shown as written
+            return json.dumps(value, default=str)
         if f.pattern == "ufw_rule":
-            return "\n".join(format_ufw_rule(r) for r in value or [])
+            return "\n".join(format_ufw_rule(r) if isinstance(r, dict) else str(r) for r in value or [])
         if f.pattern == "network_cards":
             return "\n".join(format_nic(n) for n in value or [] if isinstance(n, dict))
         if f.pattern == "data_disks":

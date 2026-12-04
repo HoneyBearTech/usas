@@ -16,7 +16,7 @@ from usas_web import keysettings, remote
 from usas_web import main as m
 from usas_web.remote import PveResult, RemoteProblem
 from usas_web.sshkeys import HostKey, KeyProblem
-from usas_web.store import dump_yaml, load_yaml, write_private
+from usas_web.store import _kind, dump_yaml, load_yaml, write_private
 
 from .conftest import (
     DEFAULTS,
@@ -516,7 +516,7 @@ def test_defaults_save_and_preview(ui, keys_server):
 
 
 def test_defaults_preview_lists_the_ui_key_once(ui, keys_server):
-    ui.app_state.keys.generate()
+    make_key(ui)
     ui_key = ui.app_state.keys.public_key()
     keys_server.body = f"{GITHUB_KEY}\n{ui_key.rsplit(' ', 1)[0]} published\n"
     r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat", "authorize_ui_key": "on",
@@ -525,7 +525,8 @@ def test_defaults_preview_lists_the_ui_key_once(ui, keys_server):
     # Each key once, by its type and key material; the later entry's comment is kept.
     assert [(k["comment"], k["source"]) for k in data["keys"]] == [
         ("again", "extra"), ("ubuntu-server-auto-setup-webui", "ui")]
-    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat"})  # not authorized onto the servers
+    r = post(ui, "/defaults", {"action": "preview", "github_user": "octocat",  # not authorized onto the servers
+                               "authorize_ui_key__shown": "1"})
     assert [k["source"] for k in r.json()["keys"]["keys"]] == ["github", "github"]
 
 
@@ -700,61 +701,32 @@ def test_disk_encryption_with_the_lvm_split_layout(ui):
     assert ui.app_state.store.load().values["autoinstall_storage_layout"] == "lvm-split"
 
 
-def test_lvm_split_sizes_set_by_hand_are_shown(ui, settings):
-    """Sizes edited by hand in the inventory as a mapping the role takes (sizes as text too) are shown in the field's
-    format and saved again as numbers; anything the role would refuse is shown so that an unchanged save is
-    refused on the field."""
-    configure(ui)
-    for value, shown in (({"root": "12", "home": 3}, "root 12, home 3"), ({"root": "12G"}, '{"root": "12G"}'),
-                         (["root"], '["root"]'), (12, "12")):
-        inventory = load_yaml(settings.inventory_file.read_text())
-        inventory["all"]["vars"]["autoinstall_lvm_volumes"] = value
-        write_private(settings.inventory_file, dump_yaml(inventory))
-        data = get(ui, "/api/defaults").json()
-        assert data["values"]["autoinstall_lvm_volumes"] == shown
-        r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
-        if value != {"root": "12", "home": 3}:
-            assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, shown
-            continue
-        assert r.status_code == 200, shown
-        written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
-        assert written == {"root": 12, "home": 3}
-
-
-@pytest.mark.parametrize(("value", "shown"), [({"root": "10, home 4"}, '{"root": "10, home 4"}'),
-                                              ({"root": "10", "var": " 6"}, '{"root": "10", "var": " 6"}'),
-                                              ("root 10, home 4", '"root 10, home 4"'),
-                                              ({"root": "1\n0"}, '{"root": "1\\n0"}'), ({"": ""}, '{"": ""}')])
-def test_lvm_split_sizes_the_role_refuses_dont_turn_into_others_on_save(ui, settings, value, shown):
-    """A stored value the role refuses whose field text would read as other, valid volumes (a size holding more
-    sizes, a size with a space, text in the field's own syntax rather than a mapping) is shown as written, so an
-    unchanged save is refused on the field instead of writing new volumes."""
+@pytest.mark.parametrize("value", [{"root": "12", "home": 3}, {"root": "12G"}, ["root"], 12, {"root": "10, home 4"},
+                                   {"root": "10", "var": " 6"}, "root 10, home 4", {"root": "1\n0"}, {"": ""}, "", "  ",
+                                   None, {}, [], False])
+def test_lvm_split_sizes_set_by_hand_are_kept_as_written(ui, settings, value):
+    """Sizes set by hand in the inventory as anything but what the field writes (sizes as text, or a value the role
+    refuses) are shown as written, with a note, and a save that doesn't change the field keeps them as they were,
+    also as the browser's one-line input sends them: the role refuses a bad value before any VM is created. Changed
+    on the page, the field is checked like any typed value, and empty means the role's defaults."""
     configure(ui)
     inventory = load_yaml(settings.inventory_file.read_text())
     inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
     write_private(settings.inventory_file, dump_yaml(inventory))
-    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
-    # As shown (on one line, not blank), and as the browser's one-line input sends it (line breaks removed).
-    assert "\n" not in shown and "\r" not in shown and shown.strip()
+    data = get(ui, "/api/defaults").json()
+    shown = data["values"]["autoinstall_lvm_volumes"]
+    assert data["notes"]["autoinstall_lvm_volumes"]["kind"] == "text"
     for sent in (shown, shown.replace("\r", "").replace("\n", "")):
         r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": sent})
-        assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}, sent
-        assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == value
-
-
-@pytest.mark.parametrize(("value", "shown"), [("", '""'), ("  ", '"  "'), (None, "null"), ({}, "{}"), ([], "[]"),
-                                              (False, "false")])
-def test_lvm_split_volumes_set_empty_by_hand_are_refused(ui, settings, value, shown):
-    """Only volume sizes not set at all are the role's defaults: an empty or other value the role would refuse,
-    set by hand, is shown as written and refused on save, on the field, never saved as the defaults."""
-    configure(ui)
-    inventory = load_yaml(settings.inventory_file.read_text())
-    inventory["all"]["vars"].update(autoinstall_storage_layout="lvm-split", autoinstall_lvm_volumes=value)
-    write_private(settings.inventory_file, dump_yaml(inventory))
-    assert get(ui, "/api/defaults").json()["values"]["autoinstall_lvm_volumes"] == shown
-    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": shown})
+        assert r.status_code == 200, (sent, r.json())
+        written = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"]
+        assert written == value and isinstance(written, type(value)) and _kind(written) == _kind(value)
+    r = post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 4"})
     assert r.status_code == 422 and set(r.json()["errors"]) == {"autoinstall_lvm_volumes"}
-    # Cleared on the page, the field takes the role's defaults.
+    assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": "root 13, home 3"}
+                ).status_code == 200
+    assert load_yaml(settings.inventory_file.read_text())["all"]["vars"]["autoinstall_lvm_volumes"] == {
+        "root": 13, "home": 3}
     assert post(ui, "/defaults", {"action": "save", **SPLIT, "autoinstall_lvm_volumes": ""}).status_code == 200
     assert "autoinstall_lvm_volumes" not in load_yaml(settings.inventory_file.read_text())["all"]["vars"]
 
@@ -889,7 +861,7 @@ def test_servers_os(ui):
     assert get(ui, "/api/servers").json()["rows"][0]["vm_install_method"] == "cloud_image"
     assert post(ui, "/servers", {**row, "servers-0-vm_os": "ubuntu-24.04"}).status_code == 200
     assert get(ui, "/api/servers").json()["rows"][0]["vm_os"] == "ubuntu-24.04"
-    post(ui, "/servers", row)
+    post(ui, "/servers", {**row, "servers-0-vm_os": ""})  # emptied (a field left out is kept as it was)
     assert "vm_os" not in ui.app_state.store.load().servers[0]
     defaults = {f["name"]: f for f in get(ui, "/api/defaults").json()["fields"]}
     assert defaults["vm_os"]["label"] == "Default OS" and defaults["vm_os"]["default"] == "ubuntu-26.04"
@@ -968,10 +940,10 @@ def test_x86_64_v3_releases_need_the_node_s_cpu(ui, monkeypatch):
     assert post(ui, "/servers", {**row, "servers-0-vm_os": "alma-10"}).status_code == 200
     r = post(ui, "/defaults", {**DEFAULTS, "vm_os": "centos-stream-10", "vm_install_method": "cloud_image"})
     assert r.status_code == 200  # web-00 has its own OS
-    r = post(ui, "/servers", row)  # and now the default one
+    r = post(ui, "/servers", {**row, "servers-0-vm_os": ""})  # and now the default one (emptied: left out is kept)
     assert r.status_code == 422 and r.json()["errors"]["servers-0-vm_os"].startswith("CentOS Stream 10 needs")
-    assert post(ui, "/defaults", {**DEFAULTS, "vm_install_method": "cloud_image"}).status_code == 200
-    assert post(ui, "/servers", row).status_code == 200
+    assert post(ui, "/defaults", {**DEFAULTS, "vm_os": "", "vm_install_method": "cloud_image"}).status_code == 200
+    assert post(ui, "/servers", {**row, "servers-0-vm_os": ""}).status_code == 200
     r = post(ui, "/defaults", {**DEFAULTS, "vm_os": "centos-stream-10", "vm_install_method": "cloud_image"})
     assert r.status_code == 422
     assert r.json()["errors"]["vm_os"].startswith("web-00: CentOS Stream 10 needs an x86-64-v3")
@@ -1171,7 +1143,7 @@ def test_servers_spread_groups_and_extra_disks(ui):
     assert "host_vars/web-00 sets this" in data["notes"][0]["vm_extra_disks"] and len(data["notes"][0]) == 1
     swapped = {"server_count": "2", "servers-0-name": "web-01", "servers-0-ansible_host": "10.0.0.11",
                "servers-0-pve_vmid": "4001", "servers-1-name": "web-00", "servers-1-ansible_host": "10.0.0.10",
-               "servers-1-pve_vmid": "4000"}
+               "servers-1-pve_vmid": "4000", "servers-1-vm_spread_group": ""}  # a field left out would be kept
     assert post(ui, "/servers", swapped).status_code == 200
     hosts = load_yaml(path.read_text())["all"]["children"]["servers"]["hosts"]
     assert hosts["web-01"]["vm_spread_group"] == "{{ group_name }}" and "vm_spread_group" not in hosts["web-00"]
@@ -1382,9 +1354,7 @@ def test_each_node_in_use_gets_its_own_address_and_host_key(ui, monkeypatch):
     # A node no server uses any more keeps its address until it is removed; one in use can't be removed.
     r = post(ui, "/ssh", {"action": "remove", "node": "pve-2"})
     assert r.status_code == 422 and "Servers still use pve-2" in r.json()["error"]
-    rows.pop("servers-1-pve_node")
-    rows.pop("servers-2-pve_node")
-    post(ui, "/servers", rows)
+    post(ui, "/servers", {**rows, "servers-1-pve_node": "", "servers-2-pve_node": ""})  # emptied (left out is kept)
     data = get(ui, "/api/ssh").json()
     assert [(n["name"], n["in_use"]) for n in data["nodes"]] == [("pve-1", True), ("pve-2", False)]
     assert "Removed node pve-2's" in post(ui, "/ssh", {"action": "remove", "node": "pve-2"}).json()["message"]
@@ -1611,6 +1581,12 @@ def test_the_iso_storage_is_picked_from_the_storages_that_allow_isos(ui, monkeyp
 # --- VMs ----------------------------------------------------------------------------------------------------
 
 
+def make_key(c) -> None:
+    """The UI's SSH key, made on the SSH page, which puts it in the inventory's keys as the Defaults page says."""
+    r = post(c, "/ssh", {"action": "generate", "replace": "on"})
+    assert r.status_code == 200, r.json()
+
+
 def fake_pve(monkeypatch, version="9.1.1", agent_status=200, resources=None, calls=None, extra=None):
     """Answers the VMs page's API calls: two VMs, one with an agent; extra adds answers by path."""
     def get(url, **kw):
@@ -1745,7 +1721,7 @@ def test_vms_pin_plan_and_check(ui, monkeypatch):
     r = post(ui, "/vms/hostkey", {"action": "trust", "vmid": "101", "confirm": "on"})
     assert r.status_code == 200 and r.json()["pinned"]
     assert "usas-pve-101" in ui.app_state.keys.pins()
-    ui.app_state.keys.generate()
+    make_key(ui)
     r = post(ui, "/vms/hostkey", {"action": "test", "vmid": "101", "address": "10.0.0.51", "port": "",
                                   "user": "ubuntu"})
     assert r.status_code == 200 and "ubuntu@10.0.0.51" in r.json()["message"]
@@ -1804,7 +1780,7 @@ def test_vms_plan_refuses(ui, monkeypatch):
     assert r.status_code == 422 and "preset" in r.json()["errors"]
     r = post(ui, "/vms/plan", {"vmid": [str(n) for n in range(100, 126)], "preset": "full"})
     assert r.status_code == 422 and "at most 25" in r.json()["errors"]["selection"]
-    ui.app_state.keys.generate()
+    make_key(ui)
     r = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "keys", "vm-101-address": "10.0.0.51",
                                "vm-101-user": "ubuntu"})
     assert r.status_code == 422 and "Trust VM 101" in r.json()["errors"]["vm-101-hostkey"]
@@ -1814,7 +1790,7 @@ def test_vms_plan_needs_the_api_and_a_cluster(ui, monkeypatch):
     r = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "full"})
     assert r.status_code == 409
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
 
     def down(url, **kw):
         raise requests.exceptions.ConnectionError()
@@ -1829,7 +1805,7 @@ def test_vms_run_refused_while_another_runs(ui, monkeypatch):
     scan_answers(monkeypatch)
     r = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "keys"})
     assert r.status_code == 422 and "SSH key first" in r.json()["errors"]["selection"]
-    ui.app_state.keys.generate()
+    make_key(ui)
     post(ui, "/vms/hostkey", {"action": "scan", "vmid": "101", "address": "10.0.0.51"})
     post(ui, "/vms/hostkey", {"action": "trust", "vmid": "101", "confirm": "on"})
     reviewed = post(ui, "/vms/plan", {"vmid": ["101"], "preset": "keys", "vm-101-address": "10.0.0.51",
@@ -1854,7 +1830,7 @@ def test_vms_run_refused_while_another_runs(ui, monkeypatch):
 def checked(ui, monkeypatch, override=False):
     """A finished check run of a plan for VM 101 (outside the inventory), with its key pinned."""
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     resources = [{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu", "status": "running"}]
     fake_pve(monkeypatch, resources=resources)
     scan_answers(monkeypatch)
@@ -1956,7 +1932,7 @@ SNAPSHOT_OK = {"/access/permissions?path=/vms/101": {"/vms/101": {"VM.Audit": 1,
 def pinned(ui, monkeypatch, extra=None):
     """VM 101 (outside the inventory, tagged for an update group and managed by HA) with its key pinned."""
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     resources = [{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu", "status": "running",
                   "tags": "usas-group-web;prod", "hastate": "started"}]
     fake_pve(monkeypatch, resources=resources, extra=extra)
@@ -2081,7 +2057,7 @@ def test_updates_from_the_run_page_write_their_report_to_the_data_folder(ui):
 
 def test_pins_forgotten_and_adopted_are_audited(ui, monkeypatch):
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     fake_pve(monkeypatch)
     scan_answers(monkeypatch)
     known = ui.app_state.settings.known_hosts
@@ -2244,7 +2220,7 @@ def test_the_run_page_shows_the_keys_and_every_new_server_needs_a_look(ui):
     # The first time, no server has had keys from the web UI.
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": ["web-00", "web-01"],
                                  "own_settings": None, "own_unchecked": False,
-                                 "all_settings": None, "none_for_others": False}
+                                 "all_settings": None, "none_for_others": False, "templated": None}
     assert keys["confirm"] is True and keys["blocked"] is False
 
 
@@ -2293,7 +2269,7 @@ def test_what_a_successful_run_remembers(ui, monkeypatch):
     # The same keys again: nothing to look at, and no tick.
     assert run_keys(ui)["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None,
                                         "own_settings": None, "own_unchecked": False,
-                                 "all_settings": None, "none_for_others": False}
+                                 "all_settings": None, "none_for_others": False, "templated": None}
     assert run_keys(ui)["confirm"] is False
     assert keys_run(ui, monkeypatch, "keys", tick=False).status == "succeeded"
 
@@ -2398,7 +2374,7 @@ def test_a_vms_page_run_goes_ahead_when_the_keys_cant_be_downloaded(ui, monkeypa
 
 def test_a_vms_page_run_that_doesnt_install_keys_downloads_nothing(ui, monkeypatch, keys_server):
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     fake_pve(monkeypatch, resources=[{"vmid": 101, "name": "app", "node": "pve-1", "type": "qemu",
                                       "status": "running"}])
     scan_answers(monkeypatch)
@@ -2502,7 +2478,7 @@ def test_a_server_with_its_own_key_settings_is_never_written(ui, monkeypatch, re
 
 def test_turning_the_ui_key_off_on_save_shows_the_keys(ui):
     configure(ui)
-    ui.app_state.keys.generate()
+    make_key(ui)
     with_ui = post(ui, "/defaults", {"action": "save", **DEFAULTS}).json()
     assert "keys" not in with_ui  # nothing changed
     off = {k: v for k, v in DEFAULTS.items() if k != "authorize_ui_key"}
@@ -2642,7 +2618,8 @@ def test_own_key_settings_that_cant_be_checked_need_the_tick_and_nothing_is_reme
     r = get(ui, "/api/run?keys=fresh")
     keys = r.json()["keys"]
     assert keys["warnings"] == {"no_github_keys": False, "changed": None, "unknown": None, "own_settings": None,
-                                "own_unchecked": True, "all_settings": None, "none_for_others": False}
+                                "own_unchecked": True, "all_settings": None, "none_for_others": False,
+                                "templated": None}
     assert keys["confirm"] is True and keys["blocked"] is False and keys["no_keys"] is False
     assert TOKEN_SECRET not in r.text and "ERROR!" not in r.text  # nothing ansible-inventory printed
     r = post(ui, "/run", {"playbook": "keys"})

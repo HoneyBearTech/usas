@@ -18,8 +18,19 @@ export interface FieldMeta {
   saved?: boolean;
 }
 
-export type Values = Record<string, string | boolean>;
+export type Values = Record<string, string | boolean>; // a switch set by hand as neither: "as-written"
 export type Errors = Record<string, string>;
+
+// A value set by hand in the inventory that its field can't show as it is, kept as written until changed
+// (main.py value_note): a switch (what is written and how the playbooks read it), a choice, or any other field.
+export interface Note {
+  kind: "switch" | "choice" | "text";
+  written?: string;
+  reading?: string;
+  message: string;
+}
+
+export type Notes = Record<string, Note>;
 
 export interface Cluster {
   name?: string;
@@ -77,10 +88,11 @@ export interface SectionData {
   title: string;
   fields: FieldMeta[];
   values: Values;
+  notes?: Notes;
   cluster?: Cluster;
   ca?: Certificate[];
   ui_key?: string;
-  authorize_ui_key?: boolean;
+  authorize_ui_key?: boolean | string; // "as-written" if set by hand as neither (notes.authorize_ui_key)
   timezones?: string[];
 }
 
@@ -88,6 +100,7 @@ export interface SectionData {
 export interface ClusterInfo {
   name: string;
   values: Values;
+  notes?: Notes;
   tokens: Record<string, boolean>;
   token_vars: Record<string, string>; // each token's Vault name
   servers: string[];
@@ -297,6 +310,7 @@ export interface KeySetInfo {
   error: string;
   sources: KeySource[];
   digest: string; // names the set of keys: a real run sends it back with the tick
+  templated?: string[]; // keys set by hand as a template, as written: installed too, but the web UI can't read them
 }
 
 // The Run page's keys: what a key-writing run installs, and what needs a look before a real run.
@@ -309,6 +323,7 @@ export interface RunKeys extends KeySetInfo {
     own_unchecked?: boolean; // it couldn't be checked which servers set their own SSH key settings
     all_settings?: string[] | null; // SSH key variables the inventory gives every server other than the Defaults page's
     none_for_others?: boolean; // no keys here: the servers without their own settings would get none
+    templated?: string[] | null; // keys set by hand as a template (KeySetInfo.templated): a real run needs the tick
   };
   confirm: boolean; // a real run needs a tick in "These are my keys"
   blocked: boolean; // they couldn't be downloaded, or there are none: a real key-writing run can't start

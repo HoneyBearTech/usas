@@ -177,6 +177,7 @@
    "pve_api_timeout": "60",
    "pve_ssh_user": "root"
   },
+  "notes": {},
   "cluster": {
    "name": "olympus",
    "nodes": {
@@ -519,13 +520,14 @@
    "vm_disk_encryption": false,
    "vm_disk_passphrase": ""
   },
+  "notes": {},
   "ui_key": "",
-  "authorize_ui_key": true,
   "timezones": [
    "America/Chicago",
    "Etc/UTC",
    "Europe/Berlin"
-  ]
+  ],
+  "authorize_ui_key": true
  },
  "hardening": {
   "title": "Hardening",
@@ -976,7 +978,8 @@
    "mail_relay_from": "",
    "mail_relay_user": "",
    "mail_relay_password": ""
-  }
+  },
+  "notes": {}
  },
  "servers": {
   "columns": [
@@ -1570,7 +1573,8 @@
    "updates_k8s_drain_timeout": "300",
    "updates_k8s_ready_timeout": "300",
    "updates_k8s_longhorn_timeout": "1800"
-  }
+  },
+  "notes": {}
  },
  "clusters": {
   "fields": [
@@ -1884,9 +1888,837 @@
     ],
     "agents": [],
     "kept": [],
+    "notes": {},
     "other_members": []
    }
   ],
   "max_clusters": 16
+ },
+ "kept": {
+  "defaults": {
+   "title": "Defaults for every server",
+   "fields": [
+    {
+     "name": "github_user",
+     "label": "GitHub user",
+     "kind": "text",
+     "help": "Whose public keys (https://github.com/<user>.keys) are installed for the admin user. Keys from https://github.com/<github_user>.keys plus any extras.",
+     "required": false,
+     "advanced": false,
+     "variable": "github_user",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "github_keys_url",
+     "label": "Keys URL",
+     "kind": "text",
+     "help": "Where the keys come from. Leave the default unless you mirror them.",
+     "required": false,
+     "advanced": true,
+     "variable": "github_keys_url",
+     "default": "https://github.com/{{ github_user }}.keys",
+     "choices": null
+    },
+    {
+     "name": "admin_extra_ssh_keys",
+     "label": "Extra public keys",
+     "kind": "list",
+     "help": "One public key per line, installed besides the GitHub ones.",
+     "required": false,
+     "advanced": false,
+     "variable": "admin_extra_ssh_keys",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "admin_user",
+     "label": "Admin user",
+     "kind": "text",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "admin_user",
+     "default": "sysadmin",
+     "choices": null
+    },
+    {
+     "name": "admin_password",
+     "label": "Admin password",
+     "kind": "secret",
+     "help": "For the console and sudo; SSH stays key-only. Hashed (SHA-512) before it reaches the installer.",
+     "required": true,
+     "advanced": false,
+     "variable": "vault_admin_password",
+     "default": null,
+     "choices": null,
+     "saved": true
+    },
+    {
+     "name": "timezone",
+     "label": "Time zone",
+     "kind": "text",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "timezone",
+     "default": "Etc/UTC",
+     "choices": null
+    },
+    {
+     "name": "time_sync_servers",
+     "label": "Time servers (NTP)",
+     "kind": "list",
+     "help": "NTP servers the clock is set from, in place of the OS's own: host names or IP addresses. Empty, with no pools either, leaves the OS's own time sync as it is.",
+     "required": false,
+     "advanced": false,
+     "variable": "time_sync_servers",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "time_sync_pools",
+     "label": "Time server pools (NTP)",
+     "kind": "list",
+     "help": "NTP pools: names that resolve to several servers. systemd-timesyncd, which has no pools, uses them as servers.",
+     "required": false,
+     "advanced": true,
+     "variable": "time_sync_pools",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "vm_os",
+     "label": "Default OS",
+     "kind": "choice",
+     "help": "For servers that don't choose their own on the Servers page. The server's operating system, from the OS catalog: ubuntu-26.04, debian-13, rocky-10 and so on (docs/interfaces.md lists them all). For all servers, or per server.",
+     "required": false,
+     "advanced": false,
+     "variable": "vm_os",
+     "default": "ubuntu-26.04",
+     "choices": [
+      "ubuntu-22.04",
+      "ubuntu-24.04",
+      "ubuntu-26.04",
+      "debian-12",
+      "debian-13",
+      "centos-stream-9",
+      "centos-stream-10",
+      "rocky-9",
+      "rocky-10",
+      "alma-9",
+      "alma-10"
+     ],
+     "choice_labels": {
+      "ubuntu-22.04": "Ubuntu 22.04 (jammy) · until 2027-06-01",
+      "ubuntu-24.04": "Ubuntu 24.04 (noble) · until 2029-05-31",
+      "ubuntu-26.04": "Ubuntu 26.04 (resolute) · until 2031-05-29",
+      "debian-12": "Debian 12 (bookworm) · until 2028-06-30",
+      "debian-13": "Debian 13 (trixie) · until 2030-06-30",
+      "centos-stream-9": "CentOS Stream 9 · until 2027-05-31",
+      "centos-stream-10": "CentOS Stream 10 · until 2030-05-31",
+      "rocky-9": "Rocky Linux 9 · until 2032-05-31",
+      "rocky-10": "Rocky Linux 10 · until 2035-05-31",
+      "alma-9": "AlmaLinux 9 · until 2032-05-31",
+      "alma-10": "AlmaLinux 10 · until 2035-05-31"
+     }
+    },
+    {
+     "name": "vm_install_method",
+     "label": "Install method",
+     "kind": "choice",
+     "help": "For servers that don't choose their own on the Servers page. A cloud image is imported as the VM's disk; it comes with the vendor's own disk layout. How the OS is installed: autoinstall, from the Ubuntu installer ISO (Ubuntu only; disk layouts and disk encryption need it), or cloud_image, from the vendor's cloud image (every release; the ISO storage must allow Import content).",
+     "required": false,
+     "advanced": false,
+     "variable": "vm_install_method",
+     "default": "autoinstall",
+     "choices": [
+      "autoinstall",
+      "cloud_image"
+     ],
+     "choice_labels": {
+      "autoinstall": "Ubuntu installer (autoinstall)",
+      "cloud_image": "Cloud image"
+     }
+    },
+    {
+     "name": "net_gateway",
+     "label": "Gateway",
+     "kind": "text",
+     "help": "Needed for servers with a static address (unless an extra network card has the default route).",
+     "required": false,
+     "advanced": false,
+     "variable": "net_gateway",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "net_prefix",
+     "label": "Network prefix length",
+     "kind": "int",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "net_prefix",
+     "default": "24",
+     "choices": null
+    },
+    {
+     "name": "net_dns",
+     "label": "DNS servers",
+     "kind": "list",
+     "help": "DNS servers (IPv4 or IPv6 addresses; not ::, ::1 or a multicast address).",
+     "required": false,
+     "advanced": false,
+     "variable": "net_dns",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "net_search",
+     "label": "Search domains",
+     "kind": "list",
+     "help": "Each part of a domain (between dots) must be a valid host name.",
+     "required": false,
+     "advanced": false,
+     "variable": "net_search",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "net6_mode",
+     "label": "IPv6",
+     "kind": "choice",
+     "help": "For servers that don't choose their own on the Servers page. IPv6 on the first network card (net0), next to its IPv4 address (which Ansible keeps using): none (no IPv6 address; the VM also ignores the router's IPv6 announcements and keeps only its link-local address), auto (an address from the router's announcements, SLAAC; DHCPv6 isn't set up, but every family's network service asks a DHCPv6 server when the announcements set the managed or other-configuration flag) or static (net6_address with net6_prefix and, if net6_gateway is set, an IPv6 default route through it). The extra cards (vm_extra_nics) stay IPv4 only and ignore IPv6 announcements too. Settled when the VM is created: an existing VM isn't changed.",
+     "required": false,
+     "advanced": false,
+     "variable": "net6_mode",
+     "default": "none",
+     "choices": [
+      "none",
+      "auto",
+      "static"
+     ]
+    },
+    {
+     "name": "net6_prefix",
+     "label": "IPv6 prefix length",
+     "kind": "int",
+     "help": "With net6_mode static: the IPv6 prefix length (1-128).",
+     "required": false,
+     "advanced": false,
+     "variable": "net6_prefix",
+     "default": "64",
+     "choices": null
+    },
+    {
+     "name": "net6_gateway",
+     "label": "IPv6 gateway",
+     "kind": "text",
+     "help": "With net6_mode static: the gateway of the IPv6 default route, a link-local address (fe80::1) too, but not ::, ::1 or a multicast address. Without one, the VM reaches only the IPv6 addresses on its own network. A server whose net6_mode isn't static doesn't use it, as with net_gateway.",
+     "required": false,
+     "advanced": false,
+     "variable": "net6_gateway",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "autoinstall_storage_layout",
+     "label": "Disk layout",
+     "kind": "choice",
+     "help": "For the Ubuntu installer; cloud images come with their own layout. The installer's disk layout: lvm (one volume group, all of it for /), direct (no LVM), zfs, or lvm-split (separate volumes for the folders in autoinstall_lvm_volumes, the rest of the volume group left free). New VMs only.",
+     "required": false,
+     "advanced": false,
+     "variable": "autoinstall_storage_layout",
+     "default": "lvm",
+     "choices": [
+      "lvm",
+      "lvm-split",
+      "direct",
+      "zfs"
+     ]
+    },
+    {
+     "name": "autoinstall_lvm_volumes",
+     "label": "Volume sizes (lvm-split)",
+     "kind": "text",
+     "help": "Comma-separated, each a folder and its size in GB, like root 20, var 10, swap 2. With lvm-split: the size of each volume in whole GB. root (/, at least 5) is required; var (/var), var_log (/var/log), var_log_audit (/var/log/audit), tmp (/tmp), home (/home) and swap (a swap volume) are optional, each at least 1. A folder left out lives on the nearest folder above it that has a volume (/ at the latest: with {root: 10, var: 6}, /var/log uses /var's space), and without swap there's no swap at all. Besides the volumes, the disk holds the EFI system partition and /boot (3 GB) and needs a little room for the partition table and LVM (and LUKS) headers, so together they may take at most vm_disk_gb minus 4; what they don't take stays free in the volume group, for growing a volume later (docs/interfaces.md). /var, /home: nodev,nosuid; /var/log, /var/log/audit and /tmp: nodev,nosuid,noexec. Give /var more for Docker or Kubernetes (images, volumes).",
+     "required": false,
+     "advanced": false,
+     "variable": "autoinstall_lvm_volumes",
+     "default": "root 10, var 6, var_log 3, var_log_audit 1, tmp 2, home 2, swap 2",
+     "choices": null
+    },
+    {
+     "name": "autoinstall_tmp_noexec",
+     "label": "No programs run from /tmp (lvm-split)",
+     "kind": "bool",
+     "help": "With lvm-split and a tmp volume: mount /tmp noexec, so no program can be run from it. Set false for software that unpacks programs to /tmp and runs them there.",
+     "required": false,
+     "advanced": false,
+     "variable": "autoinstall_tmp_noexec",
+     "default": "true",
+     "choices": null
+    },
+    {
+     "name": "vm_secure_boot",
+     "label": "Secure Boot keys",
+     "kind": "bool",
+     "help": "Pre-enroll Microsoft's Secure Boot keys in the EFI disk, so the firmware boots only signed code (Ubuntu's shim, GRUB and kernel). New VMs only; set false for a VM that must boot unsigned kernels or modules.",
+     "required": false,
+     "advanced": true,
+     "variable": "vm_secure_boot",
+     "default": "true",
+     "choices": null
+    },
+    {
+     "name": "vm_disk_encryption",
+     "label": "Encrypt the root disk",
+     "kind": "bool",
+     "help": "Only for VMs created from now on; existing VMs are left as they are. Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm or lvm-split layout. It needs Ubuntu 26.04 or newer, from the Ubuntu installer. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.",
+     "required": false,
+     "advanced": false,
+     "variable": "vm_disk_encryption",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "vm_disk_passphrase",
+     "label": "Disk passphrase",
+     "kind": "secret",
+     "help": "The recovery key: typed at the VM's console when the TPM doesn't unlock the disk. 12 to 512 printable ASCII characters, no braces. Kept in the Vault and never shown again, so keep a copy in your password manager. A new one applies to VMs created after it; existing VMs keep theirs.",
+     "required": false,
+     "advanced": false,
+     "variable": "vault_disk_passphrase",
+     "default": null,
+     "choices": null,
+     "saved": false
+    }
+   ],
+   "values": {
+    "github_user": "octocat",
+    "github_keys_url": "https://github.com/{{ github_user }}.keys",
+    "admin_extra_ssh_keys": "",
+    "admin_user": "sysadmin",
+    "admin_password": "",
+    "timezone": "Europe/Berlin",
+    "time_sync_servers": "ntp1.example.lan\n192.0.2.123",
+    "time_sync_pools": "",
+    "vm_os": "ubuntu-26.04",
+    "vm_install_method": "autoinstall",
+    "net_gateway": "10.0.0.1",
+    "net_prefix": "24",
+    "net_dns": "10.0.0.1\n{{ dns_two }}",
+    "net_search": "example.lan",
+    "net6_mode": "{{ v6 }}",
+    "net6_prefix": "64",
+    "net6_gateway": "",
+    "autoinstall_storage_layout": "lvm",
+    "autoinstall_lvm_volumes": "root 10, var 6, var_log 3, var_log_audit 1, tmp 2, home 2, swap 2",
+    "autoinstall_tmp_noexec": true,
+    "vm_secure_boot": false,
+    "vm_disk_encryption": "as-written",
+    "vm_disk_passphrase": ""
+   },
+   "notes": {
+    "net_dns": {
+     "kind": "text",
+     "message": "Set by hand in the inventory as a template, which the playbooks fill in: kept as written until you change it."
+    },
+    "net6_mode": {
+     "kind": "choice",
+     "written": "{{ v6 }}",
+     "message": "Set by hand in the inventory as a template, which the playbooks fill in: kept as written until you change it."
+    },
+    "vm_disk_encryption": {
+     "kind": "switch",
+     "written": "{{ encrypt_all }}",
+     "reading": "depends on the template",
+     "message": "Set by hand in the inventory as {{ encrypt_all }} (depends on the template). As written keeps it as it is; On or Off writes true or false."
+    },
+    "authorize_ui_key": {
+     "kind": "switch",
+     "written": "off",
+     "reading": "the web UI reads it as off",
+     "message": "Set by hand in the inventory as off (the web UI reads it as off). As written keeps it as it is; On or Off writes true or false."
+    }
+   },
+   "ui_key": "",
+   "timezones": [
+    "America/Chicago",
+    "Etc/UTC",
+    "Europe/Berlin"
+   ],
+   "authorize_ui_key": "as-written"
+  },
+  "hardening": {
+   "title": "Hardening",
+   "fields": [
+    {
+     "name": "ssh_port",
+     "label": "SSH port",
+     "kind": "int",
+     "help": "Anything other than 22 switches sshd from ssh.socket to ssh.service; the firewall rule moves too.",
+     "required": false,
+     "advanced": false,
+     "variable": "ssh_port",
+     "default": "22",
+     "choices": null
+    },
+    {
+     "name": "ssh_allow_users",
+     "label": "Allowed SSH users",
+     "kind": "list",
+     "help": "Empty allows every user. If set, it must include the admin user. Limit who may log in over SSH. Empty means no AllowUsers line. Keep admin_user in it.",
+     "required": false,
+     "advanced": false,
+     "variable": "ssh_allow_users",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "ssh_permit_root_login",
+     "label": "Root login over SSH",
+     "kind": "choice",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "ssh_permit_root_login",
+     "default": "no",
+     "choices": [
+      "no",
+      "prohibit-password",
+      "without-password",
+      "forced-commands-only",
+      "yes"
+     ]
+    },
+    {
+     "name": "admin_sudo_nopasswd",
+     "label": "Passwordless sudo for the admin user",
+     "kind": "bool",
+     "help": "Off by default: the first run removes the installer's passwordless sudo, and later runs use the admin password. On is convenient, but anyone with an authorized key has root. The installer grants passwordless sudo so the first baseline run can work unattended; with false (the default) that run removes it again, and later runs use ansible_become_password (the admin password).",
+     "required": false,
+     "advanced": false,
+     "variable": "admin_sudo_nopasswd",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "firewall_ssh_limit",
+     "label": "Rate-limit SSH in the firewall",
+     "kind": "bool",
+     "help": "Rate-limit SSH (UFW's \"limit\": 6 connections in 30 s per source) instead of a plain allow.",
+     "required": false,
+     "advanced": false,
+     "variable": "firewall_ssh_limit",
+     "default": "true",
+     "choices": null
+    },
+    {
+     "name": "firewall_ssh_sources",
+     "label": "SSH allowed from",
+     "kind": "list",
+     "help": "\"any\", or IPv4 or IPv6 addresses and networks (CIDR), one per line. Where SSH is allowed from. \"any\", or a list of addresses/CIDRs.",
+     "required": false,
+     "advanced": false,
+     "variable": "firewall_ssh_sources",
+     "default": "any",
+     "choices": null
+    },
+    {
+     "name": "firewall_allow",
+     "label": "Extra firewall rules (all servers)",
+     "kind": "list",
+     "help": "One rule per line: port or range, optional /tcp or /udp, optional \"from\" an IPv4 or IPv6 network. Example: 443/tcp, 5432/tcp from 10.0.0.0/24 or 5432/tcp from 2001:db8::/64. Extra rules, e.g.",
+     "required": false,
+     "advanced": false,
+     "variable": "firewall_allow",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "firewall_docker_enabled",
+     "label": "Apply the firewall to Docker-published ports",
+     "kind": "bool",
+     "help": "Docker opens a container's published ports to everyone, past the firewall. On, only the sources and ports below reach them. Ubuntu and Debian only; servers without Docker are skipped. Docker-published ports. Docker forwards a published port (docker run -p, ports: in Compose) to its container through its own DOCKER-USER chain, before UFW's rules, so the port is open to everyone whatever UFW says. On, /etc/ufw/after.rules and after6.rules fill that chain: new connections to a published port are dropped unless they come from firewall_docker_sources or match firewall_docker_allow. Replies, and connections the containers make themselves, aren't affected. Skipped, with a message, on a server without Docker (run the baseline again after installing it). Not available on the RHEL family (firewalld) yet: the run stops there instead.",
+     "required": false,
+     "advanced": false,
+     "variable": "firewall_docker_enabled",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "firewall_docker_sources",
+     "label": "Docker ports allowed from",
+     "kind": "list",
+     "help": "Addresses or networks (CIDR) that may reach every published port, one per line. Addresses or networks (IPv4 or IPv6, CIDR) that may reach every published port.",
+     "required": false,
+     "advanced": false,
+     "variable": "firewall_docker_sources",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "firewall_docker_allow",
+     "label": "Docker ports open",
+     "kind": "list",
+     "help": "One rule per line, with the port on the server (8080 in -p 8080:80): port or range, optional /tcp or /udp, optional \"from\" a network. Example: 8080/tcp or 9000:9010/udp from 10.0.0.0/24. Published ports open to everyone, or to one network: the port on the server (8080 in -p 8080:80), or a range, e.g.",
+     "required": false,
+     "advanced": false,
+     "variable": "firewall_docker_allow",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "fail2ban_ignoreip",
+     "label": "Never ban",
+     "kind": "list",
+     "help": "Your own management networks, so a typo can't lock you out. Never ban these (add your admin networks so a typo can't lock you out).",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_ignoreip",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "fail2ban_maxretry",
+     "label": "Failures before a ban",
+     "kind": "int",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_maxretry",
+     "default": "5",
+     "choices": null
+    },
+    {
+     "name": "fail2ban_findtime",
+     "label": "Counting window",
+     "kind": "text",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_findtime",
+     "default": "10m",
+     "choices": null
+    },
+    {
+     "name": "fail2ban_bantime",
+     "label": "First ban",
+     "kind": "text",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_bantime",
+     "default": "1h",
+     "choices": null
+    },
+    {
+     "name": "fail2ban_bantime_increment",
+     "label": "Longer bans for repeat offenders",
+     "kind": "bool",
+     "help": "Each repeat offence bans longer, up to fail2ban_bantime_maxtime.",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_bantime_increment",
+     "default": "true",
+     "choices": null
+    },
+    {
+     "name": "fail2ban_bantime_maxtime",
+     "label": "Longest ban",
+     "kind": "text",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_bantime_maxtime",
+     "default": "1w",
+     "choices": null
+    },
+    {
+     "name": "fail2ban_sshd_mode",
+     "label": "sshd filter mode",
+     "kind": "choice",
+     "help": "Normal, ddos, extra or aggressive.",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_sshd_mode",
+     "default": "normal",
+     "choices": [
+      "normal",
+      "ddos",
+      "extra",
+      "aggressive"
+     ]
+    },
+    {
+     "name": "fail2ban_banaction",
+     "label": "Ban action",
+     "kind": "text",
+     "help": "Empty keeps Ubuntu's default (nftables).",
+     "required": false,
+     "advanced": true,
+     "variable": "fail2ban_banaction",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "hardening_sysctl_enabled",
+     "label": "Kernel and network settings (sysctl)",
+     "kind": "bool",
+     "help": "Write hardening_sysctl (plus hardening_sysctl_extra) to /etc/sysctl.d/90-usas-hardening.conf and apply it.",
+     "required": false,
+     "advanced": false,
+     "variable": "hardening_sysctl_enabled",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "hardening_auditd_enabled",
+     "label": "Audit changes with auditd",
+     "kind": "bool",
+     "help": "Install auditd and load rules that watch identity files, sudoers, the sshd configuration, time changes, kernel module loading and the audit configuration and logs.",
+     "required": false,
+     "advanced": false,
+     "variable": "hardening_auditd_enabled",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "hardening_auditd_immutable",
+     "label": "Lock the audit rules until a reboot",
+     "kind": "bool",
+     "help": "Lock the rules until the next reboot (-e 2): nobody, root included, can change or stop auditing; changing the rules then needs a reboot.",
+     "required": false,
+     "advanced": true,
+     "variable": "hardening_auditd_immutable",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "hardening_apparmor_enabled",
+     "label": "Keep AppArmor on and report profiles in complain mode",
+     "kind": "bool",
+     "help": "Install AppArmor, keep it enabled and running so Ubuntu's profiles are loaded, and report profiles that are in complain mode (it doesn't change any profile's mode).",
+     "required": false,
+     "advanced": false,
+     "variable": "hardening_apparmor_enabled",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "unattended_upgrades_mail",
+     "label": "Mail update reports to",
+     "kind": "text",
+     "help": "Mail unattended-upgrades' report to this address (empty: no mail). Sending needs a mail transfer agent on the server: an existing one, or the msmtp relay below.",
+     "required": false,
+     "advanced": false,
+     "variable": "unattended_upgrades_mail",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "unattended_upgrades_mail_report",
+     "label": "Which update reports",
+     "kind": "choice",
+     "help": "Always, only-on-error or on-change.",
+     "required": false,
+     "advanced": false,
+     "variable": "unattended_upgrades_mail_report",
+     "default": "on-change",
+     "choices": [
+      "always",
+      "only-on-error",
+      "on-change"
+     ]
+    },
+    {
+     "name": "fail2ban_destemail",
+     "label": "Mail bans to",
+     "kind": "text",
+     "help": "Mail every ban, with a whois report of the address, to this address (Fail2Ban's action_mw). Needs a mail transfer agent on the server, such as the common role's msmtp relay (mail_relay_enabled).",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_destemail",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "fail2ban_sender",
+     "label": "Ban mail sender",
+     "kind": "text",
+     "help": "The sender address; empty keeps Fail2Ban's default (root@<host>). The msmtp relay sends from mail_relay_from.",
+     "required": false,
+     "advanced": true,
+     "variable": "fail2ban_sender",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "fail2ban_webhook_url",
+     "label": "Webhook for bans",
+     "kind": "secret",
+     "help": "An ntfy, Gotify, Slack, Discord or Mattermost URL that gets a message for every ban. It often holds a token, so it is kept in the Vault.",
+     "required": false,
+     "advanced": false,
+     "variable": "vault_fail2ban_webhook_url",
+     "default": null,
+     "choices": null,
+     "saved": false
+    },
+    {
+     "name": "fail2ban_webhook_format",
+     "label": "Webhook message format",
+     "kind": "choice",
+     "help": "Text sends the message as the body (ntfy); json sends {\"title\", \"text\", \"message\", \"content\"} (Slack, Mattermost, Gotify, Discord).",
+     "required": false,
+     "advanced": false,
+     "variable": "fail2ban_webhook_format",
+     "default": "text",
+     "choices": [
+      "text",
+      "json"
+     ]
+    },
+    {
+     "name": "mail_relay_enabled",
+     "label": "Send mail through a relay (msmtp)",
+     "kind": "bool",
+     "help": "Install msmtp-mta as the server's sendmail, passing all mail to mail_relay_host. It replaces no other mail server: the run stops if one (Postfix, Exim...) is installed.",
+     "required": false,
+     "advanced": false,
+     "variable": "mail_relay_enabled",
+     "default": "false",
+     "choices": null
+    },
+    {
+     "name": "mail_relay_host",
+     "label": "Relay host",
+     "kind": "text",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "mail_relay_host",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "mail_relay_port",
+     "label": "Relay port",
+     "kind": "int",
+     "help": "",
+     "required": false,
+     "advanced": false,
+     "variable": "mail_relay_port",
+     "default": "587",
+     "choices": null
+    },
+    {
+     "name": "mail_relay_tls",
+     "label": "Relay encryption",
+     "kind": "choice",
+     "help": "Starttls, tls (implicit TLS, usually port 465) or \"off\".",
+     "required": false,
+     "advanced": false,
+     "variable": "mail_relay_tls",
+     "default": "starttls",
+     "choices": [
+      "starttls",
+      "tls",
+      "off"
+     ]
+    },
+    {
+     "name": "mail_relay_from",
+     "label": "Sender address",
+     "kind": "text",
+     "help": "The sender address of the mail the server sends.",
+     "required": false,
+     "advanced": false,
+     "variable": "mail_relay_from",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "mail_relay_user",
+     "label": "Relay user",
+     "kind": "text",
+     "help": "Sign in to the relay when set; the password belongs in the Vault (\"{{ vault_mail_relay_password }}\").",
+     "required": false,
+     "advanced": false,
+     "variable": "mail_relay_user",
+     "default": null,
+     "choices": null
+    },
+    {
+     "name": "mail_relay_password",
+     "label": "Relay password",
+     "kind": "secret",
+     "help": "Kept in the Vault; on the server only root can read it.",
+     "required": false,
+     "advanced": false,
+     "variable": "vault_mail_relay_password",
+     "default": null,
+     "choices": null,
+     "saved": false
+    }
+   ],
+   "values": {
+    "ssh_port": "22",
+    "ssh_allow_users": "",
+    "ssh_permit_root_login": "no",
+    "admin_sudo_nopasswd": "as-written",
+    "firewall_ssh_limit": true,
+    "firewall_ssh_sources": "any",
+    "firewall_allow": "",
+    "firewall_docker_enabled": false,
+    "firewall_docker_sources": "",
+    "firewall_docker_allow": "",
+    "fail2ban_ignoreip": "10.0.0.0/24",
+    "fail2ban_maxretry": "{{ retries }}",
+    "fail2ban_findtime": "10m",
+    "fail2ban_bantime": "1h",
+    "fail2ban_bantime_increment": true,
+    "fail2ban_bantime_maxtime": "1w",
+    "fail2ban_sshd_mode": "normal",
+    "fail2ban_banaction": "",
+    "hardening_sysctl_enabled": "as-written",
+    "hardening_auditd_enabled": false,
+    "hardening_auditd_immutable": false,
+    "hardening_apparmor_enabled": false,
+    "unattended_upgrades_mail": "",
+    "unattended_upgrades_mail_report": "on-change",
+    "fail2ban_destemail": "",
+    "fail2ban_sender": "",
+    "fail2ban_webhook_url": "",
+    "fail2ban_webhook_format": "text",
+    "mail_relay_enabled": false,
+    "mail_relay_host": "",
+    "mail_relay_port": "587",
+    "mail_relay_tls": "starttls",
+    "mail_relay_from": "",
+    "mail_relay_user": "",
+    "mail_relay_password": ""
+   },
+   "notes": {
+    "admin_sudo_nopasswd": {
+     "kind": "switch",
+     "written": "false",
+     "reading": "the playbooks read it as off",
+     "message": "Set by hand in the inventory as false (the playbooks read it as off). As written keeps it as it is; On or Off writes true or false."
+    },
+    "fail2ban_maxretry": {
+     "kind": "text",
+     "message": "Set by hand in the inventory as a template, which the playbooks fill in: kept as written until you change it."
+    },
+    "hardening_sysctl_enabled": {
+     "kind": "switch",
+     "written": "0",
+     "reading": "the playbooks read it as off",
+     "message": "Set by hand in the inventory as 0 (the playbooks read it as off). As written keeps it as it is; On or Off writes true or false."
+    }
+   }
+  }
  }
 }

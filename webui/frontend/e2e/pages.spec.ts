@@ -2,9 +2,10 @@
 // accent palette, and the keyboard checks (Tab order, visible focus, no traps); then the phone layout's menu
 // and the theme switch by keyboard.
 
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
-import { checkAxe, checkKeyboard, post, retype, tabTo } from "./helpers";
+import { checkAxe, checkKeyboard, env, post, retype, tabTo } from "./helpers";
 
 // The pages the sidebar links to, and the account page; the run page from the flow is added below.
 const PAGES = ["/", "/proxmox", "/ssh", "/defaults", "/servers", "/hardening", "/vms", "/updates", "/run", "/runs", "/account"];
@@ -251,6 +252,38 @@ test.describe("keyboard", () => {
     await expect(page.locator("#f-vm_disk_passphrase-saved")).toHaveText("Not set yet.");
   });
 
+  test("a switch set by hand in hosts.yml by keyboard: kept as written, or On or Off", async ({ page }) => {
+    const file = `${env.dataDir()}/inventory/hosts.yml`;
+    const original = readFileSync(file, "utf8");
+    try {
+      writeFileSync(file, original.replace(/^ {4}admin_sudo_nopasswd: .*\n/m, "")
+        .replace(/^( {2}vars:\n)/m, "$1    admin_sudo_nopasswd: 'false'\n"));
+      await page.goto("/hardening");
+      await settled(page);
+      const sudo = page.getByRole("combobox", { name: "Passwordless sudo for the admin user" });
+      await expect(sudo).toHaveValue("as-written");
+      await expect(sudo.locator("option")).toHaveText(["As written: false (the playbooks read it as off)", "On", "Off"]);
+      await expect(page.locator("#f-admin_sudo_nopasswd-note")).toContainText("As written keeps it as it is");
+      await checkAxe(page, "/hardening with a switch set by hand");
+      // Saved untouched, it stays as written.
+      await tabTo(page, page.getByRole("button", { name: "Save", exact: true }));
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("Saved the hardening settings.")).toBeVisible();
+      expect(readFileSync(file, "utf8")).toContain("admin_sudo_nopasswd: 'false'");
+      // On, by keyboard: a real true.
+      const again = page.getByRole("combobox", { name: "Passwordless sudo for the admin user" });
+      await tabTo(page, again);
+      await page.keyboard.type("On");
+      await expect(again).toHaveValue("true");
+      await tabTo(page, page.getByRole("button", { name: "Save", exact: true }));
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("checkbox", { name: "Passwordless sudo for the admin user" })).toBeChecked();
+      expect(readFileSync(file, "utf8")).toContain("admin_sudo_nopasswd: true");
+    } finally {
+      writeFileSync(file, original);
+    }
+  });
+
   test("a Kubernetes cluster by keyboard: its fields, a write-only token, a member and a check run", async ({ page }) => {
     await page.goto("/defaults");
     await settled(page);
@@ -326,7 +359,9 @@ test.describe("keyboard", () => {
 
     // Leave the flow's server and the settings as they were, for the tests after this one.
     await post(page, "/servers", { server_count: "1", "servers-0-name": "srv-01", "servers-0-ansible_host": "10.10.10.61",
-      "servers-0-pve_vmid": "4061", "servers-0-firewall_ports": "443/tcp" });
+      "servers-0-pve_vmid": "4061", "servers-0-firewall_ports": "443/tcp",
+      // A column left out keeps its stored value: the membership is emptied.
+      "servers-0-k8s_cluster": "", "servers-0-k8s_role": "none" });
     await post(page, "/clusters", { cluster_count: "0" });
   });
 
