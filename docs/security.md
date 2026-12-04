@@ -517,7 +517,8 @@ group. The VM gets a virtual TPM 2.0 (Proxmox
 `tpmstate0`).
 
 *Which releases.* Ubuntu 26.04 or newer, from the Ubuntu installer; provisioning and the web UI refuse
-`vm_disk_encryption` on an older release before a VM is created. The TPM unlock needs dracut and its TPM2
+`vm_disk_encryption` on an older release before a VM is created. Provisioning also refuses it when the old
+`ubuntu_point_release` would take the installer ISO from another release. The TPM unlock needs dracut and its TPM2
 modules, which the 22.04 and 24.04 server installers don't have (their initramfs-tools can't unlock a disk
 with a key from the TPM), and `systemd-cryptenroll` options their systemd lacks: `--unlock-key-file` on 22.04
 (systemd 249) and `--unlock-tpm2-device` on 24.04 (systemd 255). An install on either would fail partway.

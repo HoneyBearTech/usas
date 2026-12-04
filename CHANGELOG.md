@@ -65,7 +65,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it
   needs Ubuntu 26.04 or newer. On a server that sets it with an older `vm_os` or `ubuntu_release`, choose a newer
-  release or turn encryption off.
+  release or turn encryption off. Provisioning also refuses an encrypted server whose old `ubuntu_point_release`
+  is another release's (it picks the installer ISO): remove it, or set a point release of the server's release.
 - **An extra card with `mode: none` got an IPv4 address by DHCP on AlmaLinux 10** (VMs from its cloud image):
   cloud-init writes NetworkManager's own settings files there, and a card with neither DHCP nor an address gets
   no IPv4 settings, which NetworkManager takes as DHCP. The first boot now turns IPv4 off on every extra card

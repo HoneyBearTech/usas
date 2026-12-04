@@ -400,6 +400,9 @@ done
 # The release set the older way, with ubuntu_release.
 play_fails 'srv-luks: vm_disk_encryption needs Ubuntu 26.04 or newer, not Ubuntu 24.04' \
   playbooks/provision-vms.yml --limit srv-luks -e ubuntu_release=24.04
+# A 26.04 server whose old ubuntu_point_release would pick another release's installer ISO.
+play_fails 'srv-luks: vm_disk_encryption needs an installer ISO of Ubuntu 26.04 .*ubuntu_point_release is 24.04.5' \
+  playbooks/provision-vms.yml --limit srv-luks -e vm_os=ubuntu-26.04 -e ubuntu_point_release=24.04.5
 no_vms 4069 4079
 
 step "provision-vms: an encrypted VM gets a vTPM, and the passphrase stays out of the output even while debugging"
@@ -408,7 +411,8 @@ step "provision-vms: an encrypted VM gets a vTPM, and the passphrase stays out o
 docker exec "$SRV" sh -c 'printf "#!/bin/sh\necho /dev/sda3\n" >/usr/local/sbin/blkid
   printf "#!/bin/sh\necho \"\$*\" >>/tmp/cryptenroll.calls\n" >/usr/local/sbin/systemd-cryptenroll
   chmod 755 /usr/local/sbin/blkid /usr/local/sbin/systemd-cryptenroll'
-play playbooks/provision-vms.yml --limit srv-luks -v --diff -e pve_hide_secrets=false
+# A point release of the server's own release, set the old way, is accepted.
+play playbooks/provision-vms.yml --limit srv-luks -v --diff -e pve_hide_secrets=false -e ubuntu_point_release=26.04.1
 if grep -lF test-disk-passphrase-4069 "$TEST_TMP"/play.*; then
   echo "ERROR: the disk passphrase is in the output above" >&2
   exit 1

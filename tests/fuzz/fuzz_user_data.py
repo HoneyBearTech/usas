@@ -13,7 +13,8 @@ gateway or DNS server is the unspecified address, the loopback or multicast. Wit
 the passphrase is exactly the storage layout's password and the content of the installer's key file, the
 enrollment script is the same for every input, and every passphrase the role accepts is 12 to 512 printable ASCII
 characters without braces; and the role accepts encryption exactly for Ubuntu 26.04 and newer (compared as
-numbers; never an entry that isn't Ubuntu or has no version). With the lvm-split layout, for any volumes the role accepts (known folders, whole GB, root
+numbers; never an entry that isn't Ubuntu or has no version), and only with an installer ISO whose point release is
+that release or one of its point releases. With the lvm-split layout, for any volumes the role accepts (known folders, whole GB, root
 required and big enough, fitting vm_disk_gb), the storage description holds exactly the boot partitions, the LUKS
 step with encryption, and one volume of the given size per folder, in a fixed order, each mounted with the mount
 options the plan gives it (/tmp's noexec as autoinstall_tmp_noexec says), and nothing else; its late commands set
@@ -51,6 +52,7 @@ ONE_GATEWAY = roles.assert_conditions(TASKS, "Check that exactly one network car
 UNIQUE_MACS = roles.assert_conditions(TASKS, "Check that no two network cards share a MAC address")
 ENCRYPTION = roles.assert_conditions(TASKS, "Check the disk encryption settings")
 ENCRYPTION_RELEASE = roles.assert_conditions(TASKS, "Check that the release can encrypt the disk")
+ENCRYPTION_ISO = roles.assert_conditions(TASKS, "Check that the installer ISO is of the release that can encrypt the disk")
 LAYOUT = roles.assert_conditions(TASKS, "Check the disk layout")
 SPLIT_VOLUMES = roles.assert_conditions(TASKS, "Check the lvm-split layout's volumes")
 SPLIT_TMP = roles.assert_conditions(TASKS, "Check the lvm-split layout's /tmp setting")
@@ -96,6 +98,10 @@ FAMILIES = ("ubuntu", "debian", "rhel")
 RELEASES = [("ubuntu", "26.04"), ("ubuntu", "22.04"), ("ubuntu", "24.04"), ("ubuntu", "25.10"), ("ubuntu", "26.10"),
             ("ubuntu", "28.04"), ("ubuntu", "100.04"), ("ubuntu", "8.04"), ("ubuntu", ""), ("debian", "13"),
             ("debian", "30"), ("rhel", "10"), ("", "")]
+# What can follow the release in the point release the installer ISO is built from (the old ubuntu_point_release can
+# set any text), and whether that is still the release's: the first is what inputs that run out of bytes get.
+POINT_SUFFIXES = [(".1", True), ("", True), (".10", True), ("0", False), (".", False), (".x", False),
+                  (".1\n", False), ("-beta", False), (".1/../x", False), (".1.1", False)]
 
 
 def bridge(fdp):
@@ -163,7 +169,17 @@ def encryption(fdp, values):
     # Only Ubuntu 26.04 and newer, compared as numbers, can be encrypted.
     new_enough = family == "ubuntu" and version != "" and tuple(map(int, version.split("."))) >= (26, 4)
     assert roles.accepted(ENCRYPTION_RELEASE, {**PATTERNS, **values}) == new_enough, (family, version)
-    if not new_enough or not (roles.accepted(ENCRYPTION, {**PATTERNS, **values})
+    if not new_enough:
+        return False
+    # The installer ISO's point release: this release's own, or another release's.
+    if fdp.ConsumeIntInRange(0, 3) < 3:
+        suffix, own = fdp.PickValueInList(POINT_SUFFIXES)
+        values["os_catalog_point_release"] = version + suffix
+    else:
+        other, own = fdp.PickValueInList(["22.04.5", "24.04.5", "126.04.1", "26x04.1"]), False
+        values["os_catalog_point_release"] = other
+    assert roles.accepted(ENCRYPTION_ISO, {**PATTERNS, **values}) == own, (version, values["os_catalog_point_release"])
+    if not own or not (roles.accepted(ENCRYPTION, {**PATTERNS, **values})
             and roles.matches(PATTERNS["provision_disk_passphrase_pattern"], values["vm_disk_passphrase"])):
         return False
     secret = values["vm_disk_passphrase"]

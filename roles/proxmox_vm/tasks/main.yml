@@ -291,6 +291,20 @@
     quiet: true
   when: vm_disk_encryption | bool
 
+# The installer ISO's name comes from the point release, which the old ubuntu_point_release can still set: it has to
+# be one of the release just checked, or the VM would be installed from another release's ISO.
+- name: Check that the installer ISO is of the release that can encrypt the disk
+  ansible.builtin.assert:
+    that: >-
+      os_catalog_point_release | string
+      is match('^' ~ (os_catalog_selected.version | regex_escape) ~ '([.][0-9]+)?\Z')
+    fail_msg: >-
+      {{ inventory_hostname }}: vm_disk_encryption needs an installer ISO of Ubuntu {{ os_catalog_selected.version }}
+      (vm_os {{ vm_os }}), but ubuntu_point_release is {{ os_catalog_point_release }}. Remove ubuntu_point_release
+      (the OS catalog pins the point release), or set a point release of {{ os_catalog_selected.version }}.
+    quiet: true
+  when: vm_disk_encryption | bool
+
 # It goes into the VM's tpmstate0 option ("<storage>:1,version=v2.0").
 - name: Check the TPM state's storage
   ansible.builtin.assert:
