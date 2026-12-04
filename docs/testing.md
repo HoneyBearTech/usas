@@ -141,7 +141,8 @@ run; your own `~/.ssh` is never touched. The steps:
    before anything is created. So must Ubuntu 22.04 and 24.04, with the `lvm` layout (`srv-luks`) and with
    `lvm-split` (`srv-split-luks`), and 24.04 set the older way with `ubuntu_release`: the message names the
    server and its release. So must 26.04 with the old `ubuntu_point_release` set to 24.04.5 (a point release of
-   26.04 is accepted: the next run sets 26.04.1), and no VM exists afterwards. Then a run with `-v --diff` and `pve_hide_secrets: false`, whose output must
+   26.04 is accepted: the next run sets 26.04.1), and with `ubuntu_iso_name` or `installer_iso_name` set to a
+   24.04 file name; no VM exists afterwards. Then a run with `-v --diff` and `pve_hide_secrets: false`, whose output must
    not contain the passphrase, and `tests/verify-disk-encryption.yml`: the VM has `tpmstate0` (TPM 2.0, on
    `pve_tpmstate_storage`), the passphrase never reached the API, and the user-data the installer got (the
    test node's `xorriso` keeps a copy, `tests/fixtures/xorriso`) has the LUKS layout, `tpm2-tools`, the key

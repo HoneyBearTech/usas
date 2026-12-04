@@ -67,6 +67,7 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   needs Ubuntu 26.04 or newer. On a server that sets it with an older `vm_os` or `ubuntu_release`, choose a newer
   release or turn encryption off. Provisioning also refuses an encrypted server whose old `ubuntu_point_release`
   is another release's (it picks the installer ISO): remove it, or set a point release of the server's release.
+  It refuses one whose `ubuntu_iso_name` or `installer_iso_name` is overridden with another file name too.
   Turning `vm_disk_encryption` on for a group that already holds VMs on Ubuntu 22.04 or 24.04 makes their
   provisioning runs stop with this message, existing VMs included; `vm_disk_encryption: false` for those hosts
   (`host_vars/<server>.yml` or their inventory entry) keeps them running as before.

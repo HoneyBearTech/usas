@@ -403,6 +403,13 @@ play_fails 'srv-luks: vm_disk_encryption needs Ubuntu 26.04 or newer, not Ubuntu
 # A 26.04 server whose old ubuntu_point_release would pick another release's installer ISO.
 play_fails 'srv-luks: vm_disk_encryption needs an installer ISO of Ubuntu 26.04 .*ubuntu_point_release is 24.04.5' \
   playbooks/provision-vms.yml --limit srv-luks -e vm_os=ubuntu-26.04 -e ubuntu_point_release=24.04.5
+# Nor may either ISO file name be set to another release's.
+play_fails 'srv-luks: vm_disk_encryption needs the installer ISO of point release .*but ubuntu_iso_name is ubuntu-24.04.5-live-server-amd64.iso' \
+  playbooks/provision-vms.yml --limit srv-luks -e vm_os=ubuntu-26.04 \
+  -e ubuntu_iso_name=ubuntu-24.04.5-live-server-amd64.iso
+play_fails 'srv-luks: vm_disk_encryption needs the installer ISO of point release .*but installer_iso_name is ubuntu-24.04.5-live-server-amd64-autoinstall.iso' \
+  playbooks/provision-vms.yml --limit srv-luks -e vm_os=ubuntu-26.04 \
+  -e installer_iso_name=ubuntu-24.04.5-live-server-amd64-autoinstall.iso
 no_vms 4069 4079
 
 step "provision-vms: an encrypted VM gets a vTPM, and the passphrase stays out of the output even while debugging"

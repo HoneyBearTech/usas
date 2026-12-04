@@ -305,6 +305,26 @@
     quiet: true
   when: vm_disk_encryption | bool
 
+# The VM gets the file installer_iso_name names. Both names are role defaults an inventory can override, so with
+# encryption they must be the ones those defaults build from the point release just checked.
+- name: Check the installer ISO's file names with disk encryption
+  vars:
+    provision_iso_name: "ubuntu-{{ os_catalog_point_release }}-live-server-amd64.iso"
+    provision_installer_iso_name: "ubuntu-{{ os_catalog_point_release }}-live-server-amd64-autoinstall.iso"
+    provision_iso_setting: "{{ 'ubuntu_iso_name' if ubuntu_iso_name != provision_iso_name else 'installer_iso_name' }}"
+  ansible.builtin.assert:
+    that:
+      - ubuntu_iso_name == provision_iso_name
+      - installer_iso_name == provision_installer_iso_name
+    fail_msg: >-
+      {{ inventory_hostname }}: vm_disk_encryption needs the installer ISO of point release
+      {{ os_catalog_point_release }}, but {{ provision_iso_setting }} is
+      {{ ubuntu_iso_name if provision_iso_setting == 'ubuntu_iso_name' else installer_iso_name }}, not
+      {{ provision_iso_name if provision_iso_setting == 'ubuntu_iso_name' else provision_installer_iso_name }}.
+      Remove {{ provision_iso_setting }} from the inventory.
+    quiet: true
+  when: vm_disk_encryption | bool
+
 # It goes into the VM's tpmstate0 option ("<storage>:1,version=v2.0").
 - name: Check the TPM state's storage
   ansible.builtin.assert:
