@@ -64,9 +64,46 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
   ([security.md](security.md#secure-boot-and-disk-encryption)).
 - TPM-unlocked disk encryption on Ubuntu 24.04 (with clevis, or dracut from universe, and a first-boot step that
   works with systemd 255), if wanted; needs real 24.04 installs to test, which CI doesn't run.
-- Web UI: a switch written by hand as text (`"false"`, `"off"`) shows as on, so saving the page turns it on; and
-  a template in a Defaults-page field is written back as `!unsafe` text on any save (a template in
-  `vm_extra_nics` is dropped). A fix must not let an unrelated save turn a security switch off.
+- Done: the web UI keeps every value you didn't change as written (text switches, templates, `!unsafe` text,
+  variables it has no field for, hand-written firewall rules), and refuses a change whose effect it can't be sure
+  of ([web-ui.md](web-ui.md)).
+- Web UI, values set by hand (left over from the fix above; nearly all older than it, all about hand-built
+  inventories):
+  - Variable precedence: the writer puts `servers.hosts` before `servers.children`, so a host defined in both
+    can read a different value after a save; groups declared beside `all`, direct `hosts` of a `k8s_<cluster>`
+    group and nested `children` of its member groups are dropped; merging the pre-0.7.0 `ubuntu_servers` group
+    into `servers` applies `servers`' vars to its hosts.
+  - A VMs-page run's rules can differ from what a `group_vars/` file gives the stored inventory.
+  - `ansible_ssh_common_args` set by hand (a ProxyJump, say) is replaced by the UI's; keeping it needs the two
+    option strings merged so the UI's host-key options stay.
+  - A Vault reference set by hand to a variable in the UI's own Vault file loses that variable on a save (the
+    Vault is rewritten from the UI's list); hand-set `admin_password` or API token references are rewritten.
+  - The UI's own calls keep using its saved token after the inventory's token references are pointed elsewhere;
+    an API host written with a trailing slash puts the port in the path.
+  - Required-secret checks: a browser save is refused when `admin_password` comes from another variables file; an
+    API first setup that leaves out both token fields isn't.
+  - Templated SSH keys: the run's confirmation hashes the template text, not the keys it gives, and keys that
+    came from a template aren't recorded for the removal warning. A templated `k8s_version` is confirmed by its
+    text too.
+  - The drain preview doesn't read `updates_k8s_drain` from the `servers` group's vars.
+  - A quoted VM ID (`'0101'`) is read as 101 by the UI but as text by the inventory plugin's matcher.
+  - A stored node or ISO storage missing from the cached list blocks an unrelated Proxmox save; a stored value the
+    playbooks would refuse (an empty `pve_api_host`, an invalid `net6_address`) blocks a save of its page; a list
+    holding a template can't be added to; a partial Servers POST can drop a row it names only by its original.
+  - The fail-closed checks don't model Ansible's precedence: any group setting the SSH names refuses a change, and
+    the firewall check compares only the host's vars, the `servers` group and `all`. An unreadable `host_vars/`
+    folder can still fail the Servers page's notes.
+  - Groups made by hand keep a server's old name after it is renamed or removed.
+  - Left open by the last review of this change: the firewall check misses a change a server inherits from a
+    `servers` group template when the server has no firewall variables of its own; the SSH check misses groups
+    declared beside `all` (dropped by the save, see above) and a hand-written `firewall_ssh_sources` template that
+    reads some other variable; a vars file Python's YAML reader can't load (an impossible date) makes any save
+    fail; changing the common rules renames a server's `webui_ufw_allow_host` to `webui_firewall_allow_host` (it
+    reads the same rules); the Defaults key note offers a tick that can't add the key while the keys are a
+    template; and changing (rather than clearing) a server's dormant rules doesn't let the Hardening save go
+    through, though the note says it does.
+- The `usas_pve` inventory plugin reads a text `pve_validate_certs` (`"false"`) differently from the Proxmox
+  modules.
 - Done: an extra network card with `mode: none` gets no IPv4 address on AlmaLinux 10 either, and provisioning stops
   when cloud-init reports an error on a cloud image's first boot ([interfaces.md](interfaces.md#networks)).
 - Done: extra data disks, formatted and mounted by label while blank, and spread groups that keep a set of

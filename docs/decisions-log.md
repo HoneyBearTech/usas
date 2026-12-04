@@ -4,6 +4,57 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-04: the web UI keeps what you didn't change
+
+Job `webui-text-switches`, [#255](https://github.com/HoneyBearTech/usas/pull/255).
+
+**Decision:** a save writes back every value the user didn't change on the saved page exactly as it was read
+(value, type, plain or `!unsafe`, presence), and only checks and rewrites what was changed. An earlier attempt
+(reverted) showed each text switch the way `| bool` reads it; an unchanged save then turned disk encryption or
+TLS checks off, so this one never re-derives an unchanged value.
+
+- **"Unchanged" is decided on the server**, against the file at save time, per field: the submitted value equals
+  what the page showed for the stored value. A switch stored as anything but `true`/`false` is a three-way choice
+  with "As written"; "As written" sent for a value that has since become a real `true`/`false` is refused ("reload
+  the page"). A field an API client leaves out is kept, not cleared; each tick box (and the Kubernetes components'
+  box group) sends a hidden `<name>__shown`, so an unticked box can be told from one that wasn't sent.
+- **Kept as written:** values equal to the role default, `!unsafe` text (its type in Ansible stays the same),
+  variables the UI has no field for (a template elsewhere may read them), other groups and hosts, Vault references
+  set by hand (until that secret is changed on its page), `admin_extra_ssh_keys` as a template or `null`, and a
+  hand-written `firewall_allow`/`ufw_allow` until the rules are changed on the Hardening page.
+- **Old names stay old:** `ufw_ssh_limit`/`ufw_ssh_sources` are not renamed by a save. A changed value goes under
+  the name `all` already uses, or the old name when a server sets the old name, since the role's default reads
+  `firewall_ssh_limit: "{{ ufw_ssh_limit }}"` and a new name in `all` would hide that server's own value.
+- **The UI's own SSH key** is added to or removed from the keys only by its tick box (or making the key); editing
+  other keys leaves it as stored. `webui_authorize_ui_key` counts as on when absent, or when it is `true`, a word
+  the bool filter reads as true, or 1; anything else counts as off, so a stored value never grants the key access
+  it didn't clearly ask for. The preview, the plan and the lockout check count the key only if it will be written.
+- **The UI's own Proxmox calls** are refused (nothing sent) when the API host or port is set but is a template, empty
+  or unreadable; only an absent port means 8006. Certificates are verified unless `pve_validate_certs` is a real
+  `false`, as the UI writes it; hand-written text, even `"false"`, keeps verification on.
+- **Fail closed where the UI can't be sure.** A change that would turn on a server's dormant firewall rules, or
+  change what a server the user didn't touch reads, is refused with a message naming that server; so is a
+  changed SSH limit or sources that a `group_vars/` file, another group or a template would override, or a file
+  that can't be read. Modelling Ansible's variable precedence in the UI was rejected as too large and too easy to
+  get wrong. There is no "keep these leftover rules" control: clear the rules, save, and enter them again.
+- **Checks on hand-set values:** the pages' own checks read a value as the playbooks do where that is certain and
+  leave templates and unreadable values to the playbooks; an unchanged value the catalog doesn't know (an OS or
+  install method) no longer blocks a save, as the playbooks still refuse it.
+- **Review rounds:** two fix rounds, then a third narrow one the maintainer approved for three problems the fixes
+  had brought in (picking On could leave SSH rate limiting off; editing another key could add or remove the UI's
+  key; changing one server's rules could turn on another server's leftover rules), with a fail-closed follow-up.
+- **Not done here (on the roadmap):** the remaining points of the last code audits, all about hand-built
+  inventories (most older than this change; a few came with the fail-closed checks and are listed separately); `ansible_ssh_common_args` set by hand is still replaced by
+  the UI's (keeping it could drop the UI's host-key options; merging the two needs its own change); the
+  `usas_pve` inventory plugin reading a text `pve_validate_certs`.
+- **Rejected findings:**
+  - Writing a changed SSH limit under the new name to "migrate" it: it would hide a server's own old-name value
+    and widen access.
+  - Removing the firewall combining template when the rules for every server are cleared: it would fall back to
+    the role default or `ufw_allow`; it stays and gives no rules.
+  - Reading a quoted VM ID like `'0145'` as the text "0145": the playbooks read `pve_vmid | int`, so the UI reads
+    it as a number too, in the listing and the plan alike.
+
 ## 2026-12-04: disk encryption only on Ubuntu 26.04 and newer
 
 Job `encryption-older-ubuntu`, [#253](https://github.com/HoneyBearTech/usas/pull/253).
