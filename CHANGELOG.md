@@ -132,6 +132,13 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 - The Kubernetes node fuzz target failed on a made-up earlier firewall rule from an IPv6 source with a line break
   in its zone, which Python's `ipaddress` accepts. The target now skips made-up IPv6 sources with a zone or a line
   break, which neither UFW nor firewalld accepts.
+- **The cluster inventory (`usas_pve`) reads the certificate setting as the playbooks do.** Only `false`, `no`,
+  `0` and `off` in the inventory's `pve_validate_certs` turned the check off, so with `n`, `f`, `0.0` or a word with
+  spaces around it the cluster inventory checked a certificate the playbooks didn't. And an unknown word in the
+  cluster file's own `validate_certs` turned the check off without a word. Both now take the words the Proxmox
+  modules take, and anything else stops the cluster inventory before it calls Proxmox. That includes a
+  `pve_validate_certs` that is `null`, empty or an unknown word, which it used to read as "check": write `true`
+  or `false` ([docs/interfaces.md](docs/interfaces.md#the-cluster-inventory)).
 
 ### Changed
 
