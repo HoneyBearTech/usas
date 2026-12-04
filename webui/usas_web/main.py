@@ -1051,12 +1051,15 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         if passphrase in errors:
             errors[passphrase] = ("The disk passphrase must be 12 to 512 printable ASCII characters (letters, "
                                   "digits, spaces and punctuation), without braces.")
-        if not setting(config, "vm_disk_encryption") or "vm_disk_encryption" in errors:
+        # Switches and settings set by hand count as the playbooks read them; one the web UI can't tell (a template)
+        # is left to the role's own check.
+        if not is_on(config, "vm_disk_encryption") or "vm_disk_encryption" in errors:
             return
         needs = []
-        if not setting(config, "vm_secure_boot"):
+        if reading("vm_secure_boot", setting(config, "vm_secure_boot")) == "off":
             needs.append("Secure Boot keys (under Installation, More settings)")
-        if setting(config, "autoinstall_storage_layout") not in ("lvm", "lvm-split"):
+        layout = setting(config, "autoinstall_storage_layout")
+        if not templated(layout) and layout not in ("lvm", "lvm-split"):
             needs.append("the lvm or lvm-split disk layout")
         if needs:
             errors["vm_disk_encryption"] = "Encrypting the root disk needs " + " and ".join(needs) + "."
@@ -1122,9 +1125,11 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         form = await checked_form(request)
         config = store.load()
         problems = apply_section("hardening", form, config)
-        admin = str(config.values.get("admin_user") or schema.by_name["admin_user"].default)
+        admin = setting(config, "admin_user")
         allow = config.values.get("ssh_allow_users") or []
-        if "ssh_allow_users" not in problems.errors and allow and admin not in allow:
+        # Only where it is certain: a list of users and an admin user written out, not templates.
+        known = isinstance(allow, list) and isinstance(admin, str) and not templated(allow) and not templated(admin)
+        if "ssh_allow_users" not in problems.errors and known and allow and admin not in allow:
             problems.errors["ssh_allow_users"] = f"Add the admin user ({admin}), or Ansible would be locked out."
         if problems:
             return reply(422, errors=problems.errors)
@@ -1237,20 +1242,23 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         ISO storage without Import content (if the last connection test listed it), and an x86-64-v3 release on a node
         whose CPU lacks it (if the SSH page's login test read the node's CPU)."""
         os_id, method = server_os(config, server)
+        # An OS, install method or storage set by hand as a template is the role's to check.
+        known_os, known_method = not templated(os_id), not templated(method)
         name = schema.os_names.get(os_id, os_id)
+        encrypt = is_on(config, "vm_disk_encryption")
         found = []
-        if method not in schema.os_images.get(os_id, {}):
+        if known_os and known_method and method not in schema.os_images.get(os_id, {}):
             found.append(OsProblem("vm_install_method", "method", (
                 f"{name} can't be installed with the Ubuntu installer, which takes only Ubuntu: choose Cloud image."
                 if method == "autoinstall" else f"The OS catalog has no {method} for {name}.")))
-        elif method != "autoinstall" and setting(config, "vm_disk_encryption"):
+        elif known_method and method != "autoinstall" and encrypt:
             found.append(OsProblem("vm_install_method", "encryption", (
                 "Disk encryption (Defaults page) needs the Ubuntu installer: a cloud image comes unencrypted.")))
-        elif setting(config, "vm_disk_encryption") and not schema.can_encrypt(os_id):
+        elif known_os and encrypt and not schema.can_encrypt(os_id):
             found.append(OsProblem("vm_os", "encryption", encryption_release_problem(os_id)))
         storage = str(setting(config, "pve_iso_storage"))
         imports = store.cluster().get("import_storages")
-        if method == "cloud_image" and imports is not None and storage not in imports:
+        if method == "cloud_image" and imports is not None and storage not in imports and not templated(storage):
             found.append(OsProblem("vm_install_method", "import", import_problem(storage)))
         node = config.server_node(server)
         cpu = store.node_cpus().get(node)
@@ -1271,12 +1279,15 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                 elif not srv.get(p.field):
                     errors.setdefault(p.field, f"{srv['name']}: {p.message}")
         os_id, method = server_os(config, {})
-        if setting(config, "vm_disk_encryption") and method == "autoinstall" and not schema.can_encrypt(os_id):
+        if (is_on(config, "vm_disk_encryption") and method == "autoinstall" and not templated(os_id)
+                and not schema.can_encrypt(os_id)):
             errors.setdefault("vm_disk_encryption", encryption_release_problem(os_id))
 
     def net6_problem(mode: str, address: str) -> str:
         """roles/proxmox_vm/tasks/main.yml's check of a server's IPv6 mode and address: an address with static only,
-        and static with one."""
+        and static with one. A mode or address set by hand as a template is the role's to check."""
+        if templated(mode) or templated(address):
+            return ""
         if address and mode != "static":
             return "An IPv6 address needs IPv6 static, on this row or as the Defaults page's IPv6."
         if mode == "static" and not address:
@@ -1609,8 +1620,9 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return notes
 
     def vm_servers(config: Config) -> dict[int, dict[str, str]]:
-        return {int(s["pve_vmid"]): {"name": str(s["name"]), "ansible_host": str(s.get("ansible_host") or "")}
-                for s in config.servers if s.get("pve_vmid")}
+        """The servers by VM ID (one set by hand as something else, such as a template, isn't known here)."""
+        return {vmid: {"name": str(s["name"]), "ansible_host": str(s.get("ansible_host") or "")}
+                for s in config.servers if (vmid := readable_int(s.get("pve_vmid"))) is not None}
 
     def alias_of(vmid: int) -> str:
         return vm_alias(str(store.cluster().get("name") or ""), vmid)
@@ -1622,7 +1634,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         # The calls block (and wait for the guest agents), so they run in a thread.
         data = await asyncio.to_thread(lister.list, api, vm_servers(config), network, exclude=exclude)
         pins = keys.pins()
-        drain_default = setting(config, clusters.DRAIN_VAR)
+        drain_default = is_on(config, clusters.DRAIN_VAR)
         by_name = {c.name: c for c in config.clusters}
         for row in data["vms"]:
             ok, why = vmplan.selectable(row)
@@ -1820,7 +1832,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             plan.warnings.extend(clusters.drain_warnings(
                 config, [(t.vmid, t.name) for t in plan.targets],
                 {vmid: list(rows[vmid].get("tags") or []) for vmid in selected if vmid in rows},
-                setting(config, clusters.DRAIN_VAR)))
+                is_on(config, clusters.DRAIN_VAR)))
         if options.get("updates_snapshot") == "true":
             try:
                 problems = await asyncio.to_thread(snapshot_problems, api, selected)

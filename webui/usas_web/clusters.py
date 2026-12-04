@@ -13,6 +13,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
+from .readings import certainly_on
 from .schema import Field, Invalid, Schema, parse_value, token_vault_name
 from .store import MEMBER_GROUPS, Cluster, Config
 
@@ -221,7 +222,7 @@ def drain(config: Config, cluster: Cluster | None, default: Any, vmid: int | Non
         layers += [cluster.member_host_vars.get(server["name"]), cluster.member_vars.get(kind)]
     for values in (*layers, cluster.extra_vars, cluster.values):
         if isinstance(values, dict) and DRAIN_VAR in values:
-            return values[DRAIN_VAR] is True or str(values[DRAIN_VAR]).lower() == "true"
+            return certainly_on(DRAIN_VAR, values[DRAIN_VAR])  # a template or a refused value: not known to drain
     return default is True
 
 

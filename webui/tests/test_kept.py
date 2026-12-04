@@ -256,3 +256,67 @@ def test_what_the_browser_sends_for_an_untouched_field_counts_as_unchanged(ui, s
     data = get(ui, f"/api/{section}").json()
     assert post(ui, f"/{section}", {**browser_form(data), "action": "save", name: sent}).status_code == 200
     assert forms(all_vars(settings)[name]) == forms(load_yaml(dump_yaml({"v": value}))["v"])
+
+
+def test_checks_read_switches_set_by_hand_as_the_playbooks_do(ui, settings):
+    """Encryption's checks: a switch the playbooks certainly read as on or off counts so; a template is theirs."""
+    configure(ui)
+    hand_edit(settings, vm_disk_encryption="yes", vm_secure_boot="no")
+    r = post(ui, "/defaults", {**browser_form(get(ui, "/api/defaults").json()), "action": "save"})
+    assert r.status_code == 422
+    assert r.json()["errors"]["vm_disk_encryption"].startswith("Encrypting the root disk needs Secure Boot keys")
+    # Secure Boot as a template, the layout as a template: the role checks them, the page saves.
+    hand_edit(settings, vm_secure_boot="{{ sb }}", autoinstall_storage_layout="{{ layout }}")
+    form = {**browser_form(get(ui, "/api/defaults").json()), "action": "save",
+            "vm_disk_passphrase": "correct horse staple 1"}
+    assert post(ui, "/defaults", form).status_code == 200
+    kept = load_yaml(settings.inventory_file.read_text())["all"]["vars"]
+    assert forms(kept["vm_secure_boot"]) == ("Plain", "{{ sb }}")
+    assert forms(kept["autoinstall_storage_layout"]) == ("Plain", "{{ layout }}")
+    # Encryption the playbooks read as off ("y" for the bool filter): no release check for an older Ubuntu.
+    hand_edit(settings, vm_disk_encryption="y")
+    form = {**browser_form(get(ui, "/api/defaults").json()), "action": "save", "vm_os": "ubuntu-24.04"}
+    assert post(ui, "/defaults", form).status_code == 200
+    # On ("Yes"), the same release is refused; as a template it is the role's to check.
+    hand_edit(settings, vm_disk_encryption="Yes")
+    r = post(ui, "/defaults", {**browser_form(get(ui, "/api/defaults").json()), "action": "save"})
+    assert r.status_code == 422 and "needs Ubuntu 26.04 or newer" in r.json()["errors"]["vm_disk_encryption"]
+    hand_edit(settings, vm_disk_encryption="{{ encrypt }}")
+    assert post(ui, "/defaults", {**browser_form(get(ui, "/api/defaults").json()), "action": "save"}).status_code == 200
+
+
+def test_checks_leave_templates_to_the_playbooks(ui, settings):
+    configure(ui)
+    # The admin user and the allowed users as templates: the web UI can't tell whether the admin is in the list.
+    hand_edit(settings, ssh_allow_users=["deploy", "{{ admin_user }}"], fail2ban_maxretry="{{ retries }}",
+              net6_mode="{{ v6 }}", pve_node="{{ node }}")
+    ui.app_state.store.save_cluster("olympus", {"hephaestus": "online"}, {"local": "dir"}, ["local"])
+    for section in ("hardening", "defaults", "proxmox"):
+        save_untouched(ui, section)
+    kept = all_vars(settings)
+    assert forms(kept["ssh_allow_users"]) == [("Plain", "deploy"), ("Plain", "{{ admin_user }}")]
+    assert forms(kept["fail2ban_maxretry"]) == ("Plain", "{{ retries }}")
+    assert forms(kept["pve_node"]) == ("Plain", "{{ node }}")
+    # A server with an IPv6 address under a template mode: the role's check.
+    r = post(ui, "/servers", {"action": "save", "server_count": "1", "servers-0-name": "web-01",
+                              "servers-0-ansible_host": "10.0.0.61", "servers-0-pve_vmid": "4061",
+                              "servers-0-net6_address": "2001:db8::61"})
+    assert r.status_code == 200, r.json()
+    # Written out, the same list without the admin user is still refused.
+    hand_edit(settings, ssh_allow_users=["deploy"])
+    r = post(ui, "/hardening", {**browser_form(get(ui, "/api/hardening").json()), "action": "save"})
+    assert r.status_code == 422 and "Add the admin user" in r.json()["errors"]["ssh_allow_users"]
+
+
+@pytest.mark.parametrize(("written", "drains"), [("true", True), ("TRUE", True), ("false", False), ("yes", False),
+                                                  ("{{ drain }}", False)])
+def test_a_drain_set_by_hand_counts_only_when_the_role_reads_it_as_on(ui, settings, written, drains):
+    from usas_web import clusters
+    from usas_web.store import Cluster
+    configure(ui)
+    hand_edit(settings, updates_k8s_drain=written)
+    config = ui.app_state.store.load()
+    cluster = Cluster(name="lab")
+    assert clusters.drain(config, cluster, False) is False  # not set on the cluster: the default
+    cluster.extra_vars["updates_k8s_drain"] = config.values["updates_k8s_drain"]
+    assert clusters.drain(config, cluster, True) is drains
