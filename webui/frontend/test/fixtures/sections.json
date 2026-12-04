@@ -474,7 +474,7 @@
     "name": "vm_disk_encryption",
     "label": "Encrypt the root disk",
     "kind": "bool",
-    "help": "Only for VMs created from now on; existing VMs are left as they are. Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm or lvm-split layout. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.",
+    "help": "Only for VMs created from now on; existing VMs are left as they are. Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm or lvm-split layout. It needs Ubuntu 26.04 or newer, from the Ubuntu installer. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.",
     "required": false,
     "advanced": false,
     "variable": "vm_disk_encryption",

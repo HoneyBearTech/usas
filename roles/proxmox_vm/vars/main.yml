@@ -31,6 +31,9 @@ provision_k8s_group_pattern: '^k8s_([a-z][a-z0-9-]{0,30})_(servers|agents)\Z'
 # The disk passphrase: printable ASCII (it may have to be typed at the VM's console), without the braces Ansible
 # would read as a template.
 provision_disk_passphrase_pattern: '^[\x20-\x7a|~]{12,512}\Z'
+# The oldest Ubuntu release the installer can set up disk encryption with TPM unlock on: older ones lack dracut or the
+# systemd-cryptenroll options used (docs/security.md). The web UI and the tests read it from here.
+provision_encryption_min_ubuntu: "26.04"
 # What a dropped connection to the API looks like in proxmox_kvm's errors (requests, through proxmoxer): the call
 # may or may not have reached Proxmox. Answers from Proxmox, errors included, don't match.
 pve_api_dropped_pattern: >-

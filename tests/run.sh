@@ -390,6 +390,18 @@ play_fails 'vm_disk_passphrase must be 12 to 512' playbooks/provision-vms.yml --
 play_fails 'vm_disk_passphrase must be 12 to 512' playbooks/provision-vms.yml --limit srv-luks \
   -e '{"vm_disk_passphrase": "long-enough-but-{braces}"}'
 
+step "provision-vms: disk encryption needs Ubuntu 26.04 or newer"
+for release in 22.04 24.04; do
+  play_fails "srv-luks: vm_disk_encryption needs Ubuntu 26.04 or newer, not Ubuntu $release" \
+    playbooks/provision-vms.yml --limit srv-luks -e "vm_os=ubuntu-$release"
+  play_fails "srv-split-luks: vm_disk_encryption needs Ubuntu 26.04 or newer, not Ubuntu $release" \
+    playbooks/provision-vms.yml --limit srv-split-luks -e "vm_os=ubuntu-$release"
+done
+# The release set the older way, with ubuntu_release.
+play_fails 'srv-luks: vm_disk_encryption needs Ubuntu 26.04 or newer, not Ubuntu 24.04' \
+  playbooks/provision-vms.yml --limit srv-luks -e ubuntu_release=24.04
+no_vms 4069 4079
+
 step "provision-vms: an encrypted VM gets a vTPM, and the passphrase stays out of the output even while debugging"
 # The test server has no encrypted disk: blkid reports one and systemd-cryptenroll logs its arguments, for
 # the first-boot tasks.

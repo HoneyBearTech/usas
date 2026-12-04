@@ -275,6 +275,22 @@
     quiet: true
   when: vm_disk_encryption | bool
 
+# The install sets up the TPM unlock with dracut and systemd-cryptenroll options that older Ubuntu releases don't have,
+# so it would fail partway. The release is the OS catalog entry's: one that isn't Ubuntu or has no version is refused.
+- name: Check that the release can encrypt the disk
+  ansible.builtin.assert:
+    that:
+      - os_catalog_selected.family == 'ubuntu'
+      - os_catalog_selected.version | length > 0
+      - os_catalog_selected.version is version(provision_encryption_min_ubuntu, '>=')
+    fail_msg: >-
+      {{ inventory_hostname }}: vm_disk_encryption needs Ubuntu {{ provision_encryption_min_ubuntu }} or newer, not
+      {{ os_catalog_selected.name }} {{ os_catalog_selected.version }} (vm_os {{ vm_os }}): older releases can't unlock
+      the disk with the TPM. Choose a newer vm_os (or ubuntu_release, if the inventory still sets it), or turn
+      vm_disk_encryption off.
+    quiet: true
+  when: vm_disk_encryption | bool
+
 # It goes into the VM's tpmstate0 option ("<storage>:1,version=v2.0").
 - name: Check the TPM state's storage
   ansible.builtin.assert:

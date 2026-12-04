@@ -63,6 +63,8 @@ NOT_FORM_FORMATS = frozenset({
     "provision_bool_words",
     # What the lvm-split layout's volumes leave for the boot partitions: the role checks the sum against the disk.
     "provision_lvm_reserved_gb",
+    # The oldest Ubuntu release that can encrypt the disk: Schema.can_encrypt reads it; not a value anyone types.
+    "provision_encryption_min_ubuntu",
     # What an x86-64-v3 release needs of the CPU (roles/proxmox_vm/tasks/cpu_check.yml): checked against the node.
     "os_catalog_x86_64_v3_ids", "provision_x86_64_v2_cpu_types", "provision_x86_64_v3_flags", "provision_cpuinfo_file",
     # The inventory's server groups (servers, and ubuntu_servers before 0.7.0), for build-installer's plan.
