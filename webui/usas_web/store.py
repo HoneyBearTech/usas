@@ -748,8 +748,13 @@ class Store:
             value = config.values[name]
             if name in ("firewall_allow", "admin_extra_ssh_keys"):
                 continue
-            # A value read under its name before 0.7.0 stays under it (see OLD_NAMES and _ssh_name).
-            key = self._ssh_name(config, name, old_name[name]) if name in old_name else name
+            # A value read under its name before 0.7.0 stays under it (see OLD_NAMES), and a changed one goes where
+            # a server's own still applies (_ssh_name): only a changed one needs to know where else it is set.
+            key = name
+            if name in old_name:
+                key = name if name in config.stored else old_name[name] if old_name[name] in config.stored else name
+                if not (key in config.stored and same(value, config.stored[key])):
+                    key = self._ssh_name(config, name, old_name[name])
             # A value no save changed is written back as it was read, even at the role default (it may be there to
             # override a value set elsewhere, such as a host's ufw_ssh_limit).
             if key in config.stored and same(value, config.stored[key]):
@@ -761,7 +766,7 @@ class Store:
             # Under a new name all sets already, a changed value is written even at the default where the old name
             # is set (in all, a group, a host or a file): left out, that value would apply instead.
             pinned = name in old_name and key == name and name in config.stored and (
-                old_name[name] in config.stored or old_name[name] in self._names_set_below_all(config))
+                old_name[name] in config.stored or self._host_sets(config, old_name[name]))
             if is_default(value, f.default) and name != "admin_user" and not pinned:
                 continue
             if name in TEMPLATE_FIELDS and isinstance(value, str) and re.match(f.ui_pattern or "(?!)", value):
@@ -956,60 +961,125 @@ class Store:
         elif stored.get("net_gateway", "") != "":
             host["net_gateway"] = stored["net_gateway"]  # set by hand, not the "" an earlier card's route needed
 
+    def ssh_changed(self, config: Config, name: str) -> bool:
+        """Whether the SSH limit or sources (name, the field's) differs from what all's vars set (under either name;
+        not set: the default)."""
+        old = {new: old for old, new in OLD_NAMES.items()}[name]
+        read = name if name in config.stored else old if old in config.stored else None
+        if read is None:
+            return name in config.values and not is_default(config.values[name], self.schema.by_name[name].default)
+        return name not in config.values or not same(config.values[name], config.stored[read])
+
+    def ssh_problems(self, config: Config) -> dict[str, str]:
+        """Why a changed SSH limit or sources can't be saved, by field: the web UI writes it in all's vars, under
+        the name that keeps a server's own value applying (_ssh_name), and can't be sure what the playbooks read
+        if either name is set by hand where that write doesn't reach or would hide a server's own (a group's vars
+        in hosts.yml or group_vars/; a host's under the old name where all sets the new one, a template too), or in a
+        file next to the inventory it can't read."""
+        problems: dict[str, str] = {}
+        for old, name in OLD_NAMES.items():
+            if not self.ssh_changed(config, name):
+                continue
+            what = "SSH sources" if name.endswith("sources") else "SSH limit"
+            names = (name, old)
+            places, unreadable = self.vars_places(config)
+            groups = [(place, var) for place, level, found in places for var in names if level == "group"
+                      and var in found]
+            hidden = [(place, old) for place, level, found in places if level == "host" and old in found
+                      and self._ssh_name(config, name, old) == name]
+            if groups or hidden:
+                place, var = (groups or hidden)[0]
+                problems[name] = (
+                    f"The {what} is also set by hand in {place} ({var}), which the playbooks read instead of the value "
+                    f"saved here for the servers it applies to" if groups else
+                    f"A server sets its own {what} by hand in {place} under the name before 0.7.0 ({var}), which "
+                    f"{name} in all's vars would hide"
+                    + (" (it is a template set by hand now, which may read it)" if templated(config.stored[name])
+                       else "")) + ". Change it there, or remove it there and save it here."
+            elif unreadable:
+                problems[name] = (f"{unreadable[0]} can't be read, so the web UI can't tell whether it sets the "
+                                  f"{what} ({name} or {old}). Fix or change it there.")
+        return problems
+
     def _ssh_name(self, config: Config, name: str, old: str) -> str:
         """The variable of all a value of the SSH limit or sources is written under (name, or old, its name before
         0.7.0), so every server reads it except one that sets its own (under either name), as before the save. The
         name all sets: name if it does (it already hides old wherever it is set), else old. If all sets neither,
-        old where a group, a host or a file next to the inventory sets old (all's name would hide that), else
-        name."""
-        if name in config.stored or old not in config.stored and old not in self._names_set_below_all(config):
+        old where a host sets old (all's name would hide that), else name. A group's own value (where all's
+        doesn't reach) is refused before a save (ssh_problems)."""
+        if name in config.stored:
             return name
-        return old
+        if old in config.stored or self._host_sets(config, old):
+            return old
+        return name
 
-    def _names_set_below_all(self, config: Config) -> set[str]:
-        """The variables the inventory's groups and hosts set (any of them, at any depth), and those set in
-        host_vars/ and group_vars/ next to the inventory (but group_vars/all), as read."""
-        found: set[str] = set()
+    def _host_sets(self, config: Config, var: str) -> bool:
+        return any(level == "host" and var in found for _, level, found in self.vars_places(config)[0])
 
-        def walk(group: Any) -> None:
-            if not isinstance(group, dict):
+    def vars_places(self, config: Config) -> tuple[list[tuple[str, str, set[str]]], list[str]]:
+        """Where the inventory sets variables besides all's vars: (place, "host" or "group", the variables it sets)
+        for each host and group in hosts.yml (the servers too) and each file in host_vars/ and group_vars/ next to
+        it, as Ansible reads them (a name with .yml, .yaml, .json or no extension, or a folder of them at any depth;
+        not the web UI's own Vault); and the places that can't be read (an encrypted file too)."""
+        places: list[tuple[str, str, set[str]]] = []
+        unreadable: list[str] = []
+
+        def names(value: Any) -> set[str]:
+            return {str(k) for k in value} if isinstance(value, dict) else set()
+
+        def walk(group: str, body: Any) -> None:
+            if not isinstance(body, dict):
                 return
-            if isinstance(group.get("vars"), dict):
-                found.update(str(k) for k in group["vars"])
-            for host in (group.get("hosts") or {}).values() if isinstance(group.get("hosts"), dict) else ():
-                if isinstance(host, dict):
-                    found.update(str(k) for k in host)
-            for child in (group.get("children") or {}).values() if isinstance(group.get("children"), dict) else ():
-                walk(child)
+            if isinstance(body.get("vars"), dict) and group != "all":
+                places.append((f"hosts.yml (group {group}'s vars)", "group", names(body["vars"])))
+            for host, host_vars in (body.get("hosts") or {}).items() if isinstance(body.get("hosts"), dict) else ():
+                places.append((f"hosts.yml (host {host} in group {group})", "host", names(host_vars)))
+            for child, child_body in ((body.get("children") or {}).items()
+                                      if isinstance(body.get("children"), dict) else ()):
+                walk(str(child), child_body)
 
-        for group in config.stored_children.values():
-            walk(group)
-        for host in config.stored_hosts.values():
-            found.update(str(k) for k in host or {})
-        for kind in ("host_vars", "group_vars"):
-            folder = self.settings.inventory_file.parent / kind
-            if not folder.is_dir():
-                continue
-            for entry in folder.iterdir():
-                if kind == "group_vars" and entry.stem == "all":
+        walk("all", {"hosts": config.stored_top.get("hosts"), "children": config.stored_children})
+        base = self.settings.inventory_file.parent
+        for kind, level in (("host_vars", "host"), ("group_vars", "group")):
+            folder = base / kind
+            for path in self._vars_files(folder, unreadable):
+                if path == self.settings.vault_file:
                     continue
-                found |= self._vars_in(entry)
-        return found
+                place = str(path.relative_to(base))
+                try:
+                    data = load_yaml(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                    unreadable.append(place)
+                    continue
+                if data is not None and not isinstance(data, dict):
+                    unreadable.append(place)  # an encrypted file, say
+                    continue
+                places.append((place, level, names(data)))
+        return places, unreadable
 
     @staticmethod
-    def _vars_in(entry: Path) -> set[str]:
-        """The variables a vars file, or a folder of them, sets (an encrypted or unreadable one: none)."""
-        paths = sorted(entry.iterdir()) if entry.is_dir() else [entry]
-        found: set[str] = set()
-        for path in paths:
-            if path.suffix not in ("", ".yml", ".yaml") or not path.is_file():
-                continue
+    def _vars_files(folder: Path, unreadable: list[str]) -> list[Path]:
+        """The vars files in host_vars/ or group_vars/ as Ansible finds them: named with .yml, .yaml, .json or no
+        extension, in the folder or in a folder in it at any depth (hidden ones and backups~ left out). A folder
+        that can't be listed goes to unreadable."""
+        found: list[Path] = []
+
+        def visit(directory: Path) -> None:
             try:
-                data = load_yaml(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, yaml.YAMLError):
-                continue
-            if isinstance(data, dict):
-                found.update(str(k) for k in data)
+                entries = sorted(directory.iterdir())
+            except OSError:
+                unreadable.append(str(directory.relative_to(folder.parent)))
+                return
+            for entry in entries:
+                if entry.name.startswith(".") or entry.name.endswith("~"):
+                    continue
+                if entry.is_dir():
+                    visit(entry)
+                elif entry.suffix in ("", ".yml", ".yaml", ".json"):
+                    found.append(entry)
+
+        if folder.is_dir():
+            visit(folder)
         return found
 
     def _nodes_group(self, config: Config) -> dict[str, Any]:

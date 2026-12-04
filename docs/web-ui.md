@@ -622,12 +622,18 @@ page; the variables keep their old names until you change them. The firewall rul
 change the rules for every server on the Hardening page. The SSH limit and sources changed on the Hardening page
 apply to every server that doesn't set its own, and a server's own (under either name) still applies to it: where
 `all` sets `firewall_ssh_limit` (or `firewall_ssh_sources`), the value is written there (even at the default,
-where the old name is set too); else under `ufw_ssh_limit` and `ufw_ssh_sources` where `all` or a group, a server
-or a file in `host_vars/` or `group_vars/` sets the old name (the role reads the new names from the old ones, so a
-server's own `ufw_ssh_limit` still overrides them); else under the new name. The **Ubuntu point release** field is
-gone: the OS catalog pins the point release. A value saved before is kept as written, like any variable the UI has
-no field for, and the playbooks still read it: remove `ubuntu_point_release` from `hosts.yml` to follow the
-catalog.
+where the old name is set too); else under `ufw_ssh_limit` and `ufw_ssh_sources` where `all` or a server (in
+`hosts.yml` or `host_vars/`) sets the old name (the role reads the new names from the old ones, so a server's own
+`ufw_ssh_limit` still overrides them); else under the new name. Before writing a changed value, the UI looks for
+both names wherever else Ansible reads them: `all.hosts` and every group and host in `hosts.yml`, and
+`group_vars/` and `host_vars/` next to it (files named `.yml`, `.yaml`, `.json` or without an extension, and
+folders of them at any depth). A server's own value there is kept applying as above. The change is refused, with
+the place named, where a group sets either name (`group_vars/all/ssh.yml` too, which applies over `hosts.yml`),
+where a server's own value under the old name would be hidden by `all`'s new name (a template there too), or where
+a file or folder there can't be read (an encrypted file, say): change it there, then save here. The **Ubuntu point
+release** field is gone: the OS catalog pins the point release. A value saved before is kept as written, like any
+variable the UI has no field for, and the playbooks still read it: remove `ubuntu_point_release` from `hosts.yml`
+to follow the catalog.
 
 ## Settings
 

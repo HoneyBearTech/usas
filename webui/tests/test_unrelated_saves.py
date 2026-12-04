@@ -664,6 +664,77 @@ def test_changing_the_rules_for_every_server_doesnt_turn_on_a_servers_leftover(u
     assert read(settings, tmp_path, "web-00", RULES) == [{"port": "80", "proto": "tcp"}]
 
 
+# --- The SSH limit and sources set by hand elsewhere: where the UI can't be sure, it refuses ---------------------
+
+
+def changed_sources(ui, sources: str = "198.51.100.0/24"):
+    return post(ui, "/hardening", {**browser_defaults_of(ui, "hardening"), "firewall_ssh_sources": sources})
+
+
+@needs_ansible
+def test_ssh_sources_set_for_every_server_in_group_vars_are_refused_not_hidden(ui, settings, tmp_path):
+    configure(ui)
+    folder = settings.inventory_file.parent / "group_vars" / "all"
+    write_private(folder / "ssh.yml", "ufw_ssh_sources: [any]\n")
+    text = settings.inventory_file.read_text()
+    r = changed_sources(ui)
+    assert r.status_code == 422 and "group_vars/all/ssh.yml" in r.json()["errors"]["firewall_ssh_sources"]
+    assert settings.inventory_file.read_text() == text
+    assert read(settings, tmp_path, "web-00", SSH_SOURCES) == ["any"]
+
+
+@needs_ansible
+@pytest.mark.parametrize("place", ["web-00.json", "web-00/more/ssh.yml", "all.hosts"])
+def test_a_servers_own_ssh_sources_wherever_set_still_win(ui, settings, tmp_path, place):
+    configure(ui, servers=2)
+    own = ["10.0.0.5/32"]
+    if place == "all.hosts":
+        hand_edit_inventory(settings, lambda data: data["all"].update(hosts={"web-00": {"ufw_ssh_sources": own}}))
+    else:
+        path = settings.inventory_file.parent / "host_vars" / place
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"ufw_ssh_sources": own}))
+    assert read(settings, tmp_path, "web-00", SSH_SOURCES) == own
+    r = changed_sources(ui)
+    assert r.status_code == 200, r.json()
+    assert read(settings, tmp_path, "web-00", SSH_SOURCES) == own
+    assert read(settings, tmp_path, "web-01", SSH_SOURCES) == ["198.51.100.0/24"]
+
+
+@needs_ansible
+def test_ssh_sources_set_as_a_template_reading_a_servers_own_are_refused(ui, settings, tmp_path):
+    configure(ui, servers=2)
+
+    def edit(data):
+        data["all"]["vars"].update(firewall_ssh_sources=Plain("{{ ufw_ssh_sources }}"), ufw_ssh_sources=["any"])
+        data["all"]["children"]["servers"]["hosts"]["web-00"]["ufw_ssh_sources"] = ["10.0.0.5/32"]
+
+    hand_edit_inventory(settings, edit)
+    assert read(settings, tmp_path, "web-00", SSH_SOURCES) == ["10.0.0.5/32"]
+    r = changed_sources(ui)
+    assert r.status_code == 422 and "web-00" in r.json()["errors"]["firewall_ssh_sources"]
+    assert read(settings, tmp_path, "web-00", SSH_SOURCES) == ["10.0.0.5/32"]
+
+
+@pytest.mark.parametrize("kind", ["folder", "encrypted"])
+def test_vars_that_cant_be_read_refuse_a_changed_ssh_setting_and_nothing_else(ui, settings, kind):
+    if kind == "folder" and os.geteuid() == 0:
+        pytest.skip("root reads any folder")
+    configure(ui)
+    folder = settings.inventory_file.parent / "group_vars" / "unrelated"
+    folder.mkdir(parents=True)
+    if kind == "encrypted":
+        (folder / "secret.yml").write_text("$ANSIBLE_VAULT;1.1;AES256\n6162636465666768\n")
+    else:
+        folder.chmod(0)
+    try:
+        save_untouched(ui, "hardening", fail2ban_maxretry="6")  # unrelated: as before
+        r = changed_sources(ui)
+        assert r.status_code == 422 and "group_vars/unrelated" in r.json()["errors"]["firewall_ssh_sources"]
+    finally:
+        folder.chmod(0o755)
+
+
 # --- A server's rules set by hand as a template ---------------------------------------------------------------
 
 

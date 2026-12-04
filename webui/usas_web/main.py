@@ -1212,6 +1212,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         known = isinstance(allow, list) and isinstance(admin, str) and not templated(allow) and not templated(admin)
         if "ssh_allow_users" not in problems.errors and known and allow and admin not in allow:
             problems.errors["ssh_allow_users"] = f"Add the admin user ({admin}), or Ansible would be locked out."
+        for name, message in store.ssh_problems(config).items():
+            problems.errors.setdefault(name, message)
         if not problems and (turned_on := store.rules_turned_on(config)):
             problems.errors["firewall_allow"] = (
                 "Saving these rules would also change what the firewall opens on a server whose own rules you "

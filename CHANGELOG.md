@@ -99,6 +99,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   firewall rules, or hide its own set by hand, by starting the UI's template is refused and names the server.
   A firewall save that would set, change or move a variable for a server whose rules involve a template set by
   hand is refused too: the UI can't tell what that template reads.
+  A changed SSH limit or sources is refused, naming the place, where a group also sets it (in `hosts.yml` or
+  `group_vars/`, `all` too) or a file next to the inventory can't be read, rather than written where it wouldn't
+  apply.
 - **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
   because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
   the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it
