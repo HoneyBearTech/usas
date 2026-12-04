@@ -10,10 +10,11 @@ write-only: they go into the Vault and are never sent back, and their values nev
 import ipaddress
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .readings import certainly_on
+from .readings import certainly_on, templated
 from .schema import Field, Invalid, Schema, parse_value, token_vault_name
 from .store import MEMBER_GROUPS, Cluster, Config
 
@@ -85,9 +86,19 @@ def address_problem(address: str, config: Config) -> str:
     return ""
 
 
-def parse(form: Any, schema: Schema, config: Config) -> Parsed:
+def stored_value(cluster: Cluster, f: Field) -> Any:
+    """A cluster's value for a field as the page shows it: the form's, else one set by hand that the field can't
+    show as it is (kept as written), else the default."""
+    if f.name in cluster.values:
+        return cluster.values[f.name]
+    return cluster.extra_vars.get(f.name, f.default)
+
+
+def parse(form: Any, schema: Schema, config: Config,
+          unchanged: Callable[[Field, Any, Any], bool] = lambda f, stored, raw: False) -> Parsed:
     """The clusters of the Defaults page's form (clusters-<row>-<field>, cluster_count rows, a row's "original"
-    being the name it was loaded with) and the errors by field name."""
+    being the name it was loaded with) and the errors by field name. A field of a saved cluster that is
+    unchanged(field, stored value, form value) keeps its stored value as it was (main.unchanged)."""
     text = str(form.get("cluster_count", "0"))
     count = min(int(text) if text.isdigit() else 0, MAX_CLUSTERS)
     old = {c.name: c for c in config.clusters}
@@ -107,6 +118,12 @@ def parse(form: Any, schema: Schema, config: Config) -> Parsed:
             if f.kind == "list" and f.choices is not None:
                 raw = "\n".join(str(v) for v in form.getlist(prefix + f.name))
             try:
+                if original in old and f.name != "name" and unchanged(f, stored_value(old[original], f), raw):
+                    if f.name in old[original].values:  # kept as it was (one set by hand stays in extra_vars)
+                        cluster.values[f.name] = old[original].values[f.name]
+                    elif f.name not in cluster.extra_vars:
+                        cluster.values[f.name] = f.default
+                    continue
                 value = parse_value(f, raw)
             except Invalid as exc:
                 result.errors[prefix + f.name] = exc.message
@@ -117,8 +134,6 @@ def parse(form: Any, schema: Schema, config: Config) -> Parsed:
                     result.errors[prefix + "name"] = "Another cluster already has this name."
                 seen[value] = i
                 continue
-            if f.name in cluster.extra_vars and value in (None, "", [], f.default):
-                continue  # left empty: the value set by hand stays
             cluster.values[f.name] = value
             cluster.extra_vars.pop(f.name, None)  # the form's value replaces one set by hand
         _check_cluster(cluster, prefix, result.errors)
@@ -140,12 +155,19 @@ def parse(form: Any, schema: Schema, config: Config) -> Parsed:
 
 
 def _check_cluster(cluster: Cluster, prefix: str, errors: dict[str, str]) -> None:
-    """What roles/k3s/tasks/check.yml refuses about one cluster's settings."""
-    values = cluster.values
-    vip, pool = str(values.get("k8s_api_vip") or ""), str(values.get("k8s_lb_pool") or "")
+    """What roles/k3s/tasks/check.yml refuses about one cluster's settings. Values set by hand count; one the web
+    UI can't read for certain (a template) is left to that check."""
+    def value(name: str) -> Any:
+        return cluster.values[name] if name in cluster.values else cluster.extra_vars.get(name)
+
+    vip, pool, disable = value("k8s_api_vip"), value("k8s_lb_pool"), value("k8s_disable")
+    if templated(vip) or templated(pool) or not isinstance(vip or "", str) or not isinstance(pool or "", str):
+        return
+    vip, pool = str(vip or ""), str(pool or "")
     if pool and not vip and prefix + "k8s_api_vip" not in errors:
         errors.setdefault(prefix + "k8s_lb_pool", "A LoadBalancer pool needs the API address: kube-vip announces both.")
-    if pool and "servicelb" not in (values.get("k8s_disable") or []) and prefix + "k8s_disable" not in errors:
+    known = disable is None or (isinstance(disable, list) and not templated(disable))
+    if pool and known and "servicelb" not in (disable or []) and prefix + "k8s_disable" not in errors:
         errors.setdefault(prefix + "k8s_lb_pool", "A LoadBalancer pool needs servicelb left out: k3s' own load "
                                                   "balancer would take the services' addresses too.")
     if vip and pool:

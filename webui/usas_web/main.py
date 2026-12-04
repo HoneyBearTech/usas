@@ -1143,14 +1143,28 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         errors, keyed by field name."""
         count = min(int(form.get("server_count") or 0) if str(form.get("server_count", "0")).isdigit() else 0, 500)
         rows, errors = [], {}
+        by_name = {str(s["name"]): s for s in config.servers}
+        matched: set[str] = set()
         for i in range(count):
             raw = {c.name: form.get(f"servers-{i}-{c.name}", "") for c in schema.server_columns}
             # A row whose fields are empty (a choice left at its default) is skipped.
             if not any(str(raw[c.name]).strip() not in ("", str(c.default) if c.kind == "choice" else "")
                        for c in schema.server_columns):
                 continue
+            # The stored server the row was loaded from: by the name it was loaded with (the page sends it), else
+            # by its name. Its values the row leaves as the page showed them are kept as they were.
+            original = form.get(f"servers-{i}-original")
+            original = str(raw["name"]).strip() if original is None else str(original)
+            stored = by_name.get(original) if original not in matched else None
+            if stored is not None:
+                matched.add(original)
             row: dict[str, Any] = {}
+            same: set[str] = set()
             for c in schema.server_columns:
+                if stored is not None and server_unchanged(c, stored.get(c.name), form.get(f"servers-{i}-{c.name}")):
+                    row[c.name] = stored.get(c.name)
+                    same.add(c.name)
+                    continue
                 if not str(raw[c.name]).strip() and not c.required:
                     row[c.name] = [] if c.kind == "list" else None  # the role default applies
                     continue
@@ -1160,7 +1174,13 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                     errors[f"servers-{i}-{c.name}"] = exc.message
                     continue
                 row[c.name] = value
-            row["_index"] = i
+            # What the row's fields can't show stays until a value is entered there (with the gateway on the first
+            # card that extra cards set by hand may need).
+            kept = {var: value for var, value in ((stored or {}).get("kept") or {}).items()
+                    if row.get(var) in (None, "", [])}
+            if "vm_extra_nics" not in kept:
+                kept.pop("net_gateway", None)
+            row.update(_index=i, _same=same, _kept=kept)
             rows.append(row)
         seen: dict[str, dict[Any, int]] = {"name": {}, "ansible_host": {}, "pve_vmid": {}, "net_mac": {}}
         # Servers and nodes are hosts of the same inventory, so their names can't be the same.
@@ -1171,8 +1191,12 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             network_problem(row, config, errors)
             for key in seen:
                 value = row.get(key)
-                if value in (None, ""):
-                    continue
+                if value in (None, "") or templated(value) or isinstance(value, list | dict):
+                    continue  # a template set by hand: the playbooks' to check
+                if key == "pve_vmid" and readable_int(value) is not None:
+                    value = readable_int(value)
+                elif key == "net_mac":
+                    value = str(value).upper()
                 if value in seen[key]:
                     errors[f"servers-{i}-{key}"] = "Another server already uses this."
                 seen[key][value] = i
@@ -1310,15 +1334,21 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
                                    str(row.get("net6_address") or ""))
             if problem:
                 errors[f"servers-{i}-net6_address"] = problem
-        if row.get("net_mac"):
+        if row.get("net_mac") and "net_mac" not in row.get("_same", ()):
             row["net_mac"] = str(row["net_mac"]).upper()  # as the role writes it, and to find it twice
         cards = row.get("vm_extra_nics") or []
-        dhcp = row.get("net_mode") == "dhcp"
-        routes = [card for card in cards if card.get("gateway")]
+        mode = row.get("net_mode")
+        if templated(mode) or templated(row.get("ansible_host")):
+            return  # set by hand as a template: the role's to check
+        dhcp = mode == "dhcp"
         if not dhcp and not row.get("ansible_host") and f"servers-{i}-ansible_host" not in errors:
             errors[f"servers-{i}-ansible_host"] = "Enter the static IP address, or choose dhcp as the address."
-        if f"servers-{i}-vm_extra_nics" in errors:
+        # Extra cards set by hand as something the web UI can't read for certain (a template, or kept as written)
+        # may set the default route themselves: the role checks them.
+        if (f"servers-{i}-vm_extra_nics" in errors or "vm_extra_nics" in row.get("_kept", {}) or templated(cards)
+                or not isinstance(cards, list) or not all(isinstance(card, dict) for card in cards)):
             return
+        routes = [card for card in cards if card.get("gateway")]
         macs = [str(m).upper() for m in [row.get("net_mac")] + [card.get("mac") for card in cards] if m]
         if len(routes) > 1:
             errors[f"servers-{i}-vm_extra_nics"] = "Only one card can have the default route (via)."
@@ -1330,13 +1360,27 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         elif len(set(macs)) != len(macs):
             errors[f"servers-{i}-vm_extra_nics"] = "Each card needs its own MAC address."
 
+    def server_cell(c: Field, value: Any) -> str:
+        """What a column of the servers table shows for a value (a list on one line)."""
+        shown = display_value(c, value)
+        return ", ".join(str(shown).splitlines()) if c.kind == "list" else str(shown)
+
+    def server_unchanged(c: Field, stored: Any, raw: Any) -> bool:
+        """Whether a server's form value is what its row showed for the stored value (then it is kept as it was)."""
+        if c.required and stored in (None, "", []):
+            return False
+        return raw is None or form_text(raw, True) == form_text(server_cell(c, stored), True)
+
     def server_notes(config: Config) -> list[dict[str, str]]:
         """Per server, a note on each field whose value isn't the page's to show: a value set by hand that the field
         can't show (kept as written), or one host_vars/<server> sets, which applies over the inventory's."""
         notes = []
         for srv in config.servers:
             note = {var: "Set by hand in the inventory as something this field can't show: kept as written until "
-                         "you enter a value here." for var in srv.get("kept") or {}}
+                         "you enter a value here." for var in srv.get("kept") or {} if var != "net_gateway"}
+            for c in schema.server_columns:
+                if c.name in srv and c.name not in note and (found := value_note(c, srv[c.name])):
+                    note[c.name] = found["message"]
             for var in sorted(store.host_vars_set(str(srv["name"])) & {c.name for c in schema.server_columns}):
                 note[var] = (f"host_vars/{srv['name']} sets this too, and its value applies: the web UI doesn't "
                              "write that folder.")
@@ -1344,14 +1388,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         return notes
 
     def server_rows(config: Config) -> list[dict[str, str]]:
-        rows = []
-        for srv in config.servers:
-            row = {}
-            for c in schema.server_columns:
-                shown = display_value(c, srv.get(c.name))
-                row[c.name] = ", ".join(str(shown).splitlines()) if c.kind == "list" else str(shown)
-            rows.append(row)
-        return rows
+        return [{c.name: server_cell(c, srv.get(c.name)) for c in schema.server_columns} for srv in config.servers]
 
     @app.get("/api/servers")
     async def servers_data(request: Request):
@@ -1372,14 +1409,8 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         parsed, errors = parse_servers(form, config)
         if errors:
             return reply(422, errors=errors)
-        # What a server's fields can't show stays, by the server's name, until a value is entered there.
-        kept = {str(s["name"]): s["kept"] for s in config.servers if s.get("kept")}
-        config.servers = [{k: v for k, v in r.items() if not k.startswith("_")} for r in parsed]
-        for srv in config.servers:
-            still = {var: value for var, value in kept.get(str(srv["name"]), {}).items()
-                     if srv.get(var) in (None, "", [])}
-            if still:
-                srv["kept"] = still
+        config.servers = [{k: v for k, v in r.items() if not k.startswith("_")} | ({"kept": r["_kept"]} if r["_kept"]
+                                                                                   else {}) for r in parsed]
         store.save(config)
         return reply(message=f"Saved {len(config.servers)} server(s).")
 
@@ -1388,16 +1419,20 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     def cluster_json(config: Config, cluster: clusters.Cluster) -> dict[str, Any]:
         """A cluster as the Defaults page shows it: its fields' values, whether each token is saved (never the
         token), its members, and the variables set by hand that the page keeps as they are."""
-        values = {f.name: value_json(f, cluster.values.get(f.name, f.default)) for f in schema.cluster_fields
-                  if f.name != "name"}
+        fields = [f for f in schema.cluster_fields if f.name != "name"]
+        stored = {f.name: clusters.stored_value(cluster, f) for f in fields}
+        values = {f.name: value_json(f, stored[f.name]) for f in fields}
         values["name"] = cluster.name
+        # The fields set by hand as something they can't show as it is: kept as written, with a note.
+        notes = {f.name: note for f in fields if (f.name in cluster.values or f.name in cluster.extra_vars)
+                 and (note := field_note(f, stored[f.name]))}
         names = {t.name: token_vault_name(t, cluster.name) for t in schema.cluster_tokens}
         members = clusters.members(config, cluster.name)
         return {"name": cluster.name, "values": values,
                 "tokens": {name: config.secret_is_set(vault) for name, vault in names.items()}, "token_vars": names,
                 "servers": [str(s["name"]) for s in members if s["k8s_role"] == "server"],
                 "agents": [str(s["name"]) for s in members if s["k8s_role"] == "agent"],
-                "kept": sorted(cluster.extra_vars),
+                "kept": sorted(set(cluster.extra_vars) - set(stored)), "notes": notes,
                 "other_members": sorted(h for hosts in cluster.other_members.values() for h in hosts)}
 
     def clusters_json(config: Config) -> dict[str, Any]:
@@ -1419,7 +1454,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         require_login(request)
         form = await checked_form(request)
         config = store.load()
-        parsed = clusters.parse(form, schema, config)
+        parsed = clusters.parse(form, schema, config, unchanged)
         if parsed.errors:
             return reply(422, errors=parsed.errors)
         clusters.apply_renames(config, parsed)

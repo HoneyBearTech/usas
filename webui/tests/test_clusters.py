@@ -121,7 +121,9 @@ def test_what_was_set_by_hand_is_kept(ui):
     path.write_text(dump_yaml(data))
     page = get(ui, "/api/clusters").json()
     lab, edge = page["clusters"]
-    assert lab["kept"] == ["custom_note", "k8s_api_vip", "updates_k8s_drain"]
+    # A field's value set by hand that it can't take as it is shows as written, with a note; the rest is listed.
+    assert lab["kept"] == ["custom_note", "updates_k8s_drain"]
+    assert lab["values"]["k8s_api_vip"] == "{{ lab_vip }}" and "a template" in lab["notes"]["k8s_api_vip"]["message"]
     assert lab["values"]["k8s_tls_san"] == "api.lab.example" and lab["other_members"] == ["cp-x"]
     assert (lab["servers"], lab["agents"], edge["other_members"]) == (["web-00"], ["web-01"], ["edge-1"])
     # Save the clusters page as it is shown, then the servers: nothing set by hand is lost.
@@ -260,7 +262,7 @@ def test_renaming_and_removing_clusters(ui):
     assert rows[0]["k8s_cluster"] == "home-lab"
     assert "k8s_home-lab_servers" in ui.app_state.settings.inventory_file.read_text()
     post(ui, "/servers", {"server_count": "1", "servers-0-name": "web-00", "servers-0-ansible_host": "10.0.0.10",
-                          "servers-0-pve_vmid": "4000"})
+                          "servers-0-pve_vmid": "4000", "servers-0-k8s_cluster": "", "servers-0-k8s_role": "none"})
     assert post(ui, "/clusters", {"cluster_count": "0"}).status_code == 200
     assert "k8s_" not in ui.app_state.settings.inventory_file.read_text()
 

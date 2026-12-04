@@ -894,7 +894,7 @@ def display_value(f: Field, value: Any) -> Any:
         return "true" if value else "false"
     if f.kind == "list":
         if f.pattern == "ufw_rule":
-            return "\n".join(format_ufw_rule(r) for r in value or [])
+            return "\n".join(format_ufw_rule(r) if isinstance(r, dict) else str(r) for r in value or [])
         if f.pattern == "network_cards":
             return "\n".join(format_nic(n) for n in value or [] if isinstance(n, dict))
         if f.pattern == "data_disks":

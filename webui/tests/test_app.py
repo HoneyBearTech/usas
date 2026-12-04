@@ -860,7 +860,7 @@ def test_servers_os(ui):
     assert get(ui, "/api/servers").json()["rows"][0]["vm_install_method"] == "cloud_image"
     assert post(ui, "/servers", {**row, "servers-0-vm_os": "ubuntu-24.04"}).status_code == 200
     assert get(ui, "/api/servers").json()["rows"][0]["vm_os"] == "ubuntu-24.04"
-    post(ui, "/servers", row)
+    post(ui, "/servers", {**row, "servers-0-vm_os": ""})  # emptied (a field left out is kept as it was)
     assert "vm_os" not in ui.app_state.store.load().servers[0]
     defaults = {f["name"]: f for f in get(ui, "/api/defaults").json()["fields"]}
     assert defaults["vm_os"]["label"] == "Default OS" and defaults["vm_os"]["default"] == "ubuntu-26.04"
@@ -939,10 +939,10 @@ def test_x86_64_v3_releases_need_the_node_s_cpu(ui, monkeypatch):
     assert post(ui, "/servers", {**row, "servers-0-vm_os": "alma-10"}).status_code == 200
     r = post(ui, "/defaults", {**DEFAULTS, "vm_os": "centos-stream-10", "vm_install_method": "cloud_image"})
     assert r.status_code == 200  # web-00 has its own OS
-    r = post(ui, "/servers", row)  # and now the default one
+    r = post(ui, "/servers", {**row, "servers-0-vm_os": ""})  # and now the default one (emptied: left out is kept)
     assert r.status_code == 422 and r.json()["errors"]["servers-0-vm_os"].startswith("CentOS Stream 10 needs")
     assert post(ui, "/defaults", {**DEFAULTS, "vm_os": "", "vm_install_method": "cloud_image"}).status_code == 200
-    assert post(ui, "/servers", row).status_code == 200
+    assert post(ui, "/servers", {**row, "servers-0-vm_os": ""}).status_code == 200
     r = post(ui, "/defaults", {**DEFAULTS, "vm_os": "centos-stream-10", "vm_install_method": "cloud_image"})
     assert r.status_code == 422
     assert r.json()["errors"]["vm_os"].startswith("web-00: CentOS Stream 10 needs an x86-64-v3")
@@ -1142,7 +1142,7 @@ def test_servers_spread_groups_and_extra_disks(ui):
     assert "host_vars/web-00 sets this" in data["notes"][0]["vm_extra_disks"] and len(data["notes"][0]) == 1
     swapped = {"server_count": "2", "servers-0-name": "web-01", "servers-0-ansible_host": "10.0.0.11",
                "servers-0-pve_vmid": "4001", "servers-1-name": "web-00", "servers-1-ansible_host": "10.0.0.10",
-               "servers-1-pve_vmid": "4000"}
+               "servers-1-pve_vmid": "4000", "servers-1-vm_spread_group": ""}  # a field left out would be kept
     assert post(ui, "/servers", swapped).status_code == 200
     hosts = load_yaml(path.read_text())["all"]["children"]["servers"]["hosts"]
     assert hosts["web-01"]["vm_spread_group"] == "{{ group_name }}" and "vm_spread_group" not in hosts["web-00"]
@@ -1353,9 +1353,7 @@ def test_each_node_in_use_gets_its_own_address_and_host_key(ui, monkeypatch):
     # A node no server uses any more keeps its address until it is removed; one in use can't be removed.
     r = post(ui, "/ssh", {"action": "remove", "node": "pve-2"})
     assert r.status_code == 422 and "Servers still use pve-2" in r.json()["error"]
-    rows.pop("servers-1-pve_node")
-    rows.pop("servers-2-pve_node")
-    post(ui, "/servers", rows)
+    post(ui, "/servers", {**rows, "servers-1-pve_node": "", "servers-2-pve_node": ""})  # emptied (left out is kept)
     data = get(ui, "/api/ssh").json()
     assert [(n["name"], n["in_use"]) for n in data["nodes"]] == [("pve-1", True), ("pve-2", False)]
     assert "Removed node pve-2's" in post(ui, "/ssh", {"action": "remove", "node": "pve-2"}).json()["message"]

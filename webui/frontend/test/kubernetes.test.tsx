@@ -44,6 +44,37 @@ describe("the Defaults page's clusters", () => {
       .getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("keeps a cluster's values set by hand as written: the components left out, a switch", async () => {
+    const lab = fixtures.clusters.clusters[0];
+    const kept = {
+      ...lab,
+      values: { ...lab.values, k8s_disable: "{{ lab_disable }}", k8s_secrets_encryption: "as-written" },
+      notes: {
+        k8s_disable: { kind: "choice" as const, written: "{{ lab_disable }}", message: "Set by hand in the inventory as "
+          + "a template, which the playbooks fill in: kept as written until you change it." },
+        k8s_secrets_encryption: { kind: "switch" as const, written: "yes", reading: "the playbooks read it as on",
+          message: "Set by hand in the inventory as yes (the playbooks read it as on)." },
+      },
+    };
+    const api = new FakeApi({
+      "GET /api/clusters": () => ({ ...fixtures.clusters, clusters: [kept] }),
+      "POST /api/clusters": () => ({ message: "Saved the clusters." }),
+    });
+    renderAt("/defaults");
+    await loaded();
+    const form = await waitFor(clusterForm);
+    const disable = within(form).getByRole("group", { name: "Packaged components to leave out" });
+    expect((within(disable).getByLabelText(/As written/) as HTMLInputElement).checked).toBe(true);
+    expect((within(disable).getByLabelText("servicelb") as HTMLInputElement).checked).toBe(false);
+    expect(within(form).getByText(/a template, which the playbooks fill in/)).toBeTruthy();
+    const encryption = within(form).getByLabelText(/^Encrypt Secrets in etcd/) as HTMLSelectElement;
+    expect(encryption.options[0].textContent).toBe("As written: yes (the playbooks read it as on)");
+    await userEvent.click(within(form).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(api.posts("/api/clusters")).toHaveLength(1));
+    expect(api.posts("/api/clusters")[0].body).toMatchObject({
+      "clusters-0-k8s_disable": "{{ lab_disable }}", "clusters-0-k8s_secrets_encryption": "as-written" });
+  });
+
   it("saves the clusters and never keeps a typed token in the page", async () => {
     const api = new FakeApi({ "POST /api/clusters": () => reply(422, { errors: {
       "clusters-0-k8s_lb_pool": "A LoadBalancer pool needs the API address: kube-vip announces both.",

@@ -662,6 +662,33 @@ describe("the servers page", () => {
     expect(document.getElementById("servers-0-vm_extra_disks-note")?.textContent).toMatch(/host_vars\/db-01/);
   });
 
+  it("offers a value set by hand as written, and sends the name each row was loaded with", async () => {
+    const rows = fixtures.servers.rows.map((r, i) => i === 1 ? { ...r, vm_os: "{{ os_of_db }}", net_mode: "{{ mode }}" } : r);
+    const api = new FakeApi({
+      "GET /api/servers": () => ({ ...fixtures.servers, rows }),
+      "POST /api/servers": () => ({ message: "Saved 2 server(s)." }),
+    });
+    renderAt("/servers");
+    await loaded();
+    const os = input("OS, row 2") as unknown as HTMLSelectElement;
+    expect(os.value).toBe("{{ os_of_db }}");
+    expect([...os.options].map((o) => o.textContent)).toContain("As written: {{ os_of_db }}");
+    const mode = input("Address, row 2") as unknown as HTMLSelectElement;
+    expect(mode.options[0].textContent).toBe("As written: {{ mode }}");
+    await userEvent.clear(input("Name, row 1"));
+    await userEvent.type(input("Name, row 1"), "web-09");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved 2 server(s).");
+    const body = api.posts("/api/servers")[0].body;
+    expect(body).toMatchObject({ "servers-0-name": "web-09", "servers-0-original": "web-01",
+      "servers-1-original": "db-01", "servers-1-vm_os": "{{ os_of_db }}", "servers-1-net_mode": "{{ mode }}" });
+    // A row added on the page was loaded from nothing.
+    await userEvent.click(screen.getByRole("button", { name: "Add a row" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.posts("/api/servers")).toHaveLength(2));
+    expect(api.posts("/api/servers")[1].body["servers-2-original"]).toBe("");
+  });
+
   it("keeps one empty row when the last is removed", async () => {
     new FakeApi({ "GET /api/servers": () => ({ ...fixtures.servers, rows: [] }) });
     renderAt("/servers");
