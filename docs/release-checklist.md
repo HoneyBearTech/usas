@@ -275,10 +275,12 @@ and `vm_disk_passphrase: "{{ vault_disk_passphrase }}"` (set on the web UI's **D
 refuses encryption without Secure Boot keys, the `lvm` or `lvm-split` layout or a passphrase), are checked
 on the real cluster.
 
-- [ ] Encryption is refused on Ubuntu 24.04 in the web UI. With disk encryption saved on the **Defaults** page,
-  choosing **Default OS** Ubuntu 24.04 there and saving is refused, and so is Ubuntu 24.04 as one server's **OS**
-  on the **Servers** page, each with "needs Ubuntu 26.04 or newer, not Ubuntu 24.04". Put both pages back as they
-  were.
+- [ ] Encryption is refused on Ubuntu 24.04 in the web UI. Do this with an inventory whose servers are all built
+  with the Ubuntu installer on 26.04: first take out any cloud-image row left from [Cloud images](#cloud-images)
+  (the **Defaults** page would refuse it with the cloud-image message instead), and any row with an older
+  release. With disk encryption saved on the **Defaults** page, choosing **Default OS** Ubuntu 24.04 there and
+  saving is refused. So is Ubuntu 24.04 as the **OS** of `test-05`'s installer row on the **Servers** page. Each
+  says "needs Ubuntu 26.04 or newer, not Ubuntu 24.04". Put both pages back as they were.
 
 - [ ] Before `test-05` exists, the playbooks refuse it too, before anything is created:
   `make provision LIMIT=test-05 ARGS="-e vm_os=ubuntu-24.04"` stops at "test-05: vm_disk_encryption needs Ubuntu
