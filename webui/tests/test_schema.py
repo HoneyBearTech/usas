@@ -46,6 +46,26 @@ def test_help_text_comes_from_the_defaults_comments(sch):
     assert "repeat offence" in sch.by_name["fail2ban_bantime_increment"].help
 
 
+def test_releases_that_can_encrypt_come_from_the_role_and_the_catalog(sch):
+    assert sch.encryption_min_ubuntu == yaml.safe_load(
+        (REPO / "roles/proxmox_vm/vars/main.yml").read_text())["provision_encryption_min_ubuntu"] == "26.04"
+    assert sch.can_encrypt("ubuntu-26.04")
+    assert not sch.can_encrypt("ubuntu-24.04")
+    assert not sch.can_encrypt("ubuntu-22.04")
+    assert not sch.can_encrypt("debian-13")
+    assert not sch.can_encrypt("ubuntu-99.99")  # not in the catalog
+
+
+@pytest.mark.parametrize(("entry", "can"), [
+    (("ubuntu", "28.04"), True), (("ubuntu", "26.10"), True), (("ubuntu", "100.04"), True),
+    (("ubuntu", "8.04"), False), (("ubuntu", "25.10"), False), (("ubuntu", ""), False), (("debian", "30"), False),
+])
+def test_releases_are_compared_as_numbers(entry, can):
+    sch = Schema(REPO)
+    sch.os_releases["made-up"] = entry
+    assert sch.can_encrypt("made-up") is can
+
+
 def test_the_ipv6_prefix_range_is_the_role_pattern_s(sch):
     pattern = sch.roles.var("provision_ipv6_prefix_pattern")
     accepted = [n for n in range(0, 300) if re.match(pattern, str(n))]

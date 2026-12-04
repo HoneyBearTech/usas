@@ -63,6 +63,8 @@ NOT_FORM_FORMATS = frozenset({
     "provision_bool_words",
     # What the lvm-split layout's volumes leave for the boot partitions: the role checks the sum against the disk.
     "provision_lvm_reserved_gb",
+    # The oldest Ubuntu release that can encrypt the disk: Schema.can_encrypt reads it; not a value anyone types.
+    "provision_encryption_min_ubuntu",
     # What an x86-64-v3 release needs of the CPU (roles/proxmox_vm/tasks/cpu_check.yml): checked against the node.
     "os_catalog_x86_64_v3_ids", "provision_x86_64_v2_cpu_types", "provision_x86_64_v3_flags", "provision_cpuinfo_file",
     # The inventory's server groups (servers, and ubuntu_servers before 0.7.0), for build-installer's plan.
@@ -528,6 +530,7 @@ class Schema:
         self.os_images = {str(e["id"]): {str(m): str(image["file"]) for m, image in e["methods"].items()}
                           for e in catalog}
         self.os_names = {str(e["id"]): f"{e['name']} {e['version']}" for e in catalog}
+        self.os_releases = {str(e["id"]): (str(e["family"]), str(e.get("version") or "")) for e in catalog}
         k3s = yaml.safe_load((project_dir / K3S_CATALOG_FILE).read_text(encoding="utf-8"))["k3s_catalog"]
         self.k3s_versions = tuple(str(e["version"]) for e in k3s)
         self.sections = {name: [self._resolve(spec) for spec in specs] for name, specs in SECTIONS.items()}
@@ -535,6 +538,14 @@ class Schema:
         self.by_name = {f.name: f for fields in self.sections.values() for f in fields}
         self.cluster_fields = [self._resolve(spec) for spec in CLUSTER_FIELDS]
         self.cluster_tokens = [self._resolve(spec) for spec in CLUSTER_TOKENS]
+        self.encryption_min_ubuntu = str(self.roles.var("provision_encryption_min_ubuntu"))
+
+    def can_encrypt(self, os_id: str) -> bool:
+        """Whether the release's installer can set up disk encryption, as roles/proxmox_vm's check has it: Ubuntu, at
+        least provision_encryption_min_ubuntu, the versions compared as numbers."""
+        family, version = self.os_releases.get(os_id, ("", ""))
+        return (family == "ubuntu" and version != ""
+                and _release(version) >= _release(self.encryption_min_ubuntu))
 
     def _resolve(self, spec: Spec) -> Field:
         if spec.role:
@@ -586,6 +597,10 @@ class Schema:
             if s.ui_pattern == "lvm_volumes":
                 used.update(LVM_FORMATS)
         return used
+
+
+def _release(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def _sentence(text: str) -> str:

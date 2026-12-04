@@ -4,6 +4,34 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-04: disk encryption only on Ubuntu 26.04 and newer
+
+Job `encryption-older-ubuntu`, [#253](https://github.com/HoneyBearTech/usas/pull/253).
+
+**Decision:** refuse `vm_disk_encryption` on Ubuntu releases older than 26.04, before any VM is created, in the
+role and the web UI. The maintainer asked whether encryption works on 22.04 and 24.04 and chose this over making
+it work there.
+
+- **Why it can't work there:** the install step writes a dracut configuration and runs `dracut`, which the 22.04
+  and 24.04 server installs don't have (their startup images are built by initramfs-tools, which can't unlock with
+  a key from the TPM); `systemd-cryptenroll` on systemd 249 (22.04) has no `--unlock-key-file`, and on 255 (24.04)
+  no `--unlock-tpm2-device`, which the first-boot step uses. Settled from the ISO manifests and the systemd
+  sources, without a real install: the install fails at the first of these.
+- **Not done:** making 24.04 work (clevis or dracut from universe, plus a first-boot step for systemd 255). It adds
+  an unlock path per release and needs 4-6 hour installs on this machine, as CI only installs 26.04. On the
+  roadmap.
+- **The check reads the OS catalog**, not a list of releases, so a newer release passes without an edit. It also
+  checks the installer ISO's point release and file names, since the older `ubuntu_point_release`, or
+  `ubuntu_iso_name` and `installer_iso_name` (role defaults an inventory can override), could point a 26.04 server
+  at a 24.04 ISO. With encryption, those names can't be changed.
+- **Existing VMs:** like the other encryption checks, this one runs before the playbook looks for an existing VM,
+  so turning encryption on for a group with older VMs stops their runs; the docs give the per-host opt-out.
+- **Rejected findings:**
+  - Stopping every host's run when one host is refused: every preflight check in the role works per host; changing
+    that is its own decision.
+  - The web UI reading `vm_disk_encryption: "false"` (quoted) as on: the same for every switch, already on the
+    roadmap.
+
 ## 2026-12-03: the lvm-split disk layout
 
 Job `lvm-split-layout`, [#249](https://github.com/HoneyBearTech/usas/pull/249).

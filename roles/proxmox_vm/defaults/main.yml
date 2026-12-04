@@ -54,7 +54,8 @@ vm_extra_disks: []
 vm_secure_boot: true
 # Encrypt the root disk with LUKS2 and unlock it at boot with a virtual TPM (Proxmox vTPM). The TPM releases
 # the key only while Secure Boot state (PCR 7) is unchanged, so this needs vm_secure_boot and the lvm or lvm-split
-# layout. It protects a copied disk image or backup, not a VM whose Proxmox host is compromised: see docs/security.md.
+# layout. It needs Ubuntu 26.04 or newer, from the Ubuntu installer. It protects a copied disk image or backup,
+# not a VM whose Proxmox host is compromised: see docs/security.md.
 vm_disk_encryption: false
 # The LUKS passphrase, set it to "{{ vault_disk_passphrase }}". It stays enrolled as the recovery key for
 # the console. 12 to 512 printable ASCII characters, no braces.

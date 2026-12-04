@@ -194,8 +194,9 @@ The overview lists the steps and whether each is done.
    the playbooks, which refuse sizes that don't before the VM is created. Then **disk encryption**
    (`vm_disk_encryption`, off by default) with its
    passphrase. Encryption needs **Secure Boot keys** (under Installation, More settings) and the `lvm` or
-   `lvm-split` layout, and the Ubuntu installer as every server's install method (a cloud image comes unencrypted); the
-   page refuses to save it without them or without a passphrase. The passphrase goes to the
+   `lvm-split` layout, the Ubuntu installer as every server's install method (a cloud image comes unencrypted),
+   and Ubuntu 26.04 or newer as every server's OS; the page refuses to save it without them or without a
+   passphrase. An older **Default OS** is refused with encryption even before any server is listed. The passphrase goes to the
    Vault as `vault_disk_passphrase`, is never shown again (keep a copy: it is the recovery key at the VM's
    console), and applies to VMs created after it is saved; see
    [security.md](security.md#secure-boot-and-disk-encryption).
@@ -208,7 +209,7 @@ The overview lists the steps and whether each is done.
    installs with either; every other system only from its **Cloud image**, and the page says so when a row
    (or the Defaults page, for the rows that use its choices) asks for the Ubuntu installer. The page also
    refuses, before anything runs, what the playbooks would refuse before creating the VM: a cloud image with
-   disk encryption on, a cloud image when the ISO storage doesn't allow Import content, and Rocky Linux 10 or
+   disk encryption on, an Ubuntu release older than 26.04 with disk encryption on, a cloud image when the ISO storage doesn't allow Import content, and Rocky Linux 10 or
    CentOS Stream 10 on a node whose CPU the SSH page found without x86-64-v3. Empty sizes use the role defaults. A
    server can't be named like a node: both are hosts of the same inventory. **Address** is
    `static` (the IP address the installer configures) or `dhcp`: leave the IP address empty and the

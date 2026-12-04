@@ -61,6 +61,16 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
+- **Disk encryption on Ubuntu 22.04 and 24.04 is now refused before a VM is created** (`vm_disk_encryption`),
+  because it could never work there: their installers lack dracut and the `systemd-cryptenroll` options that set up
+  the TPM unlock, so the install failed partway. Provisioning and the web UI (the Defaults and Servers pages) say it
+  needs Ubuntu 26.04 or newer. On a server that sets it with an older `vm_os` or `ubuntu_release`, choose a newer
+  release or turn encryption off. Provisioning also refuses an encrypted server whose old `ubuntu_point_release`
+  is another release's (it picks the installer ISO): remove it, or set a point release of the server's release.
+  It refuses one whose `ubuntu_iso_name` or `installer_iso_name` is overridden with another file name too.
+  Turning `vm_disk_encryption` on for a group that already holds VMs on Ubuntu 22.04 or 24.04 makes their
+  provisioning runs stop with this message, existing VMs included; `vm_disk_encryption: false` for those hosts
+  (`host_vars/<server>.yml` or their inventory entry) keeps them running as before.
 - **An extra card with `mode: none` got an IPv4 address by DHCP on AlmaLinux 10** (VMs from its cloud image):
   cloud-init writes NetworkManager's own settings files there, and a card with neither DHCP nor an address gets
   no IPv4 settings, which NetworkManager takes as DHCP. The first boot now turns IPv4 off on every extra card

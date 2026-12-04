@@ -206,7 +206,8 @@ New VMs boot with Secure Boot (`vm_secure_boot: true`): the firmware runs only U
 and the kernel loads only signed modules. Set `vm_secure_boot: false` for a VM that needs an unsigned
 kernel or out-of-tree modules (some DKMS drivers). To encrypt a VM's disk, unlocked at boot by a virtual
 TPM, set `vm_disk_encryption: true` and `vm_disk_passphrase: "{{ vault_disk_passphrase }}"` for it (or
-for the group), after reading [what that protects](security.md#secure-boot-and-disk-encryption). For
+for the group), after reading [what that protects](security.md#secure-boot-and-disk-encryption). It needs
+Ubuntu 26.04 or newer (`vm_os`) from the Ubuntu installer: 22.04 and 24.04 are refused before a VM is created. For
 separate volumes for /var, /var/log, /var/log/audit, /tmp, /home and swap, with restrictive mount options, set
 `autoinstall_storage_layout: lvm-split` and size them with `autoinstall_lvm_volumes`
 ([disk layouts](interfaces.md#disk-layouts)); the default sizes need a disk of at least 30 GB.

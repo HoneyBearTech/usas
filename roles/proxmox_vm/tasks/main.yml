@@ -275,6 +275,56 @@
     quiet: true
   when: vm_disk_encryption | bool
 
+# The install sets up the TPM unlock with dracut and systemd-cryptenroll options that older Ubuntu releases don't have,
+# so it would fail partway. The release is the OS catalog entry's: one that isn't Ubuntu or has no version is refused.
+- name: Check that the release can encrypt the disk
+  ansible.builtin.assert:
+    that:
+      - os_catalog_selected.family == 'ubuntu'
+      - os_catalog_selected.version | length > 0
+      - os_catalog_selected.version is version(provision_encryption_min_ubuntu, '>=')
+    fail_msg: >-
+      {{ inventory_hostname }}: vm_disk_encryption needs Ubuntu {{ provision_encryption_min_ubuntu }} or newer, not
+      {{ os_catalog_selected.name }} {{ os_catalog_selected.version }} (vm_os {{ vm_os }}): older releases can't unlock
+      the disk with the TPM. Choose a newer vm_os (or ubuntu_release, if the inventory still sets it), or turn
+      vm_disk_encryption off.
+    quiet: true
+  when: vm_disk_encryption | bool
+
+# The installer ISO's name comes from the point release, which the old ubuntu_point_release can still set: it has to
+# be one of the release just checked, or the VM would be installed from another release's ISO.
+- name: Check that the installer ISO is of the release that can encrypt the disk
+  ansible.builtin.assert:
+    that: >-
+      os_catalog_point_release | string
+      is match('^' ~ (os_catalog_selected.version | regex_escape) ~ '([.][0-9]+)?\Z')
+    fail_msg: >-
+      {{ inventory_hostname }}: vm_disk_encryption needs an installer ISO of Ubuntu {{ os_catalog_selected.version }}
+      (vm_os {{ vm_os }}), but ubuntu_point_release is {{ os_catalog_point_release }}. Remove ubuntu_point_release
+      (the OS catalog pins the point release), or set a point release of {{ os_catalog_selected.version }}.
+    quiet: true
+  when: vm_disk_encryption | bool
+
+# The VM gets the file installer_iso_name names. Both names are role defaults an inventory can override, so with
+# encryption they must be the ones those defaults build from the point release just checked.
+- name: Check the installer ISO's file names with disk encryption
+  vars:
+    provision_iso_name: "ubuntu-{{ os_catalog_point_release }}-live-server-amd64.iso"
+    provision_installer_iso_name: "ubuntu-{{ os_catalog_point_release }}-live-server-amd64-autoinstall.iso"
+    provision_iso_setting: "{{ 'ubuntu_iso_name' if ubuntu_iso_name != provision_iso_name else 'installer_iso_name' }}"
+  ansible.builtin.assert:
+    that:
+      - ubuntu_iso_name == provision_iso_name
+      - installer_iso_name == provision_installer_iso_name
+    fail_msg: >-
+      {{ inventory_hostname }}: vm_disk_encryption needs the installer ISO of point release
+      {{ os_catalog_point_release }}, but {{ provision_iso_setting }} is
+      {{ ubuntu_iso_name if provision_iso_setting == 'ubuntu_iso_name' else installer_iso_name }}, not
+      {{ provision_iso_name if provision_iso_setting == 'ubuntu_iso_name' else provision_installer_iso_name }}.
+      Remove {{ provision_iso_setting }} from the inventory.
+    quiet: true
+  when: vm_disk_encryption | bool
+
 # It goes into the VM's tpmstate0 option ("<storage>:1,version=v2.0").
 - name: Check the TPM state's storage
   ansible.builtin.assert:
