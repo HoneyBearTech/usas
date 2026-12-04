@@ -35,8 +35,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from ansible.errors import AnsibleParserError
+from ansible.config.manager import ensure_type
+from ansible.errors import AnsibleError, AnsibleParserError
 from ansible.module_utils.common.validation import check_type_bool
+from ansible.parsing.vault import EncryptedString
 from ansible.plugins.inventory import BaseInventoryPlugin
 
 DOCUMENTATION = r"""
@@ -334,10 +336,20 @@ class InventoryModule(BaseInventoryPlugin):
     # inventory's group_vars and the Vault, as the playbooks would).
     def _api_settings(self, path):
         inventory_vars = None
+        # validate_certs has no type, so an !vault value arrives still encrypted: decrypted here as Ansible does
+        # for a str option, before anything looks at it.
+        own_validate = self.get_option("validate_certs")
+        if isinstance(own_validate, EncryptedString):
+            try:
+                own_validate = ensure_type(own_validate, "str")
+            except AnsibleError:
+                raise AnsibleParserError(
+                    f"usas_pve: validate_certs in the cluster file {path} is encrypted and couldn't be decrypted: "
+                    "give the Vault password it was encrypted with") from None
 
         def setting(option, variable, default=None):
             nonlocal inventory_vars
-            value = self.get_option(option)
+            value = own_validate if option == "validate_certs" else self.get_option(option)
             if value not in (None, ""):
                 return value
             if inventory_vars is None:
@@ -365,7 +377,7 @@ class InventoryModule(BaseInventoryPlugin):
             api["validate"] = check_type_bool(api["validate"])
         except TypeError:
             where = (f"validate_certs in the cluster file {path}"
-                     if self.get_option("validate_certs") not in (None, "")
+                     if own_validate not in (None, "")
                      else "pve_validate_certs in the main inventory")
             # The value isn't shown: a template may have filled it in from the Vault.
             raise AnsibleParserError(

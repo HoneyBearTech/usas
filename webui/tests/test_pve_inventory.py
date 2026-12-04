@@ -42,7 +42,11 @@ def encrypted(text):
     return vault.VaultLib(SECRETS).encrypt(text).decode()
 
 
-def read(tmp_path, main=ABSENT, cluster=ABSENT, group_vars=None):
+def inline_vault(name, text):
+    return f"{name}: !vault |\n" + "".join(f"  {line}\n" for line in encrypted(text).splitlines())
+
+
+def read(tmp_path, main=ABSENT, cluster=ABSENT, group_vars=None, cluster_vault=None, secrets=SECRETS):
     """Runs the plugin on an inventory with pve_validate_certs: main and a cluster file with validate_certs: cluster.
 
     Returns whether each of its Proxmox calls would check the certificate; calls is empty when it made none."""
@@ -58,10 +62,13 @@ def read(tmp_path, main=ABSENT, cluster=ABSENT, group_vars=None):
     if cluster is not ABSENT:
         config["validate_certs"] = cluster
     path = tmp_path / "cluster.usas_pve.yml"
-    path.write_text(json.dumps(config))
+    text = json.dumps(config)
+    if cluster_vault is not None:
+        text = "plugin: usas_pve\n" + inline_vault("validate_certs", cluster_vault)
+    path.write_text(text)
 
     loader = DataLoader()
-    loader.set_vault_secrets(SECRETS)
+    loader.set_vault_secrets(secrets)
     inventory = InventoryManager(loader=loader, sources=[str(tmp_path / "hosts.yml")])._inventory
     plugin = inventory_loader.get("usas_pve")
     calls = []
@@ -151,11 +158,30 @@ def test_a_value_from_the_vault(tmp_path, word, check):
 
 @pytest.mark.parametrize("word,check", [("n", False), ("on", True)])
 def test_an_inline_vault_value_in_group_vars(tmp_path, word, check):
-    lines = "".join(f"  {line}\n" for line in encrypted(word).splitlines())
-    assert read(tmp_path, group_vars={"flag.yml": f"pve_validate_certs: !vault |\n{lines}"}) is check
+    assert read(tmp_path, group_vars={"flag.yml": inline_vault("pve_validate_certs", word)}) is check
 
 
 def test_a_refused_value_from_the_vault_is_not_shown(tmp_path):
     result = read(tmp_path, main="{{ vault_flag }}",
                   group_vars={"vault.yml": encrypted("vault_flag: not-to-be-shown\n")})
     assert "not-to-be-shown" not in refused(result, "pve_validate_certs in the main inventory")
+
+
+@pytest.mark.parametrize("word,main,check", [("on", False, True), ("n", True, False), ("", "n", False)])
+def test_an_encrypted_value_in_the_cluster_file(tmp_path, word, main, check):
+    assert read(tmp_path, main=main, cluster_vault=word) is check
+
+
+def test_a_refused_encrypted_value_in_the_cluster_file_is_not_shown(tmp_path):
+    message = refused(read(tmp_path, cluster_vault="not-to-be-shown"), "validate_certs in the cluster file")
+    assert "not-to-be-shown" not in message
+
+
+def test_an_encrypted_cluster_value_without_the_vault_password(tmp_path, monkeypatch):
+    # As ansible-inventory runs without --vault-password-file: no secrets.
+    monkeypatch.setattr(vault.VaultSecretsContext, "_current", vault.VaultSecretsContext([]))
+    result = read(tmp_path, main=False, cluster_vault="not-to-be-shown", secrets=[])
+    assert isinstance(result, AnsibleParserError)
+    message = str(result)
+    assert "validate_certs in the cluster file" in message and "Vault password" in message
+    assert "not-to-be-shown" not in message and "ANSIBLE_VAULT" not in message
