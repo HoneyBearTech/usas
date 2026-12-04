@@ -12,7 +12,7 @@ import pytest
 from usas_web.main import create_app
 from usas_web.readings import Plain
 from usas_web.schema import Schema
-from usas_web.store import Config, Store, Unsafe, dump_yaml, is_default, load_yaml, write_private
+from usas_web.store import Config, ReadUnsafe, Store, Unsafe, dump_yaml, is_default, load_yaml, write_private
 
 from .conftest import REPO, TOKEN_SECRET
 
@@ -297,8 +297,10 @@ def test_an_inventory_from_before_0_7_0_is_read_and_written_with_the_new_names(s
     assert config.servers[0]["firewall_ports"] == [{"port": "443", "proto": "tcp"}]
     store.save(config)
     text = settings.inventory_file.read_text()
-    assert "ufw_" not in text and "ubuntu_point_release" not in text and "ubuntu_servers" not in text
+    assert "ufw_" not in text and "ubuntu_servers" not in text
     inventory = load_yaml(text)["all"]
+    # A variable the UI has no field for (the playbooks still read this one) is kept as written.
+    assert inventory["vars"]["ubuntu_point_release"] == "26.04.1"
     assert inventory["vars"]["firewall_ssh_sources"] == ["10.0.0.0/8"]
     combined = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
     assert inventory["vars"]["firewall_allow"] == combined
@@ -389,8 +391,8 @@ def write_by_hand(settings, text: str = HAND_WRITTEN) -> None:
 
 def test_strings_load_with_the_form_they_were_written_in():
     data = load_yaml("a: plain\nb: !unsafe '{{ x }}'\nc: [\"{{ y }}\", !unsafe 'z']\nd: 1\n")
-    assert type(data["a"]) is Plain and type(data["b"]) is Unsafe
-    assert [type(v) for v in data["c"]] == [Plain, Unsafe] and data["d"] == 1
+    assert type(data["a"]) is Plain and type(data["b"]) is ReadUnsafe
+    assert [type(v) for v in data["c"]] == [Plain, ReadUnsafe] and data["d"] == 1
     text = dump_yaml(data)
     assert "a: plain" in text and "b: !unsafe '{{ x }}'" in text and "- '{{ y }}'" in text and "- !unsafe 'z'" in text
     # A copy made by str(), a string method or a JSON round trip is plain str: written as !unsafe (fail closed).
@@ -403,7 +405,7 @@ def test_strings_load_with_the_form_they_were_written_in():
 def test_an_unchanged_inventory_is_written_back_as_it_was_read(store, settings):
     write_by_hand(settings)
     config = store.load()
-    assert type(config.values["timezone"]) is Plain and type(config.values["github_user"]) is Unsafe
+    assert type(config.values["timezone"]) is Plain and type(config.values["github_user"]) is ReadUnsafe
     assert config.servers[0]["kept"] == {"vm_spread_group": "{{ spread_name }}", "vm_extra_nics": "{{ web_nics }}",
                                          "net_gateway": ""}
     store.save(config)
@@ -414,9 +416,9 @@ def test_an_unchanged_inventory_is_written_back_as_it_was_read(store, settings):
                  "firewall_ssh_limit", "hardening_sysctl_enabled", "admin_extra_ssh_keys", "webui_authorize_ui_key"):
         assert values[name] == original["vars"][name], name
         assert _forms(values[name]) == _forms(original["vars"][name]), name
-    # A template set by hand as the rules for every server is moved under the UI's name for them, still a template.
-    assert values["webui_firewall_allow"] == "{{ my_rules }}" and type(values["webui_firewall_allow"]) is Plain
-    assert values["firewall_allow"] == "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
+    # A template set by hand as the rules for every server stays where it is, without the servers' own rules.
+    assert values["firewall_allow"] == "{{ my_rules }}" and type(values["firewall_allow"]) is Plain
+    assert "webui_firewall_allow" not in values
     node = saved["children"]["proxmox_nodes"]["hosts"]["pve-1"]
     assert type(node["ansible_host"]) is Plain
     host = saved["children"]["servers"]["hosts"]["web-01"]
@@ -469,7 +471,7 @@ def test_values_typed_or_built_by_the_ui_are_written_unsafe_wherever_they_go(sto
         return [value] if isinstance(value, str) and value == typed else []
 
     found = strings(saved)
-    assert len(found) == 13 and all(type(s) is Unsafe for s in found)
+    assert len(found) == 13 and all(type(s) is ReadUnsafe for s in found)
 
 
 @pytest.mark.skipif(not Path(ANSIBLE).exists(), reason="ansible isn't installed")
@@ -493,7 +495,7 @@ def test_ansible_fills_in_kept_templates_and_never_the_unsafe_ones(store, settin
     assert result.returncode == 0, result.stdout + result.stderr
     msg = json.loads(json.loads(result.stdout.split(" => ", 1)[1])["msg"])
     assert msg == ["Etc/UTC", "{{ not_filled_in }}", ["10.0.0.1", "10.0.0.2", "{{ literal_dns }}"], True, "false",
-                   [{"port": "8080", "proto": "tcp"}, {"port": "443", "proto": "tcp"}], "{{ literal_node }}", 2,
+                   [{"port": "8080", "proto": "tcp"}], "{{ literal_node }}", 2,
                    ["{{ literal_source }}"], 4]
 
 
@@ -522,7 +524,7 @@ def test_hand_written_lists_are_kept_and_the_ui_key_added_where_it_can_be(store,
     keys = load_yaml(settings.inventory_file.read_text())["all"]["vars"]["admin_extra_ssh_keys"]
     assert keys == ["ssh-ed25519 AAAAUIKEY ubuntu-server-auto-setup-webui", "{{ more_keys }}",
                     "ssh-ed25519 AAAAUIKEY ubuntu-server"]
-    assert [type(k) for k in keys] == [Unsafe, Plain, Unsafe]
+    assert [type(k) for k in keys] == [ReadUnsafe, Plain, ReadUnsafe]
     assert store.load().values["admin_extra_ssh_keys"] == ["{{ more_keys }}", "ssh-ed25519 AAAAUIKEY ubuntu-server"]
 
 
@@ -535,7 +537,8 @@ def test_firewall_rules_set_by_hand_under_either_name_are_the_rules(store, setti
     assert config.values["firewall_allow"] == "{{ old_rules }}"
     store.save(config)
     saved = load_yaml(settings.inventory_file.read_text())["all"]["vars"]
-    assert saved["webui_firewall_allow"] == "{{ old_rules }}" and type(saved["webui_firewall_allow"]) is Plain
+    assert saved["ufw_allow"] == "{{ old_rules }}" and type(saved["ufw_allow"]) is Plain
+    assert "webui_firewall_allow" not in saved and "firewall_allow" not in saved
     write_by_hand(settings, dump_yaml({"all": {"vars": {
         "firewall_allow": "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"}}}))
     assert store.load().values["firewall_allow"] == []

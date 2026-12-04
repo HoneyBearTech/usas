@@ -210,7 +210,7 @@ def test_templates_set_by_hand_are_kept_as_templates_by_every_save(ui, settings)
     unsafe = {"pve_bridge": Unsafe("{{ literal_bridge }}"), "time_sync_servers": [Unsafe("{{ ntp }}")]}
     hand_edit(settings, **TEMPLATES, **unsafe)
     before = {name: forms(all_vars(settings)[name]) for name in [*TEMPLATES, *unsafe]}
-    assert before["pve_iso_storage"] == ("Plain", "{{ storage }}") and before["pve_bridge"][0] == "Unsafe"
+    assert before["pve_iso_storage"] == ("Plain", "{{ storage }}") and before["pve_bridge"][0] == "ReadUnsafe"
     for section in SECTIONS:
         data = get(ui, f"/api/{section}").json()
         for name in TEMPLATES:
@@ -227,8 +227,8 @@ def test_templates_set_by_hand_are_kept_as_templates_by_every_save(ui, settings)
     r = post(ui, "/defaults", {**browser_form(data), "action": "save", "timezone": "{{ other }}"})
     assert r.status_code == 422 and set(r.json()["errors"]) == {"timezone"}
     r = post(ui, "/defaults", {**browser_form(data), "action": "save", "net_dns": "10.0.0.1\n10.0.0.3"})
-    assert r.status_code == 200 and forms(all_vars(settings)["net_dns"]) == [("Unsafe", "10.0.0.1"),
-                                                                            ("Unsafe", "10.0.0.3")]
+    assert r.status_code == 200 and forms(all_vars(settings)["net_dns"]) == [("ReadUnsafe", "10.0.0.1"),
+                                                                            ("ReadUnsafe", "10.0.0.3")]
 
 
 def test_a_template_typed_in_a_form_is_stored_as_text(ui, settings):
@@ -241,7 +241,7 @@ def test_a_template_typed_in_a_form_is_stored_as_text(ui, settings):
     hand_edit(settings, fail2ban_banaction=Plain("iptables-multiport"))
     form = {**browser_form(get(ui, "/api/hardening").json()), "action": "save", "fail2ban_banaction": "ufw"}
     assert post(ui, "/hardening", form).status_code == 200
-    assert forms(all_vars(settings)["fail2ban_banaction"]) == ("Unsafe", "ufw")
+    assert forms(all_vars(settings)["fail2ban_banaction"]) == ("ReadUnsafe", "ufw")
 
 
 @pytest.mark.parametrize(("name", "value", "sent"), [
@@ -374,8 +374,8 @@ def test_a_servers_values_set_by_hand_are_kept_by_a_save_of_the_servers_page(ui,
     assert r.status_code == 200, r.json()
     host = server_host(settings, "web-09")
     assert host["vm_memory_mb"] == 8192 and "net_gateway" not in host
-    assert forms(host["vm_extra_nics"]) == [{"bridge": ("Unsafe", "vmbr1"), "mode": ("Unsafe", "static"),
-                                             "address": ("Unsafe", "10.0.1.9"), "prefix": ("int", 24)}]
+    assert forms(host["vm_extra_nics"]) == [{"bridge": ("ReadUnsafe", "vmbr1"), "mode": ("ReadUnsafe", "static"),
+                                             "address": ("ReadUnsafe", "10.0.1.9"), "prefix": ("int", 24)}]
     assert forms(host["vm_os"]) == ("Plain", "{{ os_of_web }}")
 
 
@@ -430,7 +430,10 @@ def test_the_rules_for_every_server_set_by_hand_with_a_template_are_kept(ui, set
     data = get(ui, "/api/hardening").json()
     assert data["values"]["firewall_allow"] == "9100/tcp from 10.0.0.0/24\n{{ extra_rule }}"
     assert "a template" in data["notes"]["firewall_allow"]["message"]
+    leftover = all_vars(settings)["webui_firewall_allow"]
     save_untouched(ui, "hardening")
-    assert forms(all_vars(settings)["webui_firewall_allow"]) == [
+    saved = all_vars(settings)
+    assert forms(saved["firewall_allow"]) == [
         {"port": ("int", 9100), "proto": ("Plain", "tcp"), "from": ("Plain", "10.0.0.0/24")},
         ("Plain", "{{ extra_rule }}")]
+    assert saved["webui_firewall_allow"] == leftover  # the UI's own rules left over, which nothing reads now

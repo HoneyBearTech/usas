@@ -14,9 +14,16 @@ written) and for the web UI's own checks, which act only on a reading that is ce
 
 from typing import Any
 
+import yaml
+
 
 class Unsafe(str):
     """A value Ansible must not template (written as !unsafe)."""
+
+
+class ReadUnsafe(Unsafe):
+    """Text tagged !unsafe read from the inventory: written back as !unsafe exactly as it was read, so Ansible types it
+    as before (!unsafe '0123' is the int 83 to Ansible, as if it had no quotes). Only store.load_yaml makes one."""
 
 
 class Plain(str):
@@ -71,6 +78,16 @@ def templated(value: Any) -> bool:
     return False
 
 
+def ansible_value(value: Any) -> Any:
+    """A value as Ansible reads it: text tagged !unsafe in the inventory is typed as if it had no quotes (ReadUnsafe
+    '0123' is 83, 'true' is true); anything else as it is."""
+    if isinstance(value, ReadUnsafe):
+        resolved = yaml.SafeLoader.resolve(yaml.SafeLoader, yaml.ScalarNode, str(value), (True, False))
+        if resolved != "tag:yaml.org,2002:str":
+            return yaml.safe_load(str(value))
+    return value
+
+
 def _filter_bool(value: Any) -> str:
     """The bool filter: true, yes, on, 1 (any case, no spaces) and the int 1 are on; anything else is off (with a
     deprecation warning in ansible-core 2.20)."""
@@ -98,6 +115,7 @@ def switch_reading(name: str, value: Any, words: tuple[str, ...] = ()) -> str:
     WORD_SWITCHES)."""
     if name == UI_SWITCH:
         return ON if ui_switch(value) else OFF
+    value = ansible_value(value)
     if isinstance(value, bool):
         return ON if value else OFF
     if templated(value):
@@ -118,13 +136,14 @@ def switch_reading(name: str, value: Any, words: tuple[str, ...] = ()) -> str:
 
 
 def ui_switch(value: Any) -> bool:
-    """The web UI's own webui_authorize_ui_key: read with the bool filter's words; anything it can't read as on or
-    off (a template, which nothing fills in here) counts as on, its default."""
+    """The web UI's own webui_authorize_ui_key, as written (absent is on, its default, see store.Config): on only if
+    it is true or a word the bool filter reads as true (true, yes, on, 1 in any case, unpadded, or the number 1).
+    Anything else (false, null, "", 0.0, "f", padded text, a template, which nothing fills in here) is off, so the
+    web UI's key is never added where the stored value doesn't clearly ask for it."""
+    value = ansible_value(value)
     if isinstance(value, bool):
         return value
-    if isinstance(value, str) and value.lower() in FILTER_FALSE:
-        return False
-    return not (isinstance(value, int) and value == 0)
+    return not templated(value) and _filter_bool(value) == ON
 
 
 def ui_switch_text(value: Any) -> str:
@@ -142,6 +161,7 @@ def certainly_off(name: str, value: Any, words: tuple[str, ...] = ()) -> bool:
 
 def readable_int(value: Any) -> int | None:
     """A number setting as a number (an int, or digits written as text), or None if the web UI can't read it."""
+    value = ansible_value(value)
     if isinstance(value, bool):
         return None
     if isinstance(value, int):

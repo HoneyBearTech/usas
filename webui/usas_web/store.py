@@ -32,7 +32,7 @@ import yaml
 from ansible.parsing.vault import VaultLib, VaultSecret
 
 from .config import Settings
-from .readings import Plain, Unsafe, templated, ui_switch
+from .readings import Plain, ReadUnsafe, Unsafe, templated, ui_switch
 from .schema import Invalid, Schema, display_value, parse_value
 
 VAULT_NAMES = ("vault_admin_password", "vault_pve_api_token_id", "vault_pve_api_token_secret",
@@ -65,9 +65,39 @@ OLD_NAMES = {"ufw_ssh_limit": "firewall_ssh_limit", "ufw_ssh_sources": "firewall
 SERVER_GROUPS = ("servers", "ubuntu_servers")
 
 
+def hand_firewall(config: "Config") -> str | None:
+    """The variable holding the rules for every server set by hand, as read: firewall_allow (or ufw_allow, its name
+    before 0.7.0) unless it is the UI's own template, written untagged. A copy tagged !unsafe isn't the UI's: it is
+    text the playbooks never fill in."""
+    name = next((n for n in ("firewall_allow", "ufw_allow") if n in config.stored), None)
+    if name is None:
+        return None
+    value = config.stored[name]
+    return None if isinstance(value, Plain) and UI_FIREWALL_ALLOW.match(value) else name
+
+
+def ui_key_wanted(config: "Config") -> bool:
+    """Whether a save adds the UI's own key to admin_extra_ssh_keys: authorized (readings.ui_switch), and the keys
+    are a list (or not set). Keys set by hand as anything else (a template) are kept as written, without it."""
+    keys = config.values.get("admin_extra_ssh_keys")
+    return ui_switch(config.authorize_ui_key) and (keys is None or isinstance(keys, list))
+
+
 def vault_name_known(name: str) -> bool:
     """A name the UI keeps in the Vault: its own secrets and the clusters' join tokens."""
     return name in VAULT_NAMES or bool(K8S_TOKEN_NAME.match(name))
+
+
+STR_TAG = "tag:yaml.org,2002:str"
+# The variables of all the UI writes itself (besides the fields'): any other one in the inventory was set by hand and
+# is written back as it was. The firewall's are the UI's only while it writes the rules (see save).
+UI_VARS = ("webui_authorize_ui_key", "admin_password", "pve_api_token_id", "pve_api_token_secret",
+           "ansible_ssh_private_key_file", "ansible_ssh_common_args", "provision_known_hosts_file",
+           "ssh_known_hosts_file")
+FIREWALL_VARS = ("firewall_allow", "ufw_allow", "webui_firewall_allow", "webui_ufw_allow")
+# A server's host variables the UI writes (besides SERVER_HOST_VARS and SERVER_TEXT_VARS): any other one was set by
+# hand and is written back as it was.
+SERVER_UI_VARS = ("ansible_host", "net_gateway", "webui_firewall_allow_host", "webui_ufw_allow_host")
 
 
 class _Dumper(yaml.SafeDumper):
@@ -79,11 +109,13 @@ class _Loader(yaml.SafeLoader):
 
 
 def _represent_unsafe(dumper: yaml.SafeDumper, data: Unsafe) -> yaml.ScalarNode:
-    """!unsafe, except for text that would load as another type. Ansible types an !unsafe scalar as if it had
-    no quotes, so !unsafe '123456' loads as an int ('0123' as 83, 'true' as a bool, 'null' as None). Such text
-    can't hold Jinja, so it is written as a plain quoted string, which loads as the string it is."""
+    """!unsafe, except for new text (typed in a form, built by the web UI) that would load as another type. Ansible
+    types an !unsafe scalar as if it had no quotes, so !unsafe '123456' loads as an int ('0123' as 83, 'true' as a
+    bool, 'null' as None). Such text can't hold Jinja, so it is written as a plain quoted string, which loads as the
+    string it is. Text read from the inventory as !unsafe (ReadUnsafe) is written back as it was: Ansible reads it as
+    before."""
     text = str(data)
-    if dumper.resolve(yaml.ScalarNode, text, (True, False)) != "tag:yaml.org,2002:str":
+    if not isinstance(data, ReadUnsafe) and dumper.resolve(yaml.ScalarNode, text, (True, False)) != STR_TAG:
         return dumper.represent_scalar("tag:yaml.org,2002:str", text, style="'")
     return dumper.represent_scalar("!unsafe", text, style="'")
 
@@ -94,9 +126,10 @@ def _represent_plain(dumper: yaml.SafeDumper, data: Plain) -> yaml.ScalarNode:
 
 
 _Dumper.add_representer(Unsafe, _represent_unsafe)
+_Dumper.add_representer(ReadUnsafe, _represent_unsafe)
 _Dumper.add_representer(Plain, _represent_plain)
-# Each string keeps the form it was written in (readings.py): !unsafe text as Unsafe, an untagged string as Plain.
-_Loader.add_constructor("!unsafe", lambda loader, node: Unsafe(loader.construct_scalar(node)))
+# Each string keeps the form it was written in (readings.py): !unsafe text as ReadUnsafe, an untagged string as Plain.
+_Loader.add_constructor("!unsafe", lambda loader, node: ReadUnsafe(loader.construct_scalar(node)))
 _Loader.add_constructor("tag:yaml.org,2002:str", lambda loader, node: Plain(loader.construct_scalar(node)))
 
 
@@ -112,6 +145,27 @@ def _mark(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _mark(v) for k, v in value.items()}
     return value
+
+
+def same(value: Any, stored: Any) -> bool:
+    """Whether a value is exactly one read from the inventory: the same type, in each item too, and each string in
+    the same form (Plain, ReadUnsafe). Then it is written back as it was read, even at the role default."""
+    if _kind(value) != _kind(stored) or type(value) is not type(stored):
+        return False
+    if isinstance(value, list):
+        return len(value) == len(stored) and all(same(v, s) for v, s in zip(value, stored, strict=True))
+    if isinstance(value, dict):
+        return list(value) == list(stored) and all(same(value[k], stored[k]) for k in value)
+    return bool(value == stored)
+
+
+def _put(variables: dict[str, Any], stored: dict[str, Any], name: str, value: Any, written: bool) -> None:
+    """Sets a variable: a value no save changed as it was read (even empty or at the default), else value (!unsafe
+    unless read from the inventory) if it is to be written."""
+    if name in stored and same(value, stored[name]):
+        variables[name] = stored[name]
+    elif written:
+        variables[name] = _mark(value)
 
 
 def _kind(value: Any) -> str:
@@ -172,6 +226,12 @@ class Config:
     authorize_ui_key: Any = True
     # The Kubernetes clusters, in inventory order (Cluster). A server's membership is its k8s_cluster and k8s_role.
     clusters: list["Cluster"] = field(default_factory=list)
+    # all's vars as read from the inventory: a value no save changed is written back as it was (even at the role
+    # default), and the variables the UI has no field for are kept as written.
+    stored: dict[str, Any] = field(default_factory=dict)
+    # Each server's host vars as read, by its name (a save that renames a server moves them to the new name):
+    # unchanged values stay as read, and the variables the UI has no column for are kept as written.
+    stored_hosts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def secret_is_set(self, vault_name: str) -> bool:
         return bool(self.secrets.get(vault_name))
@@ -209,6 +269,7 @@ class Cluster:
     other_members: dict[str, dict[str, Any]] = field(default_factory=dict)  # "servers"/"agents" -> {host: vars}
     member_host_vars: dict[str, Any] = field(default_factory=dict)  # a listed server's vars set in a member group
     under_servers: bool = True  # a child of servers (as the UI writes it), else of all (written by hand)
+    stored: dict[str, Any] = field(default_factory=dict)  # the group's vars as read: unchanged values stay as read
 
 
 class Store:
@@ -324,6 +385,7 @@ class Store:
         top = inventory.get("all", {}) or {}
         all_vars = top.get("vars", {}) or {}
         children = top.get("children", {}) or {}
+        config.stored = dict(all_vars)
         for old, new in OLD_NAMES.items():
             if old in all_vars and new not in all_vars:
                 all_vars[new] = all_vars[old]
@@ -331,19 +393,15 @@ class Store:
             if name in all_vars and not self.schema.by_name[name].vault:
                 config.values[name] = all_vars[name]
         # The rules for every server are kept apart from each server's own (see save), under either name. A
-        # firewall_allow (or ufw_allow) other than the UI's template was set by hand: those are the rules.
-        combined = next((name for name in ("firewall_allow", "ufw_allow") if name in all_vars), None)
-        if combined and not (isinstance(all_vars[combined], str) and UI_FIREWALL_ALLOW.match(all_vars[combined])):
+        # firewall_allow (or ufw_allow) other than the UI's template was set by hand: those are the rules. Without
+        # either, the playbooks read none (the UI's own variables alone are left over and read by nothing).
+        combined = hand_firewall(config)
+        config.values.pop("firewall_allow", None)
+        if combined:
             config.values["firewall_allow"] = all_vars[combined]
-        else:
-            config.values.pop("firewall_allow", None)
-            for kept in ("webui_firewall_allow", "webui_ufw_allow"):
-                if kept in all_vars:
-                    config.values["firewall_allow"] = all_vars[kept]
-                    break
-            else:
-                if combined:
-                    config.values["firewall_allow"] = []
+        elif any(name in all_vars for name in ("firewall_allow", "ufw_allow")):
+            kept = next((name for name in ("webui_firewall_allow", "webui_ufw_allow") if name in all_vars), None)
+            config.values["firewall_allow"] = all_vars[kept] if kept else []
         config.authorize_ui_key = all_vars.get("webui_authorize_ui_key", True)
         keys = config.values.get("admin_extra_ssh_keys")
         if keys is None or isinstance(keys, list):
@@ -375,6 +433,7 @@ class Store:
             if "vm_extra_nics" in server.get("kept", {}) and "net_gateway" in host:
                 server["kept"]["net_gateway"] = host["net_gateway"]
             server["firewall_ports"] = host.get("webui_firewall_allow_host", host.get("webui_ufw_allow_host", []))
+            config.stored_hosts[str(name)] = dict(host)
             config.servers.append(server)
         self._load_clusters(config, top, children)
         return config
@@ -395,7 +454,8 @@ class Store:
             if not match or any(c.name == match.group(1) for c in config.clusters):
                 continue
             body = body if isinstance(body, dict) else {}
-            cluster = Cluster(name=match.group(1), under_servers=group in under_servers)
+            cluster = Cluster(name=match.group(1), under_servers=group in under_servers,
+                              stored=dict(body.get("vars") or {}))
             for key, value in (body.get("vars") or {}).items():
                 f = fields.get(str(key))
                 if f is not None and self._readable(f, value):
@@ -478,7 +538,12 @@ class Store:
             value = config.values[name]
             if name in ("firewall_allow", "admin_extra_ssh_keys"):
                 continue
-            # Values equal to the role default are left out, so a new release's default applies; admin_user is
+            # A value no save changed is written back as it was read, even at the role default (it may be there to
+            # override a value set elsewhere, such as a host's ufw_ssh_limit).
+            if name in config.stored and same(value, config.stored[name]):
+                all_vars[name] = config.stored[name]
+                continue
+            # Values changed to the role default are left out, so a new release's default applies; admin_user is
             # always written because the inventory's ansible_user refers to it. A null is written only as read (a
             # field emptied on a page isn't set at all).
             if is_default(value, f.default) and name != "admin_user":
@@ -489,12 +554,15 @@ class Store:
                 all_vars[name] = _mark(value)
 
         extra_keys = config.values.get("admin_extra_ssh_keys")
+        stored_keys = config.stored.get("admin_extra_ssh_keys")
         if extra_keys is None or isinstance(extra_keys, list):
             extra_keys = list(extra_keys or [])
             ui_key = self.ui_public_key()
-            if ui_key and ui_switch(config.authorize_ui_key):
+            if ui_key and ui_key_wanted(config):
                 extra_keys = [ui_key, *[k for k in extra_keys if k != ui_key]]
-            if extra_keys:
+            if isinstance(stored_keys, list) and extra_keys == stored_keys:
+                all_vars["admin_extra_ssh_keys"] = stored_keys  # the same keys as read (an empty list too)
+            elif extra_keys:
                 all_vars["admin_extra_ssh_keys"] = _mark(extra_keys)
         else:
             # Set by hand as something other than a list of keys (a template): kept as it was, without the UI's key.
@@ -508,6 +576,8 @@ class Store:
         for name, vault_name in OPTIONAL_SECRETS.items():
             if config.secret_is_set(vault_name):
                 all_vars[name] = "{{ " + vault_name + " }}"
+            elif name in config.stored and config.stored[name] != "{{ " + vault_name + " }}":
+                all_vars[name] = config.stored[name]  # set by hand (another Vault variable, say): kept as written
 
         # The UI's own SSH key and known_hosts, for the Proxmox node and the servers.
         all_vars["ansible_ssh_private_key_file"] = str(s.ssh_key)
@@ -516,38 +586,52 @@ class Store:
         all_vars["ssh_known_hosts_file"] = str(s.known_hosts)
 
         # Firewall rules for every server plus each server's own: a host's firewall_allow would replace the
-        # group's, so the inventory combines them per host.
+        # group's, so the inventory combines them per host. Rules set by hand (a firewall_allow or ufw_allow other
+        # than the UI's template) are kept as written, without the servers' own, until they are changed on a page.
         common_rules = config.values.get("firewall_allow")
-        if common_rules is None or isinstance(common_rules, list):
-            common_rules = list(common_rules or [])
-        if common_rules or any(srv.get("firewall_ports") for srv in config.servers):
-            all_vars["webui_firewall_allow"] = _mark(common_rules)
-            all_vars["firewall_allow"] = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
+        hand = hand_firewall(config)
+        firewall_kept = hand is not None and same(common_rules, config.stored[hand])
+        if not firewall_kept:
+            if common_rules is None or isinstance(common_rules, list):
+                common_rules = list(common_rules or [])
+            if common_rules or any(srv.get("firewall_ports") for srv in config.servers):
+                all_vars["webui_firewall_allow"] = _mark(common_rules)
+                all_vars["firewall_allow"] = "{{ webui_firewall_allow + (webui_firewall_allow_host | default([])) }}"
 
         hosts: dict[str, Any] = {}
         for srv in config.servers:
+            stored = config.stored_hosts.get(str(srv["name"])) or {}
+            host: dict[str, Any] = {}
             # A server on DHCP may have no address here: then the playbooks ask its guest agent.
-            host: dict[str, Any] = {"ansible_host": _mark(srv["ansible_host"])} if srv.get("ansible_host") else {}
+            _put(host, stored, "ansible_host", srv.get("ansible_host"), bool(srv.get("ansible_host")))
             for var in SERVER_HOST_VARS:
-                if srv.get(var) not in (None, "", []) and not (var == "net_mode" and srv[var] == "static"):
-                    host[var] = _mark(srv[var])
+                _put(host, stored, var, srv.get(var),
+                     srv.get(var) not in (None, "", []) and not (var == "net_mode" and srv[var] == "static"))
             for var in SERVER_TEXT_VARS:
-                if srv.get(var):
-                    host[var] = _mark(srv[var])
+                _put(host, stored, var, srv.get(var), bool(srv.get(var)))
             for var, value in (srv.get("kept") or {}).items():
                 host.setdefault(var, value)  # set by hand, as it was
-            # An extra card with the default route replaces the group's gateway on net0.
+            # An extra card with the default route replaces the group's gateway on net0; with the cards as they were
+            # read, the gateway is as it was too.
             nics = srv.get("vm_extra_nics")
             if isinstance(nics, list) and any(isinstance(nic, dict) and nic.get("gateway") for nic in nics):
-                host["net_gateway"] = ""
-            if srv.get("firewall_ports"):
-                host["webui_firewall_allow_host"] = _mark(srv["firewall_ports"])
+                host["net_gateway"] = stored["net_gateway"] if stored.get("net_gateway") == "" else ""
+            elif "net_gateway" in stored and same(nics, stored.get("vm_extra_nics")):
+                host.setdefault("net_gateway", stored["net_gateway"])
+            _put(host, stored, "webui_firewall_allow_host", srv.get("firewall_ports"), bool(srv.get("firewall_ports")))
+            # The variables the UI has no column for, set by hand: kept as written.
+            for var, value in stored.items():
+                if var not in (*SERVER_HOST_VARS, *SERVER_TEXT_VARS, *SERVER_UI_VARS):
+                    host.setdefault(var, value)
             hosts[str(srv["name"])] = host  # a host name (checked against the roles' pattern)
 
         children: dict[str, Any] = {}
         # One host per node with an SSH address, named like the node (a host name, checked against the roles'
         # pattern): build-installer and provisioning reach each node the servers use through it, as pve_ssh_user.
-        user = Unsafe(self.node_user(config))
+        # pve_ssh_user as it is written: a template read from the inventory and kept stays one (Ansible fills it in
+        # for the node as for pve_ssh_user), anything else is !unsafe.
+        ssh_user = config.values.get("pve_ssh_user") or self.schema.by_name["pve_ssh_user"].default
+        user = _mark(ssh_user if isinstance(ssh_user, str) else str(ssh_user))
         nodes = {name: {"ansible_host": _mark(address), "ansible_user": user}
                  for name, address in sorted(config.node_addresses.items()) if address}
         if nodes:
@@ -565,6 +649,18 @@ class Store:
             children["servers"]["children"] = {f"k8s_{c.name}": clusters[f"k8s_{c.name}"] for c in config.clusters
                                                if c.under_servers}
         children.update({f"k8s_{c.name}": clusters[f"k8s_{c.name}"] for c in config.clusters if not c.under_servers})
+        # The variables of all the UI has no field for, set by hand, are kept as written (and old names the UI no
+        # longer reads beside the new ones): a template elsewhere may use them.
+        managed = {*self.schema.by_name, *UI_VARS, *OPTIONAL_SECRETS,
+                   *(old for old, new in OLD_NAMES.items() if new not in config.stored)} - set(FIREWALL_VARS)
+        if not firewall_kept and ("firewall_allow" in all_vars
+                                  or any(name in config.stored for name in ("firewall_allow", "ufw_allow"))):
+            # The UI's rules, or rules set by hand that a page changed. Else the firewall's variables are as read:
+            # rules set by hand, or the UI's own variables left over without its template, which nothing reads.
+            managed.update(FIREWALL_VARS)
+        for name, value in config.stored.items():
+            if name not in all_vars and name not in managed:
+                all_vars[name] = value
         inventory = {"all": {"vars": all_vars, "children": children}}
         header = (
             "# Written by the ubuntu-server-auto-setup web UI. Changes made here by hand are kept only if\n"
@@ -582,7 +678,9 @@ class Store:
             variables: dict[str, Any] = dict(cluster.extra_vars)
             for name, value in cluster.values.items():
                 variables.pop(name, None)
-                if value is not None and not is_default(value, defaults.get(name)):
+                if name in cluster.stored and same(value, cluster.stored[name]):
+                    variables[name] = cluster.stored[name]  # as read, even at the role default
+                elif value is not None and not is_default(value, defaults.get(name)):
                     variables[name] = _mark(value)
             body: dict[str, Any] = {"vars": variables} if variables else {}
             members: dict[str, Any] = {}

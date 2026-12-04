@@ -8,6 +8,7 @@ from usas_web.readings import (
     TEMPLATE,
     UNKNOWN,
     Plain,
+    ReadUnsafe,
     Unsafe,
     certainly_off,
     certainly_on,
@@ -55,10 +56,12 @@ def test_provision_bool_words(value, reading):
 
 
 def test_the_web_uis_own_switch():
-    for value in (True, "true", "on", "{{ x }}", "banana", None, 1):
+    # On only where the stored value clearly asks for it: anything else, a template too, is off.
+    for value in (True, "true", "on", "YES", "1", 1, ReadUnsafe("true")):
         assert ui_switch(value) and switch_reading("webui_authorize_ui_key", value) == ON
         assert ui_switch_text(value) == "the web UI reads it as on"
-    for value in (False, "false", "OFF", "no", "0", 0):
+    for value in (False, "false", "OFF", "no", "0", 0, None, "", 0.0, "f", "n", " true", "{{ x }}", Plain("{{ x }}"),
+                  "banana", ReadUnsafe("{{ true }}"), [], {}):
         assert not ui_switch(value) and switch_reading("webui_authorize_ui_key", value) == OFF
         assert ui_switch_text(value) == "the web UI reads it as off"
 
