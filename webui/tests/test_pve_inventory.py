@@ -167,7 +167,8 @@ def test_a_refused_value_from_the_vault_is_not_shown(tmp_path):
     assert "not-to-be-shown" not in refused(result, "pve_validate_certs in the main inventory")
 
 
-@pytest.mark.parametrize("word,main,check", [("on", False, True), ("n", True, False), ("", "n", False)])
+@pytest.mark.parametrize("word,main,check", [("on", False, True), ("n", True, False), ("", "n", False),
+                                            ("", True, True)])
 def test_an_encrypted_value_in_the_cluster_file(tmp_path, word, main, check):
     assert read(tmp_path, main=main, cluster_vault=word) is check
 
