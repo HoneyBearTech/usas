@@ -1,10 +1,13 @@
-"""The usas_pve inventory plugin reads the certificate setting as the playbooks' modules do.
+"""The usas_pve inventory plugin reads the certificate setting as the playbooks' modules do, and only sends the
+API token to a host name or an address.
 
 The inventory is loaded the way Ansible loads it (so templates and the Vault are filled in) and the plugin's calls
-to Proxmox are recorded instead of made.
+to Proxmox are recorded instead of made: for the API host, where each request would leave (urlopen).
 """
 
+import io
 import json
+import urllib.request
 
 import pytest
 from ansible.errors import AnsibleParserError
@@ -23,6 +26,21 @@ OFF = [False, "false", "False", "no", "NO", "off", "Off", "0", "n", "N", "f", "F
 REFUSED = ["nope", "enabled", "2", "0.0", "tru e", " ", 2, -1, 0.5, ["false"], [], {"value": False}]
 WORDS = "true, yes, on, 1, y or t"
 OTHER_WORDS = "false, no, off, 0, n or f"
+LABEL = "a" * 63
+LONGEST = ".".join([LABEL, LABEL, LABEL, "a" * 61])  # 253 characters
+HOSTS = ["pve", "pve.example.com", "pve.example.lan", "PVE-1.Example.COM", "pve.123.example", "10.example.com",
+         f"{LABEL}.example.com", LONGEST, "127.0.0.1", "192.0.2.10", "[fd00::1]", "[2001:DB8::10]",
+         "[::ffff:192.0.2.10]"]
+REFUSED_HOSTS = [
+    "pve.example.com/x", "pve/x", "user@host", "user@pve.example.com", "host:8006", "pve.example.com:8006",
+    "https://pve.example.com", "pve.example.com?x", "pve.example.com#x", "pve%2eexample.com", "pve\\x",
+    "pve example", " pve", "pve ", "pve.example.com\n", " ", "pve..example.com", ".pve", "pve.", "pve.example.com.",
+    "-pve", "pve-", "pve-.example.com", "pve.-example.com", "pve_1.example.com", "pvé.example.com",
+    f"a{LABEL}.example.com", f"{LONGEST}a", "10.0.0.300", "10.0.0", "010.0.0.1", "pve.123", "123",
+    "fd00::1", "[fe80::1%eth0]", "[fe80::1%x/y@z]", "[999:999]", "[]", "[pve]", "[192.0.2.10]", "[fd00::1",
+    "fd00::1]", "[fd00::1]:8006", "[fd00::1]/x", "[fd00::1]@pve",
+]
+HOST_FORMS = ("pve.example.com", "IPv4", "[fd00::1]")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -186,3 +204,90 @@ def test_an_encrypted_cluster_value_without_the_vault_password(tmp_path, monkeyp
     message = str(result)
     assert "validate_certs in the cluster file" in message and "Vault password" in message
     assert "not-to-be-shown" not in message and "ANSIBLE_VAULT" not in message
+
+
+def connect(tmp_path, monkeypatch, main=ABSENT, cluster=ABSENT, group_vars=None):
+    """Runs the plugin with pve_api_host: main and a cluster file with api_host: cluster.
+
+    Returns the error, if any, and the URL of every request that reached urlopen."""
+    variables = {"pve_api_token_id": "test", "pve_api_token_secret": "x"}
+    if main is not ABSENT:
+        variables["pve_api_host"] = main
+    (tmp_path / "hosts.yml").write_text(json.dumps({"all": {"vars": variables}}))
+    for name, text in (group_vars or {}).items():
+        (tmp_path / "group_vars" / "all").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "group_vars" / "all" / name).write_text(text)
+    config = {"plugin": "usas_pve"}
+    if cluster is not ABSENT:
+        config["api_host"] = cluster
+    path = tmp_path / "cluster.usas_pve.yml"
+    path.write_text(json.dumps(config))
+
+    urls = []
+
+    def urlopen(request, **kwargs):
+        urls.append(request.full_url)
+        return io.BytesIO(b'{"data": []}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    loader = DataLoader()
+    loader.set_vault_secrets(SECRETS)
+    inventory = InventoryManager(loader=loader, sources=[str(tmp_path / "hosts.yml")])._inventory
+    try:
+        inventory_loader.get("usas_pve").parse(inventory, loader, str(path), cache=False)
+    except AnsibleParserError as error:
+        return error, urls
+    return None, urls
+
+
+def sent_to(result, host):
+    error, urls = result
+    assert error is None, error
+    assert urls
+    assert all(url.startswith(f"https://{host}:8006/api2/json/") for url in urls), urls
+
+
+def refused_host(result, where):
+    error, urls = result
+    assert not urls, "a request was made before the API host was refused"
+    assert error is not None, "not refused"
+    message = str(error)
+    assert where in message and all(form in message for form in HOST_FORMS), message
+    return message
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("source", ["main", "cluster"])
+def test_where_the_token_is_sent(tmp_path, monkeypatch, source, host):
+    sent_to(connect(tmp_path, monkeypatch, **{source: host}), host)
+
+
+@pytest.mark.parametrize("host", REFUSED_HOSTS)
+def test_a_refused_api_host_in_the_main_inventory(tmp_path, monkeypatch, host):
+    message = refused_host(connect(tmp_path, monkeypatch, main=host), "pve_api_host in the main inventory")
+    assert "cluster file" not in message
+
+
+@pytest.mark.parametrize("host", [*REFUSED_HOSTS, "{{ pve_host }}"])
+def test_a_refused_api_host_in_the_cluster_file(tmp_path, monkeypatch, host):
+    result = connect(tmp_path, monkeypatch, main="pve.example.com", cluster=host)
+    message = refused_host(result, "api_host in the cluster file")
+    assert str(tmp_path / "cluster.usas_pve.yml") in message
+    assert "main inventory" not in message
+
+
+@pytest.mark.parametrize("host", [10, 10.5, ["fd00::1"]])
+def test_a_refused_api_host_that_is_not_a_string(tmp_path, monkeypatch, host):
+    refused_host(connect(tmp_path, monkeypatch, main=host), "pve_api_host in the main inventory")
+
+
+@pytest.mark.parametrize("cluster", [None, ""])
+def test_an_empty_api_host_in_the_cluster_file_leaves_the_main_one(tmp_path, monkeypatch, cluster):
+    sent_to(connect(tmp_path, monkeypatch, main="pve.example.com", cluster=cluster), "pve.example.com")
+    refused_host(connect(tmp_path, monkeypatch, main="pve/x", cluster=cluster), "pve_api_host in the main inventory")
+
+
+def test_a_refused_api_host_from_the_vault_is_not_shown(tmp_path, monkeypatch):
+    result = connect(tmp_path, monkeypatch, main="{{ vault_host }}",
+                     group_vars={"vault.yml": encrypted("vault_host: not-to-be-shown/x\n")})
+    assert "not-to-be-shown" not in refused_host(result, "pve_api_host in the main inventory")
