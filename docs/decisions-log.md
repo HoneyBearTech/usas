@@ -4,6 +4,38 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-04: the cluster inventory reads the certificate setting as the playbooks do
+
+Job `pve-plugin-validate-certs`, [#256](https://github.com/HoneyBearTech/usas/pull/256).
+
+**Decision:** the cluster inventory plugin reads `pve_validate_certs` (main inventory) and `validate_certs` (its own
+file) with the same check the Proxmox modules and `uri` apply to their `validate_certs` argument
+(`check_type_bool` in ansible-core 2.20), and stops before any Proxmox call on a value they would refuse.
+
+- **Main inventory:** not set means "check" (the roles' default). `null`, an empty value or an unknown word stops it:
+  the modules refuse them too (a `None` argument is only skipped when the argument's default is `None`, and theirs
+  is `true`).
+- **Cluster file:** left out, empty or `null` means "not set here", as for its other options, so the main
+  inventory's value applies. The option no longer has `type: bool`, because Ansible's option conversion reads any
+  unknown word as false. An encrypted value is decrypted first, as Ansible does for a `str` option.
+- **Messages** name the setting and the file and list the words that work, never the value (a template may have
+  filled it in from the Vault).
+- **Why this direction:** the plugin now skips the check only where the playbooks already skip it for the same
+  inventory, so the token is never sent unchecked where it wasn't before. The cluster file's loose reading was the
+  one place a typo turned the check off.
+- **Not done here:** the web UI's own Proxmox calls still check unless the value is an unquoted `false` (decided
+  in #255); its Proxmox page describes `null` as "the module's own default applies", which is wrong for these
+  modules (roadmap).
+- **Rejected findings:**
+  - A main-inventory value the modules would refuse isn't checked when the cluster file sets its own valid
+    `validate_certs`: the cluster file's value is the one the plugin uses, and the playbooks report the main
+    inventory's value themselves.
+  - "Every new test fails on the old code": 49 of the first 118 cases failed on it; the others are values the old
+    code already read correctly, kept as regression checks. Every test function has failing cases.
+- **Reviews:** plan check (corrected the plan's claim that the modules read `null` as "check"); QA PASS; both
+  security reviews CLEAR; code audit found a refused inline `!vault` value in the cluster file and two test and
+  changelog gaps, all fixed in one round and re-checked.
+
 ## 2026-12-04: the web UI keeps what you didn't change
 
 Job `webui-text-switches`, [#255](https://github.com/HoneyBearTech/usas/pull/255).

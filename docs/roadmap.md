@@ -102,8 +102,10 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
     reads the same rules); the Defaults key note offers a tick that can't add the key while the keys are a
     template; and changing (rather than clearing) a server's dormant rules doesn't let the Hardening save go
     through, though the note says it does.
-- The `usas_pve` inventory plugin reads a text `pve_validate_certs` (`"false"`) differently from the Proxmox
-  modules.
+- Done: the cluster inventory (`usas_pve`) reads the certificate setting as the Proxmox modules do, and stops on a
+  value they would refuse ([interfaces.md](interfaces.md#the-cluster-inventory)). Still open: the web UI's Proxmox
+  page says a `null` `pve_validate_certs` uses "the module's own default", but the modules refuse it; the cluster
+  inventory refuses an API host name with dots (`pve.example.com`), because it uses the node-name pattern.
 - Done: an extra network card with `mode: none` gets no IPv4 address on AlmaLinux 10 either, and provisioning stops
   when cloud-init reports an error on a cloud image's first boot ([interfaces.md](interfaces.md#networks)).
 - Done: extra data disks, formatted and mounted by label while blank, and spread groups that keep a set of

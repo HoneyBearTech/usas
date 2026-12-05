@@ -35,7 +35,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from ansible.errors import AnsibleParserError
+from ansible.config.manager import ensure_type
+from ansible.errors import AnsibleError, AnsibleParserError
+from ansible.module_utils.common.validation import check_type_bool
+from ansible.parsing.vault import EncryptedString
 from ansible.plugins.inventory import BaseInventoryPlugin
 
 DOCUMENTATION = r"""
@@ -70,8 +73,12 @@ options:
     env:
       - name: USAS_PVE_TOKEN_SECRET
   validate_certs:
-    description: Check the API's certificate. Default, the inventory's pve_validate_certs, or true.
-    type: bool
+    description:
+      - Check the API's certificate. Left out, empty or null, the inventory's pve_validate_certs, or true if that
+        isn't set.
+      - Both are read as the playbooks' modules read them, true, yes, on, 1, y or t to check and false, no, off,
+        0, n or f not to, in any case and with spaces around the word ignored (or the numbers 1, 0, 1.0 and 0.0).
+        Anything else stops the inventory, and so does a pve_validate_certs that is set but empty or null.
   ca_file:
     description: A CA bundle to check the API's certificate with (default, the system's).
     type: path
@@ -306,7 +313,7 @@ class InventoryModule(BaseInventoryPlugin):
         problems = option_problems(opts)
         if problems:
             raise AnsibleParserError(f"{path}: " + "; ".join(problems))
-        api = self._api_settings()
+        api = self._api_settings(path)
         vms = V.parse_resources(self._get(api, "/cluster/resources?type=vm"))
         cluster = opts["cluster"] or self._cluster_name(api)
         exclude = V.address_ranges(list(opts["exclude_addresses"] or []) + self._k8s_addresses())
@@ -327,12 +334,22 @@ class InventoryModule(BaseInventoryPlugin):
 
     # The API settings: this file's options, else the inventory's own pve_api_* variables (templated with the
     # inventory's group_vars and the Vault, as the playbooks would).
-    def _api_settings(self):
+    def _api_settings(self, path):
         inventory_vars = None
+        # validate_certs has no type, so an !vault value arrives still encrypted: decrypted here as Ansible does
+        # for a str option, before anything looks at it.
+        own_validate = self.get_option("validate_certs")
+        if isinstance(own_validate, EncryptedString):
+            try:
+                own_validate = ensure_type(own_validate, "str")
+            except AnsibleError:
+                raise AnsibleParserError(
+                    f"usas_pve: validate_certs in the cluster file {path} is encrypted and couldn't be decrypted: "
+                    "give the Vault password it was encrypted with") from None
 
         def setting(option, variable, default=None):
             nonlocal inventory_vars
-            value = self.get_option(option)
+            value = own_validate if option == "validate_certs" else self.get_option(option)
             if value not in (None, ""):
                 return value
             if inventory_vars is None:
@@ -355,7 +372,17 @@ class InventoryModule(BaseInventoryPlugin):
                 f"pve_api_token_secret in the inventory, or in this plugin's file (missing: {', '.join(missing)})")
         if not V.HOSTNAME_PATTERN.match(str(api["host"])) and not _ipv4(str(api["host"])):
             raise AnsibleParserError("usas_pve: the API host must be a host name or an IPv4 address")
-        api["validate"] = str(api["validate"]).lower() not in ("false", "no", "0", "off")
+        # Read as the modules the playbooks pass it to read it: never guessed from another word.
+        try:
+            api["validate"] = check_type_bool(api["validate"])
+        except TypeError:
+            where = (f"validate_certs in the cluster file {path}"
+                     if own_validate not in (None, "")
+                     else "pve_validate_certs in the main inventory")
+            # The value isn't shown: a template may have filled it in from the Vault.
+            raise AnsibleParserError(
+                f"usas_pve: {where} must be true, yes, on, 1, y or t (check the API's certificate), or false, no, "
+                "off, 0, n or f (don't check it)") from None
         return api
 
     def _k8s_addresses(self):

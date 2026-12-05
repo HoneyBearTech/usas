@@ -6,7 +6,8 @@
 # The API settings come from your inventory (pve_api_host, pve_api_user, pve_api_token_id, pve_api_token_secret,
 # pve_validate_certs), so this can stay as short as the first line. The token needs VM.Audit, and
 # VM.GuestAgent.Audit for the addresses and OS the guest agents report; both are in the role docs/installing.md
-# describes.
+# describes. A validate_certs here goes before pve_validate_certs and takes the same words (true, yes, on, 1, y, t,
+# false, no, off, 0, n, f); any other stops the run.
 plugin: usas_pve
 
 # Optional filters, all of which a VM must pass. Servers in your static inventory are always in the run; these

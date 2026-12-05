@@ -267,19 +267,21 @@ and `upd-other` its agent, and `tests/fake-k3s.sh` stands in for k3s, recording 
 wave, nor do two servers of a cluster, a drain that fails is undone and fails the server without a reboot, and a
 real run drains, reboots and uncordons each in turn (the recorded calls, against each container's restart time),
 the agent from the server, and with `updates_k8s_wait_longhorn` reads Longhorn's volumes until they're healthy
-before the next wave; and the cluster inventory against `tests/mock_pve.py --fixture-updates` (a cluster of two nodes
-with a VM for each case): `upd-usas` keeps its name and gains its live node, a VM outside the inventory is
-`vm-<vmid>` and updated through its pinned alias, one whose address leads to the other container is refused
-by its pin, an excluded VM is absent, the VMs to leave alone (container, template, stopped, locked, Windows,
-no address, tag `usas-no-updates`) are reported without being contacted, and a cluster file with a bad
-filter stops the run. Snapshots run against the same mock: a VM whose disks can't have one is skipped, a
-refusal for lack of `VM.Snapshot` fails it with that name, a healthy update takes one on the node the VM runs on
-now (`vmstate` 0) and deletes only the playbook's own old snapshot, never the operator's two (one named like
-the playbook's), the storage warning appears, `updates_snapshot_required: false` updates a VM without one, an
-unhealthy VM keeps its snapshot, and the API token never appears in the output. Waves run against it too:
-two VMs fit in one wave of two until both carry the tag `usas-group-web`, or may both reboot on a node that
-allows one, and an apply then runs the update play in two batches. Each container gets host keys of its own for this. Each checks the run's JSON report. Last, at least 80% of the updates role's tasks must have run. With `USAS_LOG_DIR` set, a failed run
-keeps each play's log, the reports and each container's failed units and recent warnings there; CI
+before the next wave; and the cluster inventory against `tests/mock_pve.py --fixture-updates` (a cluster of two
+nodes with a VM for each case): `upd-usas` keeps its name and gains its live node, a VM outside the inventory is
+`vm-<vmid>` and updated through its pinned alias, one whose address leads to the other container is refused by its
+pin, an excluded VM is absent, the VMs to leave alone (container, template, stopped, locked, Windows, no address,
+tag `usas-no-updates`) are reported without being contacted, and a cluster file with a bad filter stops the run. So
+does one with `validate_certs: nope`, while an inventory with `pve_validate_certs: "n"` lists the cluster despite
+the mock's self-signed certificate. Snapshots run against the same mock: a VM whose disks can't have one is
+skipped, a refusal for lack of `VM.Snapshot` fails it with that name, a healthy update takes one on the node the VM
+runs on now (`vmstate` 0) and deletes only the playbook's own old snapshot, never the operator's two (one named
+like the playbook's), the storage warning appears, `updates_snapshot_required: false` updates a VM without one, an
+unhealthy VM keeps its snapshot, and the API token never appears in the output. Waves run against it too: two VMs
+fit in one wave of two until both carry the tag `usas-group-web`, or may both reboot on a node that allows one, and
+an apply then runs the update play in two batches. Each container gets host keys of its own for this. Each checks
+the run's JSON report. Last, at least 80% of the updates role's tasks must have run. With `USAS_LOG_DIR` set, a
+failed run keeps each play's log, the reports and each container's failed units and recent warnings there; CI
 uploads them as an artifact for 7 days. It takes about 6 minutes per release.
 
 ## The baseline tests
@@ -595,6 +597,7 @@ without touching any system. They cover:
 | `test_accessibility.py` | the HTML the server sends for every page: language, title, one `h1`, landmarks, the skip link, unique IDs, a message without JavaScript, and nothing inline the Content Security Policy would block ([accessibility.md](accessibility.md)) |
 | `test_clusters.py` | the Kubernetes clusters: the cluster name's pattern is the roles' group patterns' and the fields come from the k3s and kubernetes_node roles; the `k8s_<cluster>` groups and the Vault's tokens round-trip, and what was set by hand (variables, a template, member groups' vars, host variables, other children, members not on the Servers page, a group under `all`) is kept; every value the roles would refuse, overlapping addresses and a server on a cluster's VIP or pool; tokens never sent back or logged, replaced only when ticked, made and shown once; renaming (the tokens move) and removing (refused while there are members); a Kubernetes run only as a check first, its real run once, ticked, with an upgrade's version typed again, refused when stale, failed or changed; the VMs page's members and the VIP left out of a VM's addresses; the drain warning |
 | `test_vms.py` | the VMs page's parsing of what Proxmox and the guest agents report (shared with the `usas_pve` plugin), including a hostile guest, `/32` and Kubernetes addresses left out, and the plugin's `exclude_addresses` check |
+| `test_pve_inventory.py` | the `usas_pve` plugin's certificate setting, on inventories loaded by Ansible with the calls to Proxmox recorded: every word and number the modules take, from the cluster file's `validate_certs` and the inventory's `pve_validate_certs`; which of the two is read (not set at all checks); templates and Vault values filled in first; and what the modules refuse (`null` and empty in the inventory too) stopping it before any call, without showing the value |
 | `test_frontend_fixtures.py` | the API answers the app's tests use (`webui/frontend/test/fixtures/sections.json`) are still what the server answers; after a change to a field, write them again with `USAS_UPDATE_FIXTURES=1 python -m pytest tests/test_frontend_fixtures.py` |
 
 The run fails below 80% statement coverage (`webui/pytest.ini`; about 98% at the time of writing).
