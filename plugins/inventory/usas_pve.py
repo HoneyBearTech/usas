@@ -190,7 +190,7 @@ API_HOST_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
 
 
 # A part the system's resolver can read as a number of an IPv4 address: decimal, octal (a leading 0) or hex (0x).
-API_HOST_NUMBER = re.compile(r"^(0[xX][0-9a-fA-F]*|[0-9]+)\Z")
+API_HOST_NUMBER = re.compile(r"^(0[xX][0-9a-fA-F]+|[0-9]+)\Z")
 
 
 def _ipv4(value):

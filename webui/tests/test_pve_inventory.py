@@ -29,7 +29,7 @@ OTHER_WORDS = "false, no, off, 0, n or f"
 LABEL = "a" * 63
 LONGEST = ".".join([LABEL, LABEL, LABEL, "a" * 61])  # 253 characters
 HOSTS = ["pve", "pve.example.com", "pve.example.lan", "PVE-1.Example.COM", "pve.123.example", "10.example.com",
-         "0x10.example.com",
+         "0x10.example.com", "0x", "0x.example.com",
          f"{LABEL}.example.com", LONGEST, "127.0.0.1", "192.0.2.10", "[fd00::1]", "[2001:DB8::10]",
          "[::ffff:192.0.2.10]"]
 REFUSED_HOSTS = [
