@@ -29,6 +29,7 @@ OTHER_WORDS = "false, no, off, 0, n or f"
 LABEL = "a" * 63
 LONGEST = ".".join([LABEL, LABEL, LABEL, "a" * 61])  # 253 characters
 HOSTS = ["pve", "pve.example.com", "pve.example.lan", "PVE-1.Example.COM", "pve.123.example", "10.example.com",
+         "0x10.example.com",
          f"{LABEL}.example.com", LONGEST, "127.0.0.1", "192.0.2.10", "[fd00::1]", "[2001:DB8::10]",
          "[::ffff:192.0.2.10]"]
 REFUSED_HOSTS = [
@@ -37,10 +38,11 @@ REFUSED_HOSTS = [
     "pve example", " pve", "pve ", "pve.example.com\n", " ", "pve..example.com", ".pve", "pve.", "pve.example.com.",
     "-pve", "pve-", "pve-.example.com", "pve.-example.com", "pve_1.example.com", "pvé.example.com",
     f"a{LABEL}.example.com", f"{LONGEST}a", "10.0.0.300", "10.0.0", "010.0.0.1", "pve.123", "123",
+    "0x7f.0x1", "0x7f000001", "0X7F000001", "0x7f.0.0.0x1",
     "fd00::1", "[fe80::1%eth0]", "[fe80::1%x/y@z]", "[999:999]", "[]", "[pve]", "[192.0.2.10]", "[fd00::1",
     "fd00::1]", "[fd00::1]:8006", "[fd00::1]/x", "[fd00::1]@pve",
 ]
-HOST_FORMS = ("pve.example.com", "IPv4", "[fd00::1]")
+HOST_FORMS = ("pve.example.com", "IPv4", 'quoted in YAML ("[fd00::1]")')
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -276,7 +278,7 @@ def test_a_refused_api_host_in_the_cluster_file(tmp_path, monkeypatch, host):
     assert "main inventory" not in message
 
 
-@pytest.mark.parametrize("host", [10, 10.5, ["fd00::1"]])
+@pytest.mark.parametrize("host", [True, False, 0, 10, 10.5, ["fd00::1"], "{{ 1 == 1 }}"])
 def test_a_refused_api_host_that_is_not_a_string(tmp_path, monkeypatch, host):
     refused_host(connect(tmp_path, monkeypatch, main=host), "pve_api_host in the main inventory")
 
@@ -285,6 +287,11 @@ def test_a_refused_api_host_that_is_not_a_string(tmp_path, monkeypatch, host):
 def test_an_empty_api_host_in_the_cluster_file_leaves_the_main_one(tmp_path, monkeypatch, cluster):
     sent_to(connect(tmp_path, monkeypatch, main="pve.example.com", cluster=cluster), "pve.example.com")
     refused_host(connect(tmp_path, monkeypatch, main="pve/x", cluster=cluster), "pve_api_host in the main inventory")
+
+
+def test_an_encrypted_api_host_in_the_main_inventory(tmp_path, monkeypatch):
+    result = connect(tmp_path, monkeypatch, group_vars={"vault.yml": inline_vault("pve_api_host", "pve.example.com")})
+    sent_to(result, "pve.example.com")
 
 
 def test_a_refused_api_host_from_the_vault_is_not_shown(tmp_path, monkeypatch):
