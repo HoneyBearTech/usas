@@ -561,6 +561,10 @@ ansible-inventory -i "$TEST_TMP/updates-cluster-n.yml" -i "$TEST_TMP/cluster.usa
 printf 'plugin: usas_pve\nvalidate_certs: nope\n' >"$TEST_TMP/nope.usas_pve.yml"
 play_fails "validate_certs in the cluster file" -i tests/inventory/updates-cluster.yml \
   -i "$TEST_TMP/nope.usas_pve.yml" --check
+# The API token is only sent to a host name or an address: anything else stops the run before any call.
+printf 'plugin: usas_pve\napi_host: pve.example.com/x\n' >"$TEST_TMP/host.usas_pve.yml"
+play_fails "api_host in the cluster file" -i tests/inventory/updates-cluster.yml \
+  -i "$TEST_TMP/host.usas_pve.yml" --check
 # A cluster inventory that can't be read stops the run (any_unparsed_is_failed), rather than leaving its VMs out.
 printf 'plugin: usas_pve\nexclude: ["4087; rm -rf /"]\n' >"$TEST_TMP/bad.usas_pve.yml"
 play_fails "exclude has values that aren't plain names" -i tests/inventory/updates-cluster.yml \

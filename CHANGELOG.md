@@ -61,6 +61,11 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
+- The cluster inventory (`usas_pve`) takes an API host with dots (`pve.example.com`) and an IPv6 address in square
+  brackets (`[fd00::1]`, quoted in YAML), in its file's `api_host` or the inventory's `pve_api_host`; before, it
+  refused both. A value it refuses stops it before it calls Proxmox, and the message now names the setting and the
+  forms that work. A value of numbers only (`123`, `0x7f000001`), which it used to take as a host name, is now
+  refused unless it is an IPv4 address, as is a `pve_api_host` that isn't text (`true`, `10`).
 - **The web UI no longer rewrites values set by hand that you didn't change.** A save used to write back every
   field of the page: a switch written as text (`"false"`, `off`, `0`, a template) became whatever its tick box
   showed, a template in an untouched field was written `!unsafe` (so Ansible stopped filling it in), and a

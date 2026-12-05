@@ -4,6 +4,35 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-05: the cluster inventory takes a Proxmox address with dots
+
+Job `pve-plugin-api-host`, [#257](https://github.com/HoneyBearTech/usas/pull/257).
+
+**Decision:** the cluster inventory plugin checks the API host with a rule of its own instead of the node-name rule:
+a host name of dot-separated parts (each 1 to 63 letters, digits or hyphens, not starting or ending with a hyphen,
+253 characters at most), an IPv4 address, or an IPv6 address in square brackets without a zone. Anything else stops
+it before the API token is sent.
+
+- **Why a strict rule rather than none:** the host goes into the URL the token is sent to, so a path, a port, a
+  user name or a template it can't fill in must still be refused.
+- **Numbers:** a value whose last part is all digits, or whose parts are all numbers (decimal, octal or `0x` hex),
+  must be a normal IPv4 address. The system resolver reads `0x7f.0x1` or `0x7f000001` as `127.0.0.1`, so they
+  would otherwise pass as names.
+- **IPv6 zones refused:** Python's `ipaddress` takes almost any text after `%`, which would then go into the URL.
+- **Not text:** a `pve_api_host` that isn't a string (`true`, `10`) is refused instead of being turned into the
+  name `True`. The cluster file's `api_host` is declared `type: str`, so Ansible converts it first, as before.
+- **Stricter than the web UI** for a few names that can't exist (an empty part, a hyphen next to a dot,
+  `10.0.0.300`, malformed brackets): the message says what to write.
+- **Tests** catch the request at `urlopen`, after the plugin built the URL, so they check the real address. A
+  name with dots can't be shown working against the mock API (it answers only at `127.0.0.1`, and the test can't
+  rely on a name lookup), so the integration test covers a refusal.
+- **Not done here:** urllib follows a redirect with the token attached (pre-existing; roadmap). Whether the
+  playbooks' Proxmox modules work with an IPv6 API address.
+- **Reviews:** plan check (zone IDs, testing at `urlopen`, testing.md and the risk wording, all folded in); QA
+  PASS; both security reviews CLEAR; code audit found the hex spellings (must-fix) and the `true` host
+  (should-fix), fixed in one round; its re-check found `0x` alone wrongly read as a number, fixed with a test.
+  Nothing declined.
+
 ## 2026-12-04: the cluster inventory reads the certificate setting as the playbooks do
 
 Job `pve-plugin-validate-certs`, [#256](https://github.com/HoneyBearTech/usas/pull/256).

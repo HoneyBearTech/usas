@@ -56,7 +56,13 @@ options:
     required: true
     choices: [usas_pve]
   api_host:
-    description: A Proxmox VE node's host name or address. Default, the inventory's pve_api_host.
+    description:
+      - A Proxmox VE node's host name or address. Default, the inventory's pve_api_host.
+      - Both take a host name, with or without dots (pve, pve.example.com; each part 1 to 63 letters, digits or
+        hyphens, not starting or ending with a hyphen, 253 characters at most), an IPv4 address, or an IPv6 address
+        in square brackets without a zone ([fd00::1]), quoted in YAML ("[fd00::1]"), which otherwise reads it as a
+        list. A value whose last part is all digits, or whose parts are all numbers (decimal, or hex written with 0x),
+        must be an IPv4 address. Anything else (a port, a path, a user name, spaces) stops the inventory.
     type: str
   api_port:
     description: The API's port. Default, the inventory's pve_api_port, or 8006.
@@ -179,6 +185,12 @@ K8S_GROUP = re.compile(r"^k8s_[a-z][a-z0-9_-]{0,40}\Z")
 K8S_ADDRESS_VARS = ("k8s_api_vip", "k8s_lb_pool")
 WORKERS = 4
 BUDGET_SECONDS = 15
+# One part of the API's host name, between the dots.
+API_HOST_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
+
+
+# A part the system's resolver can read as a number of an IPv4 address: decimal, octal (a leading 0) or hex (0x).
+API_HOST_NUMBER = re.compile(r"^(0[xX][0-9a-fA-F]+|[0-9]+)\Z")
 
 
 def _ipv4(value):
@@ -186,6 +198,28 @@ def _ipv4(value):
         ipaddress.IPv4Address(value)
     except ValueError:
         return False
+    return True
+
+
+def api_host_ok(host):
+    """Whether host can go into the API's URL, where the token is sent: a host name (parts separated by dots), an
+    IPv4 address, or an IPv6 address in square brackets without a zone."""
+    if host.startswith("[") and host.endswith("]"):
+        # A zone is refused: IPv6Address takes almost any text after the %, which would then go into the URL.
+        if "%" in host:
+            return False
+        try:
+            ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            return False
+        return True
+    labels = host.split(".")
+    if len(host) > 253 or not all(API_HOST_LABEL.match(label) for label in labels):
+        return False
+    # All digits at the end is a mistyped IPv4 address (10.0.0.300), not a name to look up. Numbers only, hex ones
+    # too (0x7f.0x1), the resolver reads as an address (127.0.0.1): only the usual dotted form of one is taken.
+    if labels[-1].isdigit() or all(API_HOST_NUMBER.match(label) for label in labels):
+        return _ipv4(host)
     return True
 
 
@@ -365,13 +399,23 @@ class InventoryModule(BaseInventoryPlugin):
                "secret": setting("api_token_secret", "pve_api_token_secret"),
                "validate": setting("validate_certs", "pve_validate_certs", True),
                "ca_file": self.get_option("ca_file"), "timeout": int(self.get_option("timeout"))}
-        missing = [k for k in ("host", "user", "token_id", "secret") if not str(api[k] or "")]
+        # A host that is false or 0 is set, but wrong: the check below names it.
+        missing = ["host"] if api["host"] in (None, "") else []
+        missing += [k for k in ("user", "token_id", "secret") if not str(api[k] or "")]
         if missing:
             raise AnsibleParserError(
                 "usas_pve needs the Proxmox API settings: set pve_api_host, pve_api_user, pve_api_token_id and "
                 f"pve_api_token_secret in the inventory, or in this plugin's file (missing: {', '.join(missing)})")
-        if not V.HOSTNAME_PATTERN.match(str(api["host"])) and not _ipv4(str(api["host"])):
-            raise AnsibleParserError("usas_pve: the API host must be a host name or an IPv4 address")
+        # Never made into a string here: YAML's true would become the host name True.
+        if not isinstance(api["host"], str) or not api_host_ok(api["host"]):
+            where = (f"api_host in the cluster file {path}"
+                     if self.get_option("api_host") not in (None, "")
+                     else "pve_api_host in the main inventory")
+            # The value isn't shown, as below.
+            raise AnsibleParserError(
+                f"usas_pve: {where} must be a host name (pve or pve.example.com), an IPv4 address, or an IPv6 "
+                "address in square brackets without a zone, quoted in YAML (\"[fd00::1]\"), with no https://, port or "
+                "path")
         # Read as the modules the playbooks pass it to read it: never guessed from another word.
         try:
             api["validate"] = check_type_bool(api["validate"])
