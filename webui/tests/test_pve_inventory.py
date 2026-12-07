@@ -1,13 +1,17 @@
-"""The usas_pve inventory plugin reads the certificate setting as the playbooks' modules do, and only sends the
-API token to a host name or an address.
+"""The usas_pve inventory plugin reads the certificate setting as the playbooks' modules do, only sends the API
+token to a host name or an address, and never follows a redirect with it.
 
 The inventory is loaded the way Ansible loads it (so templates and the Vault are filled in) and the plugin's calls
-to Proxmox are recorded instead of made: for the API host, where each request would leave (urlopen).
+to Proxmox are recorded instead of made: for the API host and redirects, where each request would leave, at the
+connection (the HTTP and HTTPS handlers' open), below urllib's redirect handling.
 """
 
+import email.message
 import io
 import json
+import ssl
 import urllib.request
+import urllib.response
 
 import pytest
 from ansible.errors import AnsibleParserError
@@ -43,6 +47,22 @@ REFUSED_HOSTS = [
     "fd00::1]", "[fd00::1]:8006", "[fd00::1]/x", "[fd00::1]@pve",
 ]
 HOST_FORMS = ("pve.example.com", "IPv4", 'quoted in YAML ("[fd00::1]")')
+SECRET = "not-to-be-sent-on"
+# One running VM with a guest agent: the inventory makes every kind of call it has, in this order.
+CALLS = {
+    "/cluster/resources?type=vm": [{"vmid": 100, "type": "qemu", "node": "pve", "status": "running", "name": "app"}],
+    "/cluster/status": [{"type": "cluster", "name": "lab"}],
+    "/nodes/pve/qemu/100/config": {"agent": "1", "ostype": "l26"},
+    "/nodes/pve/qemu/100/agent/network-get-interfaces": {"result": []},
+    "/nodes/pve/qemu/100/agent/get-osinfo": {"result": {}},
+}
+REDIRECTS = [301, 302, 303, 307, 308]
+TARGETS = {
+    "another host": "https://elsewhere.example.net:8006/api2/json/not-to-be-shown",
+    "plain http": "http://pve.example.com:8006/api2/json/not-to-be-shown",
+    "no target": None,
+    "not a web address": "file:///not-to-be-shown",
+}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -208,11 +228,33 @@ def test_an_encrypted_cluster_value_without_the_vault_password(tmp_path, monkeyp
     assert "not-to-be-shown" not in message and "ANSIBLE_VAULT" not in message
 
 
-def connect(tmp_path, monkeypatch, main=ABSENT, cluster=ABSENT, group_vars=None):
+def catch_requests(monkeypatch, answer):
+    """Stands in for the network: answer(request, TLS context) gives (status, headers, data) for each request that
+    would leave, a followed redirect's too. Returns those requests."""
+    sent = []
+
+    def open_(handler, request):
+        sent.append(request)
+        status, headers, data = answer(request, getattr(handler, "_context", None))
+        message = email.message.Message()
+        for name, value in headers.items():
+            message[name] = value
+        body = io.BytesIO(json.dumps({"data": data}).encode())
+        response = urllib.response.addinfourl(body, message, request.full_url, status)
+        response.msg = "OK" if status == 200 else "not-to-be-shown"
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", open_)
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", open_)
+    return sent
+
+
+def connect(tmp_path, monkeypatch, main=ABSENT, cluster=ABSENT, group_vars=None, answer=None):
     """Runs the plugin with pve_api_host: main and a cluster file with api_host: cluster.
 
-    Returns the error, if any, and the URL of every request that reached urlopen."""
-    variables = {"pve_api_token_id": "test", "pve_api_token_secret": "x"}
+    Returns the error, if any, and the URL of every request that would have left (answered with no VMs, unless
+    answer says otherwise; see catch_requests)."""
+    variables = {"pve_api_token_id": "test", "pve_api_token_secret": SECRET}
     if main is not ABSENT:
         variables["pve_api_host"] = main
     (tmp_path / "hosts.yml").write_text(json.dumps({"all": {"vars": variables}}))
@@ -225,21 +267,30 @@ def connect(tmp_path, monkeypatch, main=ABSENT, cluster=ABSENT, group_vars=None)
     path = tmp_path / "cluster.usas_pve.yml"
     path.write_text(json.dumps(config))
 
-    urls = []
-
-    def urlopen(request, **kwargs):
-        urls.append(request.full_url)
-        return io.BytesIO(b'{"data": []}')
-
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    sent = catch_requests(monkeypatch, answer or (lambda request, context: (200, {}, [])))
     loader = DataLoader()
     loader.set_vault_secrets(SECRETS)
     inventory = InventoryManager(loader=loader, sources=[str(tmp_path / "hosts.yml")])._inventory
+    error = None
     try:
         inventory_loader.get("usas_pve").parse(inventory, loader, str(path), cache=False)
-    except AnsibleParserError as error:
-        return error, urls
-    return None, urls
+    except AnsibleParserError as caught:
+        error = caught
+    return error, [request.full_url for request in sent]
+
+
+def cluster_answers(redirected=None, status=302, target=None, contexts=None):
+    """The answers of a cluster with one VM (CALLS), one call of which answers with a redirect."""
+    def answer(request, context):
+        path = request.full_url.split("/api2/json", 1)[1]
+        assert request.get_header("Authorization") == f"PVEAPIToken=ansible@pve!test={SECRET}"
+        if contexts is not None:
+            contexts.append(context)
+        if path == redirected:
+            return status, {} if target is None else {"Location": target}, None
+        return 200, {}, CALLS[path]
+
+    return answer
 
 
 def sent_to(result, host):
@@ -298,3 +349,53 @@ def test_a_refused_api_host_from_the_vault_is_not_shown(tmp_path, monkeypatch):
     result = connect(tmp_path, monkeypatch, main="{{ vault_host }}",
                      group_vars={"vault.yml": encrypted("vault_host: not-to-be-shown/x\n")})
     assert "not-to-be-shown" not in refused_host(result, "pve_api_host in the main inventory")
+
+
+def urls_of(*paths):
+    return [f"https://pve.example.com:8006/api2/json{path}" for path in paths]
+
+
+def test_a_cluster_that_answers_every_call(tmp_path, monkeypatch):
+    error, urls = connect(tmp_path, monkeypatch, main="pve.example.com", answer=cluster_answers())
+    assert error is None, error
+    assert urls == urls_of(*CALLS)
+
+
+@pytest.mark.parametrize("target", TARGETS.values(), ids=TARGETS)
+@pytest.mark.parametrize("status", REDIRECTS)
+@pytest.mark.parametrize("redirected", CALLS)
+def test_a_redirect_is_never_followed(tmp_path, monkeypatch, redirected, status, target):
+    answer = cluster_answers(redirected, status, target)
+    error, urls = connect(tmp_path, monkeypatch, main="pve.example.com", answer=answer)
+    # The redirected call is the last one: nothing goes to the target, and the run doesn't carry on without it.
+    assert urls == urls_of(*list(CALLS)[:list(CALLS).index(redirected) + 1])
+    assert error is not None, "the inventory carried on"
+    message = str(error)
+    assert f"answered with a redirect (HTTP {status}), which isn't followed" in message
+    assert "api_host (or pve_api_host) and the port" in message
+    for hidden in (SECRET, "not-to-be-shown", "elsewhere"):
+        assert hidden not in message
+
+
+@pytest.mark.parametrize("redirected", CALLS)
+def test_a_redirect_that_happens_once_is_still_refused(tmp_path, monkeypatch, redirected):
+    # Ansible parses a cluster file that failed again, with a plugin of its own (auto, then usas_pve).
+    first, _ = connect(tmp_path, monkeypatch, main="pve.example.com", answer=cluster_answers(redirected, 307))
+    again, urls = connect(tmp_path, monkeypatch, main="pve.example.com", answer=cluster_answers())
+    assert first is not None and again is not None, "the second parse hid the redirect"
+    assert str(again) == str(first) and "(HTTP 307)" in str(again)
+    assert not urls, "Proxmox was asked again"
+    other = tmp_path / "other"
+    other.mkdir()
+    error, urls = connect(other, monkeypatch, main="pve.example.com", answer=cluster_answers())
+    assert error is None and urls == urls_of(*CALLS), "another cluster file was refused too"
+
+
+@pytest.mark.parametrize("validate,mode", [(True, ssl.CERT_REQUIRED), (False, ssl.CERT_NONE)])
+def test_every_call_uses_the_certificate_setting(tmp_path, monkeypatch, validate, mode):
+    contexts = []
+    error, _ = connect(tmp_path, monkeypatch, main="pve.example.com",
+                       group_vars={"certs.yml": f"pve_validate_certs: {json.dumps(validate)}\n"},
+                       answer=cluster_answers(contexts=contexts))
+    assert error is None, error
+    assert [context.verify_mode for context in contexts] == [mode] * len(CALLS)

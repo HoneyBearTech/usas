@@ -359,6 +359,7 @@
   ansible.builtin.uri:
     url: "{{ pve_api_url }}/cluster/resources?type=vm"
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_vms

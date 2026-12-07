@@ -7,6 +7,7 @@
   ansible.builtin.uri:
     url: "{{ pve_api_url }}/access/permissions?path=/vms/{{ pve_vmid | int }}"
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_token_permissions

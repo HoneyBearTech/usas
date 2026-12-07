@@ -193,16 +193,22 @@
           ansible.builtin.uri:
             url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/config"
             headers: "{{ pve_api_headers }}"
+            follow_redirects: none
             validate_certs: "{{ pve_validate_certs }}"
             timeout: "{{ pve_api_timeout | int }}"
             status_code: [200, 500]
           register: pve_vm_created
+          # A redirect ends the loop whatever its body says.
           until: >-
-            pve_vm_created.status | default(-1) | int not in [-1, 500]
+            pve_vm_created.status | default(-1) | int in range(300, 400)
+            or pve_vm_created.status | default(-1) | int not in [-1, 500]
             and 'lock' not in (pve_vm_created.json.data | default({}, true))
           retries: 12
           delay: 5
-          failed_when: pve_vm_created.status | default(-1) | int == -1
+          # No answer, or a redirect (not followed, as the token would go with it).
+          failed_when: >-
+            pve_vm_created.status | default(-1) | int == -1
+            or pve_vm_created.status | default(-1) | int in range(300, 400)
           delegate_to: localhost
           become: false
           check_mode: false
@@ -233,6 +239,7 @@
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/resize"
         method: PUT
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
         body_format: form-urlencoded
@@ -259,6 +266,7 @@
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/status/start"
         method: POST
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
       register: pve_vm_start
@@ -276,10 +284,16 @@
       ansible.builtin.uri:
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/status/current"
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
       register: pve_vm_status
-      until: pve_vm_status.json is defined and pve_vm_status.json.data.status == 'stopped'
+      # A redirect isn't followed (the token would go with it), and waiting wouldn't change it: stop, and fail. One
+      # whose target uri can't read comes back as status -1 without "redirected", which a dropped connection has.
+      until: >-
+        pve_vm_status.status | default(-1) | int in range(300, 400)
+        or (pve_vm_status.status | default(0) | int == -1 and pve_vm_status.redirected is not defined)
+        or (pve_vm_status.json is defined and pve_vm_status.json.data.status == 'stopped')
       retries: "{{ (vm_install_timeout | int) // (vm_install_poll_interval | int) }}"
       delay: "{{ vm_install_poll_interval | int }}"
       delegate_to: localhost
@@ -293,6 +307,7 @@
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/config"
         method: PUT
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
         body_format: form-urlencoded
@@ -322,10 +337,14 @@
         - "{{ installer_work_dir }}/seed-{{ inventory_hostname }}"
       delegate_to: "{{ pve_ssh_host }}"
 
+    # The status only (such as 302, a redirect): the answer itself stays hidden, as pve_hide_secrets asks.
     - name: Stop with the original error
+      vars:
+        provision_failed_status: "{{ ansible_failed_result.status | default(0) | int }}"
       ansible.builtin.fail:
         msg: >-
-          Provisioning {{ inventory_hostname }} failed at "{{ ansible_failed_task.name }}" (seed ISO removed).
+          Provisioning {{ inventory_hostname }} failed at "{{ ansible_failed_task.name }}"
+          {{- ' with HTTP ' ~ provision_failed_status if provision_failed_status | int >= 300 else '' }} (seed ISO removed).
           If VM {{ pve_vmid }} was created, check its console, delete it in Proxmox (qm destroy {{ pve_vmid }})
           and run again. Rerun with pve_hide_secrets=false to see the full error.
 
@@ -334,6 +353,7 @@
     url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/status/start"
     method: POST
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_vm_start

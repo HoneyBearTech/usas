@@ -7,6 +7,7 @@
       updates_snapshot_old | urlencode }}
     method: DELETE
     headers: "{{ updates_pve.headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs | default(true) }}"
     timeout: "{{ pve_api_timeout | default(60) | int }}"
   register: updates_pve_delete

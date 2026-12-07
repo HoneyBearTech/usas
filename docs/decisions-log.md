@@ -4,6 +4,51 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-07: the Proxmox API token is never sent on a redirect
+
+Job `pve-no-redirect`, [#261](https://github.com/HoneyBearTech/usas/pull/261).
+
+**Decision:** refuse redirects everywhere the token is sent with a client that would carry it on. The cluster
+inventory's calls go through an opener whose redirect handler raises on 301, 302, 303, 307 and 308 before reading the
+target (`RefuseRedirects`, `RedirectError`); the error is not an `ApiError`, so the calls that otherwise carry on
+without an answer (cluster name, VM details) stop too, and the message holds only the HTTP code. Every
+`ansible.builtin.uri` step with the token gets `follow_redirects: none`, the writes too, so a later change can't
+expose them.
+
+**Why:** `urllib` and Ansible's `uri` (ansible-core 2.20, `module_utils/urls.py`) copy the `Authorization` header to
+any redirect target. Proxmox doesn't redirect its API on port 8006, so a redirect means a proxy, a wrong address or
+someone in the middle (with certificate checks off).
+
+**Considered and not done:**
+- Following redirects without the token (`unredirected_headers`): it can turn a redirect into a 200 or 401 from
+  somewhere else; refusing is clearer.
+- The web UI's calls and the Proxmox module (`proxmox_kvm`, through proxmoxer): both use `requests`, which drops the
+  header when the host, the port or the scheme changes. Left as they are.
+- Parsing the cluster file by one route only (dropping `usas_pve` from `enable_plugins`): would change
+  `ansible.cfg` and what users enable. Instead the plugin remembers, for the process, a cluster file refused for a
+  redirect and refuses it again without calling Proxmox, so the second parse Ansible makes can't hide it.
+
+**Review findings declined, with why:**
+- The plugin's memory of redirected cluster files lasts the whole process, so a second inventory load of the same
+  file in one process is refused even if the address is fine by then. Each `ansible-playbook` and
+  `ansible-inventory` run, and each web UI run, is its own process, so nothing in usas loads it twice; refusing for
+  the rest of the run is the point.
+- A redirect whose body is cut short leaves `uri` with no status at all, and the two long waits keep polling the
+  configured address. Stopping on "no status" would also end an hour-long install wait on a one-off broken answer;
+  the token still goes nowhere else. Likewise, a redirect to an address `uri` can't read (status -1) is taken for a
+  dropped connection by the shorter retried reads (documented in the CHANGELOG).
+
+**Plan check** caught: the existing tests caught requests at `urlopen`, which the new opener bypasses; redirects on
+later calls would have been swallowed; the updates test needed two cases; task files in subfolders; and the two
+waiting loops. All folded in before Gate A.
+
+**Fix round (1):** the code audit found that one redirect could be hidden by Ansible's second parse, that the
+offline check missed options under `args:` and bracket access, that the waits retried a redirect to a malformed
+address and the read after a dropped create retried a redirect with a `lock` in its body, that a snapshot storage
+check used a redirected answer, and that the install's failure message hid the HTTP code; QA asked for a clearer
+DHCP-wait message. All fixed. The re-audit's two small check gaps (a spaced `.get ('headers')`, `module_defaults`
+for `uri`) were fixed on the branch.
+
 ## 2026-12-05: the cluster inventory takes a Proxmox address with dots
 
 Job `pve-plugin-api-host`, [#257](https://github.com/HoneyBearTech/usas/pull/257).
