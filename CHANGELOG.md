@@ -53,11 +53,12 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 ### Changed
 
 - **A Proxmox address that answers with a redirect now stops the run** instead of being followed: the cluster
-  inventory says so, and a playbook treats it as a failed answer, without waiting or retrying (the two
-  storage-space reads before a snapshot only leave out their warning; as with any failed snapshot call, a redirected
-  clean-up is a warning in the report, and with `updates_snapshot_required: false` the update goes on without the
-  snapshot). Set `pve_api_host` (or the cluster file's `api_host`) and the port to the address the API itself
-  answers on.
+  inventory says so, also when only one call is redirected, and a playbook treats it as a failed answer, without
+  waiting or retrying (the two storage-space reads before a snapshot only leave out their warning; as with any failed
+  snapshot call, a redirected clean-up is a warning in the report, and with `updates_snapshot_required: false` the
+  update goes on without the snapshot). A redirect to an address `uri` can't read has no HTTP code: the waits for a
+  task and for a VM to power off stop at it too, and the other retried reads take it for a dropped connection. Set
+  `pve_api_host` (or the cluster file's `api_host`) and the port to the address the API itself answers on.
 - **Most of Renovate's updates merge by themselves:** patch, minor and digest updates of every source (Python and
   npm packages, GitHub Actions, Ansible collections, container images and the CI jobs' `python-version` and
   `node-version`) merge once every required check passes, with the exceptions named here. Patch and minor updates of

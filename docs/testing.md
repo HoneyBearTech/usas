@@ -273,10 +273,11 @@ nodes with a VM for each case): `upd-usas` keeps its name and gains its live nod
 pin, an excluded VM is absent, the VMs to leave alone (container, template, stopped, locked, Windows, no address,
 tag `usas-no-updates`) are reported without being contacted, and a cluster file with a bad filter stops the run. So
 does one with `validate_certs: nope`, while an inventory with `pve_validate_certs: "n"` lists the cluster despite
-the mock's self-signed certificate. Redirects run against the mock too: a redirected `/cluster/resources` stops the
-cluster inventory with its message, and a redirected snapshot check (without the cluster inventory) fails the server
-with the HTTP code before anything is updated; neither time does the address the redirect points to get the request
-or the token. Snapshots run against the same mock: a VM whose disks can't have one is
+the mock's self-signed certificate. Redirects run against the mock too: one redirect of `/cluster/resources` stops
+the cluster inventory with its message, although Ansible tries the cluster file again; a redirected snapshot check
+(without the cluster inventory) fails the server with the HTTP code, and a snapshot task's status redirected to an
+address `uri` can't read stops the wait for it, both before anything is updated; the address a redirect points to
+never gets the request or the token. Snapshots run against the same mock: a VM whose disks can't have one is
 skipped, a refusal for lack of `VM.Snapshot` fails it with that name, a healthy update takes one on the node the VM
 runs on now (`vmstate` 0) and deletes only the playbook's own old snapshot, never the operator's two (one named
 like the playbook's), the storage warning appears, `updates_snapshot_required: false` updates a VM without one, an
