@@ -108,10 +108,8 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
 - Done: the cluster inventory takes an API host with dots (`pve.example.com`) and an IPv6 address in square brackets,
   and still refuses anything that could change where the API token is sent
   ([interfaces.md](interfaces.md#the-cluster-inventory)).
-- The cluster inventory's calls to Proxmox follow a redirect with the API token still attached, even to another
-  host (Python's `urllib` keeps the `Authorization` header). Proxmox itself never redirects its API, but a proxy in
-  front of it could. Refuse redirects there (the web UI's own calls use `requests`, which drops the header when the
-  host changes).
+- Done: the Proxmox API token is never sent on a redirect: the cluster inventory and every playbook step that sends
+  it refuse a redirect and stop ([interfaces.md](interfaces.md#the-cluster-inventory)).
 - Done: an extra network card with `mode: none` gets no IPv4 address on AlmaLinux 10 either, and provisioning stops
   when cloud-init reports an error on a cloud image's first boot ([interfaces.md](interfaces.md#networks)).
 - Done: extra data disks, formatted and mounted by label while blank, and spread groups that keep a set of
