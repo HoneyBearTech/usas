@@ -172,6 +172,8 @@ V = _load_shared()
 
 GROUP = "usas_pve_vms"
 SKIPPED = "usas_pve_skipped"
+# The cluster files a redirect was refused for, and its status, for as long as this process runs.
+REDIRECTED = {}
 OPT_OUT_TAG = "usas-no-updates"
 GROUP_NAME = re.compile(r"[^a-z0-9_]")
 # Filter values: node names as the roles check them, tags and pools as Proxmox allows, globs of names.
@@ -339,6 +341,17 @@ class InventoryModule(BaseInventoryPlugin):
         return super().verify_file(path) and path.endswith(("usas_pve.yml", "usas_pve.yaml"))
 
     def parse(self, inventory, loader, path, cache=True):
+        # Ansible parses a cluster file that failed once more (auto, then usas_pve in enable_plugins): a redirect that
+        # happens only once must not be undone by that, so the file is refused again without asking Proxmox.
+        if path in REDIRECTED:
+            raise RedirectError(REDIRECTED[path])
+        try:
+            self._parse(inventory, loader, path, cache)
+        except RedirectError as error:
+            REDIRECTED[path] = error.status
+            raise
+
+    def _parse(self, inventory, loader, path, cache):
         super().parse(inventory, loader, path, cache)
         self._read_config_data(path)
         opts = {name: self.get_option(name) for name in
@@ -528,6 +541,7 @@ class RedirectError(AnsibleParserError):
     """Proxmox answered with a redirect. Not an ApiError: the calls that carry on without an answer must stop."""
 
     def __init__(self, status):
+        self.status = int(status)
         # Nothing of the answer but its status: where it points could be any text.
         super().__init__(
             f"usas_pve: Proxmox answered with a redirect (HTTP {int(status)}), which isn't followed, so the API token "

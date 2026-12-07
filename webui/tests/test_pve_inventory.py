@@ -377,6 +377,20 @@ def test_a_redirect_is_never_followed(tmp_path, monkeypatch, redirected, status,
         assert hidden not in message
 
 
+@pytest.mark.parametrize("redirected", CALLS)
+def test_a_redirect_that_happens_once_is_still_refused(tmp_path, monkeypatch, redirected):
+    # Ansible parses a cluster file that failed again, with a plugin of its own (auto, then usas_pve).
+    first, _ = connect(tmp_path, monkeypatch, main="pve.example.com", answer=cluster_answers(redirected, 307))
+    again, urls = connect(tmp_path, monkeypatch, main="pve.example.com", answer=cluster_answers())
+    assert first is not None and again is not None, "the second parse hid the redirect"
+    assert str(again) == str(first) and "(HTTP 307)" in str(again)
+    assert not urls, "Proxmox was asked again"
+    other = tmp_path / "other"
+    other.mkdir()
+    error, urls = connect(other, monkeypatch, main="pve.example.com", answer=cluster_answers())
+    assert error is None and urls == urls_of(*CALLS), "another cluster file was refused too"
+
+
 @pytest.mark.parametrize("validate,mode", [(True, ssl.CERT_REQUIRED), (False, ssl.CERT_NONE)])
 def test_every_call_uses_the_certificate_setting(tmp_path, monkeypatch, validate, mode):
     contexts = []
