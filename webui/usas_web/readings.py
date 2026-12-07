@@ -126,7 +126,7 @@ def switch_reading(name: str, value: Any, words: tuple[str, ...] = ()) -> str:
             return ON if text in MODULE_TRUE else OFF if text in MODULE_FALSE else REFUSED
         if isinstance(value, int | float):
             return ON if value == 1 else OFF if value == 0 else REFUSED
-        return UNKNOWN  # null: the module's own default applies
+        return REFUSED  # null, a list, a mapping: the option's default is true, so Ansible refuses them too
     text = _ansible_string(value)
     if name in STRICT_SWITCHES and (text is None or text.lower() not in ("true", "false")):
         return REFUSED

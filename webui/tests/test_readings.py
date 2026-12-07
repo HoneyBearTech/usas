@@ -34,7 +34,8 @@ def test_the_bool_filter(value, reading):
 
 @pytest.mark.parametrize(("value", "reading"), [
     (True, ON), ("y", ON), ("T", ON), (" yes ", ON), (1, ON), ("n", OFF), ("F", OFF), (" off", OFF), (0, OFF),
-    (0.0, OFF), ("nope", REFUSED), (2, REFUSED), (None, UNKNOWN), (Plain("{{ x }}"), TEMPLATE), ([True], UNKNOWN),
+    (0.0, OFF), ("nope", REFUSED), (2, REFUSED), (None, REFUSED), (Plain("{{ x }}"), TEMPLATE), ([True], REFUSED),
+    ({"a": 1}, REFUSED),
 ])
 def test_a_modules_bool_argument(value, reading):
     assert switch_reading("pve_validate_certs", value) == reading

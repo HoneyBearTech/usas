@@ -396,6 +396,15 @@ def test_the_ui_verifies_certificates_unless_told_false_itself(ui, settings, mon
     assert (calls[0][1]["verify"] is not False) is verify
 
 
+@pytest.mark.parametrize("written", ["", "null"])
+def test_the_proxmox_page_says_a_blank_certificate_setting_is_refused(ui, settings, written):
+    configure(ui)
+    hand_edit_raw(settings, pve_validate_certs=written)
+    note = get(ui, "/api/proxmox").json()["notes"]["pve_validate_certs"]
+    assert note["reading"] == "the playbooks refuse this value"
+    assert "(the playbooks refuse this value)" in note["message"]
+
+
 # --- 9. A cached storage list and a storage set as a template -------------------------------------------------------
 
 
