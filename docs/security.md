@@ -29,7 +29,10 @@ defaults and the advice in the README's "Running it securely" section and in [we
   from a cloud image, cloud-init's root-only copies of the hash under `/var/lib/cloud` are deleted by the
   baseline (it can't read them again: the seed disabled cloud-init for later boots).
 - The API token is sent only to the Proxmox API, over HTTPS with certificate verification on by default
-  (`pve_validate_certs: true`).
+  (`pve_validate_certs: true`). The playbooks' own API calls (`ansible.builtin.uri`, `follow_redirects: none`)
+  and the cluster inventory never follow a redirect, which would take the token to wherever it points: another
+  host or port, or plain HTTP. The Proxmox module the playbooks use and the web UI do follow one, but drop the
+  token when it changes the host, the port or `https` to `http`.
 - The disk encryption passphrase (`vault_disk_passphrase`, only with `vm_disk_encryption`) is written only
   into the same per-host seed files as the password hash, which are deleted after the install. It is
   checked against its pattern into a plain true/false, so no task's output can hold it, and the task that

@@ -43,8 +43,21 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   `tests/secure-boot-install.sh` installs the layout, encrypted and not, after the `lvm` install and checks the
   volumes on the running system. The data disks' `mount` can't be /var/log/audit any more.
 
+### Security
+
+- **The Proxmox API token is no longer sent on a redirect.** The cluster inventory (`usas_pve`) and the playbooks'
+  own API calls (`ansible.builtin.uri`) followed a redirect of a read with the token still in its header, to any
+  host or port, or to plain HTTP. Proxmox doesn't redirect its API; a proxy in front of it, a wrong address or
+  someone in the middle (with certificate checks off) could. Neither follows a redirect now.
+
 ### Changed
 
+- **A Proxmox address that answers with a redirect now stops the run** instead of being followed: the cluster
+  inventory says so, and a playbook treats it as a failed answer, without waiting or retrying (the two
+  storage-space reads before a snapshot only leave out their warning; as with any failed snapshot call, a redirected
+  clean-up is a warning in the report, and with `updates_snapshot_required: false` the update goes on without the
+  snapshot). Set `pve_api_host` (or the cluster file's `api_host`) and the port to the address the API itself
+  answers on.
 - **Most of Renovate's updates merge by themselves:** patch, minor and digest updates of every source (Python and
   npm packages, GitHub Actions, Ansible collections, container images and the CI jobs' `python-version` and
   `node-version`) merge once every required check passes, with the exceptions named here. Patch and minor updates of
