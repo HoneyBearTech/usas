@@ -10,7 +10,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 URI = {"ansible.builtin.uri", "uri"}
 # The variables that hold the header with the token, however the key is written.
-TOKEN_HEADERS = re.compile(r"""pve_api_headers|updates_pve\s*(\.\s*headers\b|(\[|\.get\()\s*['"]headers['"])""")
+TOKEN_HEADERS = re.compile(r"""pve_api_headers|updates_pve\s*(\.\s*headers\b|(\[|\.\s*get\s*\()\s*['"]headers['"])""")
 FILES = ("roles/*/tasks/**/*.yml", "roles/*/tasks/**/*.yaml", "roles/*/handlers/**/*.yml",
          "roles/*/handlers/**/*.yaml", "playbooks/**/*.yml", "playbooks/**/*.yaml")
 
@@ -70,6 +70,35 @@ def test_the_calls_are_found():
             ("roles/updates/tasks/snapshot.yml", "Take the snapshot")} <= found
 
 
+def uri_defaults(data):
+    """Yield every module_defaults entry for uri in a file, at any level (play, block, task)."""
+    if isinstance(data, dict):
+        defaults = data.get("module_defaults")
+        if isinstance(defaults, dict):
+            yield from (name for name in defaults if name in URI)
+        for value in data.values():
+            yield from uri_defaults(value)
+    elif isinstance(data, list):
+        for item in data:
+            yield from uri_defaults(item)
+
+
+def test_no_uri_defaults():
+    """A task could take the token's header from module_defaults, where the check above can't see it."""
+    paths = sorted({p for pattern in FILES for p in ROOT.glob(pattern)})
+    found = [(str(path.relative_to(ROOT)), name)
+             for path in paths for name in uri_defaults(yaml.safe_load(path.read_text()))]
+    assert not found, f"module_defaults for uri (set the options on each task instead): {found}"
+
+
+@pytest.mark.parametrize("text", [
+    '- hosts: all\n  module_defaults: {ansible.builtin.uri: {headers: x}}\n  tasks: []',
+    '- block: [{name: a, uri: {url: u}}]\n  module_defaults: {uri: {headers: x}}',
+])
+def test_uri_defaults_are_found(text):
+    assert list(uri_defaults(yaml.safe_load(text)))
+
+
 def test_no_call_with_the_token_follows_a_redirect():
     follows = [(path, name) for path, name, follow in repository_calls() if follow != "none"]
     assert not follows, f"uri tasks that send the API token without follow_redirects: none: {follows}"
@@ -92,6 +121,8 @@ def test_no_call_with_the_token_follows_a_redirect():
     '- {name: a, uri: {url: u, headers: "{{ updates_pve[\'headers\'] }}"}}',
     "- {name: a, uri: {url: u, headers: '{{ updates_pve[\"headers\"] }}'}}",
     '- {name: a, uri: {url: u, headers: "{{ updates_pve.get(\'headers\') }}"}}',
+    '- {name: a, uri: {url: u, headers: "{{ updates_pve.get (\'headers\') }}"}}',
+    '- {name: a, uri: {url: u, headers: "{{ updates_pve . get(\'headers\') }}"}}',
 ])
 def test_a_call_that_would_follow_a_redirect_is_flagged(text):
     assert [name for name, follow in token_calls(yaml.safe_load(text)) if follow != "none"] == ["a"]
