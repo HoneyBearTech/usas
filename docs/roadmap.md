@@ -103,8 +103,8 @@ built, upgraded and kept updated from the inventory, and the SSH keys shown befo
     template; and changing (rather than clearing) a server's dormant rules doesn't let the Hardening save go
     through, though the note says it does.
 - Done: the cluster inventory (`usas_pve`) reads the certificate setting as the Proxmox modules do, and stops on a
-  value they would refuse ([interfaces.md](interfaces.md#the-cluster-inventory)). Still open: the web UI's Proxmox
-  page says a `null` `pve_validate_certs` uses "the module's own default", but the modules refuse it.
+  value they would refuse ([interfaces.md](interfaces.md#the-cluster-inventory)). Done too: the web UI's Proxmox
+  page says the playbooks refuse a `null` `pve_validate_certs`.
 - Done: the cluster inventory takes an API host with dots (`pve.example.com`) and an IPv6 address in square brackets,
   and still refuses anything that could change where the API token is sent
   ([interfaces.md](interfaces.md#the-cluster-inventory)).
