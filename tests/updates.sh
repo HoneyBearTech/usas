@@ -627,6 +627,39 @@ report "h['upd-usas']['status'] == 'updated' and h['upd-usas']['snapshot']['stat
   "h['vm-4093']['status'] == 'failed' and h['vm-4093']['snapshot']['status'] == 'taken'"
 mock_state "len([n for n in snaps[4093] if desc[4093][n].startswith('USAS updates run ')]) == 2" \
   "snaps[4091] == [snaps[4091][0]] and snaps[4091][0].startswith('usas_upd_2')"
+step "A redirect from Proxmox is never followed: the API token goes nowhere else"
+# The mock answers one call with a redirect to its plain HTTP port, which records what it receives.
+mock_redirect() {  # PATH STATUS TIMES
+  curl -sfk -X POST -H 'Content-Type: application/json' https://127.0.0.1:2348/mock/redirect >/dev/null \
+    -d "{\"method\": \"GET\", \"path\": \"$1\", \"status\": $2, \"times\": $3, \"location\": \"http://127.0.0.1:2350/elsewhere\"}"
+}
+# The redirect was answered (so the call was made), and the plain HTTP port got neither that request nor a token.
+not_followed() {  # PATH-PREFIX
+  python3 - "$1" <<'PY'
+import json, ssl, sys, urllib.request
+state = json.load(urllib.request.urlopen("https://127.0.0.1:2348/mock/state", context=ssl._create_unverified_context()))["data"]
+redirected, got = state["redirected"], state["plain_http"]
+if not (redirected and redirected[-1]["path"].startswith(sys.argv[1])):
+    sys.exit(f"ERROR: no call to {sys.argv[1]} was redirected: {redirected}")
+if any(r["authorization"] or r["path"] == "/elsewhere" for r in got):
+    sys.exit(f"ERROR: the redirect was followed: {got}")
+print("the redirect wasn't followed")
+PY
+}
+# The cluster inventory stops the run on its first call. Twice: Ansible tries the cluster file with auto, then with
+# usas_pve (ansible.cfg's enable_plugins).
+mock_redirect '/cluster/resources' 307 2
+play_fails "Proxmox answered with a redirect (HTTP 307), which isn't followed" "${CLUSTER[@]}" --check
+not_followed /cluster/resources
+# The playbook, without the cluster inventory: the server whose snapshot check is redirected fails, not updated.
+fresh "$UPD1" 2341 sysadmin
+mock_redirect '/nodes/[^/]+/qemu/4091/feature' 302 1
+play_fails 'check the VM can have a snapshot (HTTP 302' -i tests/inventory/updates-cluster.yml --limit upd-usas \
+  -e updates_snapshot=true
+report "h['upd-usas']['status'] == 'failed' and 'HTTP 302' in h['upd-usas']['reason']"
+not_followed /nodes/pve-test-2/qemu/4091/feature
+expect_versions "$UPD1" usas-test-extra=1.0
+
 step "Waves: two servers of an update group, or too many that may reboot on one node, aren't updated together"
 # upd-usas (VM 4091, on pve-test-2) and vm-4093 (HA-managed, on pve-test) fit in one wave of two...
 fresh "$UPD1" 2341 sysadmin

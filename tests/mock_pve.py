@@ -24,6 +24,11 @@ To stand in for pveproxy restarting a worker, POST /mock/drop with JSON {"method
 without answering, "after" carries the call out (a VM is created) and then closes it without answering. The
 dropped calls are listed in the state's "dropped".
 
+To stand in for something in front of Proxmox that redirects, POST /mock/redirect with JSON {"method": "GET",
+"path": "<regex>", "status": 302, "location": "<url>", "times": 1} answers the next matching API calls (after their
+token was checked) with that redirect. They are listed in the state's "redirected". Point it at the plain HTTP port
+below: every request that one gets is listed in "plain_http", with its Authorization header.
+
 With --fixture-updates it lists the VMs of UPDATE_FIXTURE_VMS instead (or as well), the cluster tests/updates.sh
 discovers with the usas_pve inventory plugin: on both nodes, with tags, a pool and an HA state, and one VM for each
 reason the updates playbook leaves a VM alone. Their snapshots (GET, POST and DELETE .../snapshot, as tasks) are in
@@ -72,7 +77,8 @@ FORBIDDEN_AGENT_VMIDS = {4066}  # the token may not ask these VMs' agents (no VM
 AGENT_POLLS_BEFORE_READY = 1
 
 LOCK = threading.Lock()
-STATE = {"vms": {}, "requests": [], "drops": [], "dropped": [], "snapshots": {}}
+STATE = {"vms": {}, "requests": [], "drops": [], "dropped": [], "redirects": [], "redirected": [], "plain_http": [],
+         "snapshots": {}}
 FIXTURES = {"enabled": False, "updates": False}
 # Keys of a fixture VM that only steer the mock, never listed in /cluster/resources.
 MOCK_ONLY_KEYS = ("config", "agent", "type", "status", "node", "snapshots", "feature_snapshot", "forbid_snapshot")
@@ -353,6 +359,13 @@ class PveHandler(BaseHTTPRequestHandler):
                 STATE["drops"].append({"method": drop["method"], "path": drop["path"],
                                        "when": drop.get("when", "before"), "times": int(drop.get("times", 1))})
             return self._reply(200, None)
+        if path == "/mock/redirect" and method == "POST":
+            rule = self._form()
+            with LOCK:
+                STATE["redirects"].append({"method": rule["method"], "path": rule["path"],
+                                           "status": int(rule.get("status", 302)), "location": rule["location"],
+                                           "times": int(rule.get("times", 1))})
+            return self._reply(200, None)
         if not path.startswith("/api2/json/"):
             return self._reply(404, {"path": "not found"})
         if self.headers.get("Authorization") != TOKEN:
@@ -363,6 +376,9 @@ class PveHandler(BaseHTTPRequestHandler):
         with LOCK:
             STATE["requests"].append({"method": method, "path": path, "query": query, "form": form})
             drop = self._take_drop(method, path)
+            redirect = self._take_redirect(method, path)
+        if redirect:
+            return self._redirect(*redirect)
         if drop:
             # Like a pveproxy worker that goes away: no answer, the connection just closes.
             self.close_connection = True
@@ -392,6 +408,21 @@ class PveHandler(BaseHTTPRequestHandler):
                 STATE["dropped"].append({"method": method, "path": path, "when": drop["when"]})
                 return drop["when"]
         return None
+
+    def _take_redirect(self, method, path):
+        """When the next call to redirect matches this one: (status, location) (holding LOCK)."""
+        for rule in STATE["redirects"]:
+            if rule["times"] > 0 and rule["method"] == method and re.fullmatch(rule["path"], path):
+                rule["times"] -= 1
+                STATE["redirected"].append({"method": method, "path": path, "status": rule["status"]})
+                return rule["status"], rule["location"]
+        return None
+
+    def _redirect(self, status, location):
+        self.send_response(status)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _fixture(self, vm, what):
         """A fixture VM's config or one of its agent's answers, as Proxmox gives them."""
@@ -623,6 +654,8 @@ class KeysHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):  # noqa: N802
+        with LOCK:
+            STATE["plain_http"].append({"path": self.path, "authorization": self.headers.get("Authorization")})
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(self.keys)))
