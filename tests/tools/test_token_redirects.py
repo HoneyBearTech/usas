@@ -2,14 +2,15 @@
 of a read by default, and takes the Authorization header with it, to any host. Run with `make catalog-test`."""
 
 import pathlib
+import re
 
 import pytest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 URI = {"ansible.builtin.uri", "uri"}
-# The variables that hold the header with the token.
-TOKEN_HEADERS = ("pve_api_headers", "updates_pve.headers")
+# The variables that hold the header with the token, however the key is written.
+TOKEN_HEADERS = re.compile(r"""pve_api_headers|updates_pve\s*(\.\s*headers\b|(\[|\.get\()\s*['"]headers['"])""")
 FILES = ("roles/*/tasks/**/*.yml", "roles/*/tasks/**/*.yaml", "roles/*/handlers/**/*.yml",
          "roles/*/handlers/**/*.yaml", "playbooks/**/*.yml", "playbooks/**/*.yaml")
 
@@ -35,7 +36,14 @@ def sends_token(args):
     headers = args.get("headers")
     if isinstance(headers, dict):
         return any(str(name).lower() == "authorization" for name in headers)
-    return any(variable in str(headers) for variable in TOKEN_HEADERS)
+    return TOKEN_HEADERS.search(str(headers)) is not None
+
+
+def uri_args(task, module):
+    """The task's options for uri: those under args:, and the module's own over them. None if they can't be read."""
+    args, own = task.get("args", {}), task[module]
+    own = {} if own is None else own
+    return {**args, **own} if isinstance(args, dict) and isinstance(own, dict) else None
 
 
 def token_calls(data):
@@ -43,10 +51,10 @@ def token_calls(data):
     for task_list in task_lists(data):
         for task in tasks(task_list):
             for module in URI & task.keys():
-                args = task[module]
+                args = uri_args(task, module)
                 # Arguments written another way (key=value, or a variable) can't be read: counted as sending it.
-                if not isinstance(args, dict) or sends_token(args):
-                    yield task.get("name"), args.get("follow_redirects") if isinstance(args, dict) else None
+                if args is None or sends_token(args):
+                    yield task.get("name"), None if args is None else args.get("follow_redirects")
 
 
 def repository_calls():
@@ -78,6 +86,12 @@ def test_no_call_with_the_token_follows_a_redirect():
     '- hosts: all\n  tasks: [{name: a, uri: {headers: "{{ pve_api_headers }}"}}]',
     '- hosts: all\n  handlers: [{name: a, uri: {headers: "{{ pve_api_headers }}"}}]',
     '- {name: a, ansible.builtin.uri: "url=u"}',
+    '- {name: a, ansible.builtin.uri: {url: u}, args: {headers: "{{ pve_api_headers }}"}}',
+    '- {name: a, uri: null, args: {url: u, headers: {Authorization: x}}}',
+    '- {name: a, uri: {url: u}, args: "{{ options }}"}',
+    '- {name: a, uri: {url: u, headers: "{{ updates_pve[\'headers\'] }}"}}',
+    "- {name: a, uri: {url: u, headers: '{{ updates_pve[\"headers\"] }}'}}",
+    '- {name: a, uri: {url: u, headers: "{{ updates_pve.get(\'headers\') }}"}}',
 ])
 def test_a_call_that_would_follow_a_redirect_is_flagged(text):
     assert [name for name, follow in token_calls(yaml.safe_load(text)) if follow != "none"] == ["a"]
@@ -89,6 +103,7 @@ def test_a_call_that_would_follow_a_redirect_is_flagged(text):
     '- {name: a, ansible.builtin.uri: {url: u}}',
     '- {name: a, ansible.builtin.uri: {url: u, headers: {Accept: text/plain}}}',
     '- {name: a, ansible.builtin.debug: {msg: "{{ pve_api_headers }}"}}',
+    '- {name: a, uri: {url: u}, args: {headers: "{{ pve_api_headers }}", follow_redirects: none}}',
 ])
 def test_a_call_that_is_fine_passes(text):
     assert not [name for name, follow in token_calls(yaml.safe_load(text)) if follow != "none"]
