@@ -113,7 +113,10 @@
         timeout: "{{ pve_api_timeout | default(60) | int }}"
       register: updates_pve_storages
       failed_when: false
-      loop: "{{ updates_pve_config.json.data | default({}) | usas_disk_storages }}"
+      # Only a 200 says which disks there are: a redirect's body could say anything.
+      loop: >-
+        {{ (updates_pve_config.json.data | default({}) if updates_pve_config.status | default(-1) == 200 else {})
+        | usas_disk_storages }}
       delegate_to: localhost
       become: false
       no_log: true

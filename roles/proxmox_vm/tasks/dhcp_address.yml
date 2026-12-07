@@ -124,7 +124,10 @@
 - name: Fail unless the guest agent reported an address
   ansible.builtin.assert:
     that: pve_dhcp_leases | length > 0
-    fail_msg: "{{ (pve_dhcp_forbidden if pve_dhcp_agent.status == 403 else pve_dhcp_no_lease) ~ pve_dhcp_new_vm_hint }}"
+    fail_msg: >-
+      {{ (pve_dhcp_forbidden if pve_dhcp_agent.status == 403
+          else pve_dhcp_redirected if pve_dhcp_agent.status | int in range(300, 400)
+          else pve_dhcp_no_lease) ~ pve_dhcp_new_vm_hint }}
     quiet: true
   vars:
     <<: *pve_dhcp_leases
@@ -132,6 +135,10 @@
       The API token may not ask the guest agent of VM {{ pve_vmid }} for its addresses, which a server with
       net_mode dhcp needs: add VM.GuestAgent.Audit (Proxmox VE 9) or VM.Monitor (Proxmox VE 8) to the token's
       role, as docs/installing.md describes.
+    pve_dhcp_redirected: >-
+      Proxmox answered with a redirect (HTTP {{ pve_dhcp_agent.status }}), which isn't followed, so the address of VM
+      {{ pve_vmid }} ({{ inventory_hostname }}) couldn't be read from its guest agent. Check pve_api_host and the
+      port: use the address the API itself answers on.
     pve_dhcp_no_lease: >-
       VM {{ pve_vmid }} ({{ inventory_hostname }}) reported no DHCP address on net0 ({{ pve_dhcp_mac }}) within
       {{ net_dhcp_timeout }} seconds. Check that a DHCP server answers on that card's bridge and VLAN, and that

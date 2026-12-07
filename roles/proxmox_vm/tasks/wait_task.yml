@@ -13,9 +13,11 @@
     validate_certs: "{{ pve_validate_certs | default(true) }}"
     timeout: "{{ pve_api_timeout | default(60) | int }}"
   register: pve_task_status
-  # A redirect isn't followed (the token would go with it), and waiting wouldn't change it: stop, and fail.
+  # A redirect isn't followed (the token would go with it), and waiting wouldn't change it: stop, and fail. One whose
+  # target uri can't read comes back as status -1 without "redirected", which a dropped connection has.
   until: >-
     pve_task_status.status | default(-1) | int in range(300, 400)
+    or (pve_task_status.status | default(0) | int == -1 and pve_task_status.redirected is not defined)
     or (pve_task_status.json is defined and pve_task_status.json.data.status == 'stopped')
   retries: "{{ (pve_task_timeout | default(180) | int / 2) | round(0, 'ceil') | int }}"
   delay: 2
