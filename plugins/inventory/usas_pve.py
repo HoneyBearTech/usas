@@ -459,13 +459,16 @@ class InventoryModule(BaseInventoryPlugin):
             return ssl._create_unverified_context()  # noqa: S323 (pve_validate_certs: false, as the playbooks do)
         return ssl.create_default_context(cafile=api["ca_file"] or None)
 
+    # An opener of its own for every call: urlopen's default one follows redirects, and takes the token along.
+    def _opener(self, api):
+        return urllib.request.build_opener(urllib.request.HTTPSHandler(context=self._context(api)), RefuseRedirects)
+
     def _get(self, api, path, timeout=None):
         url = f"https://{api['host']}:{int(api['port'])}/api2/json{path}"
         request = urllib.request.Request(url, headers={
             "Authorization": f"PVEAPIToken={api['user']}!{api['token_id']}={api['secret']}"})
         try:
-            with urllib.request.urlopen(request, timeout=timeout or api["timeout"],  # noqa: S310 (https only)
-                                        context=self._context(api)) as response:
+            with self._opener(api).open(request, timeout=timeout or api["timeout"]) as response:
                 return json.loads(response.read(8 * 1024 * 1024)).get("data")
         except urllib.error.HTTPError as error:
             raise ApiError(error.code, f"{path}: HTTP {error.code} {V.text(error.reason, 80)}") from None
@@ -519,3 +522,25 @@ class ApiError(AnsibleParserError):
     def __init__(self, status, message):
         super().__init__(f"usas_pve couldn't read the Proxmox API: {message}")
         self.status = status
+
+
+class RedirectError(AnsibleParserError):
+    """Proxmox answered with a redirect. Not an ApiError: the calls that carry on without an answer must stop."""
+
+    def __init__(self, status):
+        # Nothing of the answer but its status: where it points could be any text.
+        super().__init__(
+            f"usas_pve: Proxmox answered with a redirect (HTTP {int(status)}), which isn't followed, so the API token "
+            "isn't sent anywhere else. Check api_host (or pve_api_host) and the port: use the address the API itself "
+            "answers on.")
+
+
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Stops at a redirect. These methods run before urllib reads where it points, so an answer with no target, or
+    one that isn't a web address, is refused the same way."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        fp.close()
+        raise RedirectError(code)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
