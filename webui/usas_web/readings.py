@@ -118,6 +118,8 @@ def switch_reading(name: str, value: Any, words: tuple[str, ...] = ()) -> str:
     value = ansible_value(value)
     if isinstance(value, bool):
         return ON if value else OFF
+    if name in MODULE_SWITCHES and isinstance(value, list | dict):
+        return REFUSED  # a list or a mapping is refused whatever a template in it gives
     if templated(value):
         return TEMPLATE
     if name in MODULE_SWITCHES:
