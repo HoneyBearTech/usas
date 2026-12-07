@@ -14,6 +14,7 @@
   ansible.builtin.uri:
     url: "{{ pve_api_url }}/cluster/resources?type=vm"
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_dhcp_vms
@@ -36,13 +37,18 @@
   ansible.builtin.uri:
     url: "{{ pve_api_url }}/nodes/{{ pve_dhcp_vm.node }}/qemu/{{ pve_vmid }}/status/current"
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_dhcp_status
-  until: pve_dhcp_status.json.data.status | default('') == 'running'
+  until: >-
+    pve_dhcp_status.status | default(-1) | int in range(300, 400)
+    or pve_dhcp_status.json.data.status | default('') == 'running'
   retries: 6
   delay: 5
-  failed_when: false
+  # Without an answer the cluster's list below still says what the VM does; a redirect (not followed, as the
+  # token would go with it) fails here, so that it is never hidden.
+  failed_when: pve_dhcp_status.status | default(-1) | int in range(300, 400)
   when: pve_dhcp_vm | length > 0
   delegate_to: localhost
   become: false
@@ -64,6 +70,7 @@
   ansible.builtin.uri:
     url: "{{ pve_api_url }}/nodes/{{ pve_dhcp_vm.node }}/qemu/{{ pve_vmid }}/config"
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_dhcp_config
@@ -94,6 +101,7 @@
   ansible.builtin.uri:
     url: "{{ pve_api_url }}/nodes/{{ pve_dhcp_vm.node }}/qemu/{{ pve_vmid }}/agent/network-get-interfaces"
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_dhcp_agent

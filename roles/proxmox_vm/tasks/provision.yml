@@ -193,6 +193,7 @@
           ansible.builtin.uri:
             url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/config"
             headers: "{{ pve_api_headers }}"
+            follow_redirects: none
             validate_certs: "{{ pve_validate_certs }}"
             timeout: "{{ pve_api_timeout | int }}"
             status_code: [200, 500]
@@ -202,7 +203,10 @@
             and 'lock' not in (pve_vm_created.json.data | default({}, true))
           retries: 12
           delay: 5
-          failed_when: pve_vm_created.status | default(-1) | int == -1
+          # No answer, or a redirect (not followed, as the token would go with it).
+          failed_when: >-
+            pve_vm_created.status | default(-1) | int == -1
+            or pve_vm_created.status | default(-1) | int in range(300, 400)
           delegate_to: localhost
           become: false
           check_mode: false
@@ -233,6 +237,7 @@
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/resize"
         method: PUT
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
         body_format: form-urlencoded
@@ -259,6 +264,7 @@
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/status/start"
         method: POST
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
       register: pve_vm_start
@@ -276,10 +282,14 @@
       ansible.builtin.uri:
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/status/current"
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
       register: pve_vm_status
-      until: pve_vm_status.json is defined and pve_vm_status.json.data.status == 'stopped'
+      # A redirect isn't followed (the token would go with it), and waiting wouldn't change it: stop, and fail.
+      until: >-
+        pve_vm_status.status | default(-1) | int in range(300, 400)
+        or (pve_vm_status.json is defined and pve_vm_status.json.data.status == 'stopped')
       retries: "{{ (vm_install_timeout | int) // (vm_install_poll_interval | int) }}"
       delay: "{{ vm_install_poll_interval | int }}"
       delegate_to: localhost
@@ -293,6 +303,7 @@
         url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/config"
         method: PUT
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
         body_format: form-urlencoded
@@ -334,6 +345,7 @@
     url: "{{ pve_api_url }}/nodes/{{ pve_node }}/qemu/{{ pve_vmid }}/status/start"
     method: POST
     headers: "{{ pve_api_headers }}"
+    follow_redirects: none
     validate_certs: "{{ pve_validate_certs }}"
     timeout: "{{ pve_api_timeout | int }}"
   register: pve_vm_start

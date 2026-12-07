@@ -31,6 +31,7 @@
       ansible.builtin.uri:
         url: "{{ updates_pve.url }}/cluster/resources?type=vm"
         headers: "{{ updates_pve.headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs | default(true) }}"
         timeout: "{{ pve_api_timeout | default(60) | int }}"
       register: updates_pve_vms
@@ -69,6 +70,7 @@
       ansible.builtin.uri:
         url: "{{ updates_pve.url }}/nodes/{{ updates_pve.node }}/qemu/{{ updates_pve.vmid }}/feature?feature=snapshot"
         headers: "{{ updates_pve.headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs | default(true) }}"
         timeout: "{{ pve_api_timeout | default(60) | int }}"
       register: updates_pve_feature
@@ -91,6 +93,7 @@
       ansible.builtin.uri:
         url: "{{ updates_pve.url }}/nodes/{{ updates_pve.node }}/qemu/{{ updates_pve.vmid }}/config"
         headers: "{{ updates_pve.headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs | default(true) }}"
         timeout: "{{ pve_api_timeout | default(60) | int }}"
       register: updates_pve_config
@@ -105,6 +108,7 @@
       ansible.builtin.uri:
         url: "{{ updates_pve.url }}/nodes/{{ updates_pve.node }}/storage/{{ item }}/status"
         headers: "{{ updates_pve.headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs | default(true) }}"
         timeout: "{{ pve_api_timeout | default(60) | int }}"
       register: updates_pve_storages
@@ -137,6 +141,7 @@
         url: "{{ updates_pve.url }}/nodes/{{ updates_pve.node }}/qemu/{{ updates_pve.vmid }}/snapshot"
         method: POST
         headers: "{{ updates_pve.headers }}"
+        follow_redirects: none
         body_format: form-urlencoded
         body:
           snapname: "{{ updates_snapshot_name }}"

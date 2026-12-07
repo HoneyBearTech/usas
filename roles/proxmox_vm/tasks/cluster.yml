@@ -14,6 +14,7 @@
       ansible.builtin.uri:
         url: "{{ pve_api_url }}/nodes"
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
       register: pve_nodes
@@ -45,6 +46,7 @@
       ansible.builtin.uri:
         url: "{{ pve_api_url }}/nodes/{{ item | urlencode }}/storage?content=iso"
         headers: "{{ pve_api_headers }}"
+        follow_redirects: none
         validate_certs: "{{ pve_validate_certs }}"
         timeout: "{{ pve_api_timeout | int }}"
       loop: "{{ pve_placements | map(attribute='node') | unique | sort }}"
