@@ -2,11 +2,14 @@
 # Copy to inventory/group_vars/all/vault.yml, fill in, then encrypt:
 #   ansible-vault encrypt inventory/group_vars/all/vault.yml
 # Never commit the plaintext file (it is gitignored either way).
+# The values below are placeholders. safe-anything:ignore secret.hardcoded-password
 vault_admin_password: "change-me"            # admin user's password (sudo and console login); SSH stays key-only
 vault_pve_api_token_id: "automation"         # the token name only, without user@realm!
+# safe-anything:ignore secret.hardcoded-password
 vault_pve_api_token_secret: "00000000-0000-0000-0000-000000000000"
 # Optional, for notifications (inventory: mail_relay_password: "{{ vault_mail_relay_password }}" and
 # fail2ban_webhook_url: "{{ vault_fail2ban_webhook_url }}"):
+# safe-anything:ignore secret.hardcoded-password
 # vault_mail_relay_password: "relay-password"
 # vault_fail2ban_webhook_url: "https://ntfy.sh/your-private-topic"
 # Optional, for disk encryption (inventory: vm_disk_encryption: true and
