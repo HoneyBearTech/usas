@@ -81,6 +81,11 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
+- The README and the quick start now `cd usas` after cloning (the repository's new name), and the README no longer
+  says the repository kept its first name. It also lists
+  `vm_extra_disks`, the RHEL family's package manager, firewall and automatic updates in the baseline, every role,
+  and the `make` targets it left out (`prepare-node`, the per-release test targets, `fuzz`, `webui-browser`,
+  `webui-vms` and the catalog checks).
 - The web UI's Proxmox page now says the playbooks refuse a blank (`null`) `pve_validate_certs`,
   a list or a mapping, instead of saying it can't tell.
 - The cluster inventory (`usas_pve`) takes an API host with dots (`pve.example.com`) and an IPv6 address in square
