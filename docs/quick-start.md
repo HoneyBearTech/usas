@@ -17,7 +17,7 @@ You need: a Linux or macOS machine with Python 3.12+ and `git`; root SSH access 
 
 ```sh
 git clone https://github.com/HoneyBearTech/usas.git
-cd ubuntu-server-auto-setup
+cd usas
 python3 -m venv .venv && . .venv/bin/activate
 make deps
 ```

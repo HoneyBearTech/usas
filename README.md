@@ -29,7 +29,7 @@
 **Linux servers on Proxmox VE, installed hands-off and hardened: from Ansible, or from a web UI in one
 container.**
 
-USAS (Unattended Server Auto-Setup; the repository keeps its first name, ubuntu-server-auto-setup) is a set of
+USAS (Unattended Server Auto-Setup; the container image keeps its first name, ubuntu-server-auto-setup) is a set of
 Ansible playbooks that install Ubuntu 22.04, 24.04 and 26.04 LTS, Debian 12 and 13, and CentOS Stream, Rocky
 Linux and AlmaLinux 9 and 10 on fresh Proxmox VE VMs with no hands on the keyboard, load your GitHub SSH keys,
 and apply a hardened baseline: UFW or firewalld, Fail2Ban, SSH hardening and automatic security updates. Every
@@ -106,14 +106,18 @@ Three playbooks, run from your own machine (the "control node") or from the cont
 3. **`playbooks/baseline.yml`** runs on the servers. It works on any existing Ubuntu 22.04, 24.04 or 26.04,
    Debian 12 or 13, CentOS Stream 9 or 10, Rocky Linux 9 or 10 or AlmaLinux 9 or 10 server, not only ones this
    project installed (UFW on Ubuntu and Debian, firewalld and SELinux on the RHEL family):
-   - `apt` full upgrade, hostname and timezone;
+   - a package upgrade (`apt` or `dnf`, `pkg_upgrade`), hostname, timezone and, optionally, your own NTP
+     servers;
    - the admin user, with its `authorized_keys` kept exactly in sync with your GitHub keys;
    - an SSH hardening drop-in: no root login, no passwords, and optionally a different port (which also
      switches off Ubuntu's socket-activated `ssh.socket` so the new port takes effect);
-   - UFW: deny incoming, rate-limited SSH, and any extra allow rules you list;
+   - UFW or firewalld: deny incoming, rate-limited SSH, and any extra allow rules you list (IPv4 or IPv6
+     sources);
    - Fail2Ban: an `sshd` jail on the systemd journal, banning through nftables, with longer bans for
      repeat offenders and an `ignoreip` list for your own networks;
-   - unattended security upgrades, and `qemu-guest-agent`;
+   - automatic security updates (unattended-upgrades, or dnf-automatic on the RHEL family), and
+     `qemu-guest-agent`;
+   - the VM's extra data disks (`vm_extra_disks`), formatted while still blank and mounted by label;
    - optional, each off until you turn it on: kernel and network `sysctl` hardening, auditd rules,
      an AppArmor check, and notifications (unattended-upgrades reports and Fail2Ban bans by mail through an
      msmtp relay, or bans to an ntfy, Gotify, Slack or Discord webhook). See
@@ -213,7 +217,7 @@ You need:
 
    ```sh
    git clone https://github.com/HoneyBearTech/usas.git
-   cd ubuntu-server-auto-setup
+   cd usas
    python3 -m venv .venv && . .venv/bin/activate
    make deps
    ```
@@ -246,12 +250,17 @@ You need:
 | `make deps` | Install the Python packages (`requirements.txt`, `requirements-dev.txt`, `requirements-webui.in`) and the Ansible collections at the exact versions `requirements.yml` pins. |
 | `make lint` | `yamllint .`, `ansible-lint` and `ruff check`. |
 | `make syntax` | Syntax-check every playbook against the example inventory. |
-| `make test` | Run the integration tests against containers and a mock Proxmox API (needs Docker; see [docs/testing.md](docs/testing.md)). |
+| `make test` | Run the integration tests against containers and a mock Proxmox API (needs Docker; `PART=installer`, `baseline` or `options` runs one part; see [docs/testing.md](docs/testing.md)). |
+| `make test-baseline`, `make test-updates`, `make test-kubernetes` | Run the baseline's, the updates playbook's or k3s' integration tests on one release (needs Docker; `OS=debian-12`, `rocky-9`, ... picks it). |
+| `make fuzz` | Run the Atheris fuzz targets (Linux x86-64; needs `requirements-fuzz.txt`). |
 | `make app` | Install the web UI app's npm packages and build it (needs Node 24). |
 | `make webui-test` | Run the web UI's unit tests with coverage: the server's (pytest) and the app's (TypeScript check, Vitest). |
-| `make image`, `make smoke` | Build the container image; build it and smoke-test it against the mock Proxmox API. |
+| `make webui-browser` | Run the web UI in Chromium: keyboard, focus, live regions and axe-core accessibility checks (after `make app`). |
+| `make image`, `make smoke`, `make webui-vms` | Build the container image; build it and smoke-test it against the mock Proxmox API; build it and test the VMs page's runs against a systemd container. |
+| `make catalog-check`, `make k3s-catalog-check` | Check every image the OS catalog pins, or every pin in the k3s catalog, against upstream again, and list newer releases (`make catalog` and `make k3s-catalog` pin them). |
 | `make ui` | Build the app, then run the web UI from the checkout on <http://localhost:8080>, with its data in `.webui-data/`. |
 | `make site` | Build the installer, provision missing VMs, apply the baseline. |
+| `make prepare-node` | Optional, once, as root: set up `pve_ssh_user` on the Proxmox nodes so later runs need no root ([docs/installing.md](docs/installing.md#6-optional-a-node-user-other-than-root)). |
 | `make build-installer` | Download and remaster the Ubuntu ISO on the Proxmox nodes the servers use. |
 | `make provision` | Create and auto-install the VMs that don't exist yet. |
 | `make baseline` | Apply the baseline to the servers. |
@@ -260,7 +269,6 @@ You need:
 | `make updates` | Install the package updates, with health checks; reboots only with `updates_reboot: if_required` ([docs/updates.md](docs/updates.md)). |
 | `make kubernetes` | Build the k3s clusters of the `k8s_<cluster>_servers` and `_agents` groups, after the baseline ([docs/kubernetes.md](docs/kubernetes.md)). |
 | `make kubernetes-upgrade` | Move each cluster to its `k8s_version`, one node at a time, servers first, each drained and uncordoned. |
-| `make test-updates` | Run the updates playbook's integration tests (needs Docker; `OS=debian-12` or `OS=ubuntu-24.04` picks the release). |
 
 Two variables apply to every target: `LIMIT=<host or group>` narrows the run (`--limit`), and
 `ARGS="..."` passes anything else to `ansible-playbook`, for example `ARGS="--ask-vault-pass"`,
@@ -274,8 +282,9 @@ Everything is configured through the inventory (`inventory/hosts.yml`, copied fr
 (`inventory/group_vars/all/vault.yml`, copied from [`inventory/vault.example.yml`](inventory/vault.example.yml)).
 The variables you are most likely to set are below. [docs/interfaces.md](docs/interfaces.md) describes them
 in more detail, and every role lists all of its variables, with defaults and comments, in
-`roles/<role>/defaults/main.yml` (`installer_iso`, `os_catalog`, `proxmox_vm`, `common`, `firewall`,
-`ssh_hardening`, `fail2ban`, `hardening`).
+`roles/<role>/defaults/main.yml` (`installer_iso`, `os_catalog`, `proxmox_vm`, `proxmox_node_user`,
+`common`, `firewall`, `ssh_hardening`, `fail2ban`, `hardening`, `data_disks`, `updates`, `k3s`,
+`kubernetes_node`).
 
 **Secrets (Vault)**
 
@@ -327,6 +336,7 @@ still read until 1.0)
 | `pve_bridge`, `pve_vlan` | `vmbr0`, `""` | The network bridge and an optional VLAN tag. |
 | `vm_extra_nics` | `[]` | More network cards, each with a bridge, VLAN, and a static address, DHCP or none ([docs/interfaces.md](docs/interfaces.md#networks)). |
 | `vm_cores`, `vm_memory_mb`, `vm_disk_gb` | `2`, `2048`, `32` | The VM's size. |
+| `vm_extra_disks` | `[]` | Extra data disks, each `{size_gb, label, mount}` with an optional `storage` and `fs` (`ext4` or `xfs`); added empty after the install, then formatted and mounted by the baseline ([docs/interfaces.md](docs/interfaces.md#disks-and-placement)). |
 | `vm_secure_boot` | `true` | Secure Boot: Microsoft's keys are pre-enrolled in the EFI disk, so the VM boots only signed code. `false` opts a new VM out. |
 | `vm_disk_encryption` | `false` | Encrypt the root disk (LUKS2; Ubuntu 26.04 or newer, from the Ubuntu installer) and unlock it at boot with a vTPM, the passphrase (`vm_disk_passphrase: "{{ vault_disk_passphrase }}"`) kept as the recovery key. Read [what it protects](docs/security.md#secure-boot-and-disk-encryption) first. |
 | `net_prefix`, `net_gateway` | `24`, (required for `static`) | The network prefix length and the default gateway. |
