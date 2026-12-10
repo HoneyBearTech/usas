@@ -49,6 +49,7 @@ K8S_TOKEN_NAME = re.compile(r"^vault_k8s_(agent_)?token_[a-z][a-z0-9_]{0,30}\Z")
 CLUSTER_GROUP = re.compile(r"^k8s_([a-z][a-z0-9-]{0,30})\Z")
 MEMBER_GROUPS = {"servers": "server", "agents": "agent"}
 # Secrets a server may go without: the inventory refers to them only once they are saved.
+# safe-anything:ignore secret.hardcoded-password (the Vault variables' names, not their values)
 OPTIONAL_SECRETS = {"mail_relay_password": "vault_mail_relay_password",
                     "fail2ban_webhook_url": "vault_fail2ban_webhook_url",
                     "vm_disk_passphrase": "vault_disk_passphrase"}
@@ -316,6 +317,7 @@ def dump_yaml(data: Any) -> str:
 
 
 def load_yaml(text: str) -> Any:
+    # safe-anything:ignore code.unsafe-deserialization (_Loader is a SafeLoader subclass)
     return yaml.load(text, Loader=_Loader)  # noqa: S506 (a SafeLoader subclass)
 
 

@@ -131,6 +131,7 @@ GITHUB_USER = r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\Z"
 API_HOST = r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z|^\[[0-9A-Fa-f:.]+\]\Z"
 API_USER = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z"
 TOKEN_ID = r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z"  # noqa: S105 (a format, not a secret)
+# safe-anything:ignore secret.hardcoded-password (a format, not a secret)
 TOKEN_SECRET = r"^[A-Za-z0-9-]{1,128}\Z"  # noqa: S105 (a format, not a secret)
 STORAGE_ID = r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z"
 TIMEZONE = r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}\Z"

@@ -387,7 +387,8 @@ Proxmox node as root after that one setup run, and nothing they do there runs as
   The container image is scanned for fixable high and critical vulnerabilities and smoke-tested before it
   is pushed, and is signed with cosign, with an SBOM and SLSA provenance attached.
 - Every change is linted (yamllint, ansible-lint `production` profile), syntax-checked and scanned for
-  secrets (gitleaks over the full history) before it can merge; workflows run with read-only tokens and
+  secrets (gitleaks over the full history) before it can merge, and safe-anything scans the whole repository
+  (secrets, code, workflows, configuration, dependencies) and fails on high or critical findings; workflows run with read-only tokens and
   pinned actions. The only CI secret, the Docker Hub token that publishes the image, is available only to
   release runs for a `v*` tag (the `release` environment).
 

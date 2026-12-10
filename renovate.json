@@ -85,6 +85,19 @@
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The safe-anything release the workflow's action downloads (its version input), kept with the action's own pin",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/safe-anything\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "version: (?<currentValue>v[0-9.]+) # renovate: safe-anything"
+      ],
+      "depNameTemplate": "erkamyaman/safe-anything",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
@@ -111,6 +124,13 @@
         "/^github\\/codeql-action(\\/|$)/"
       ],
       "groupName": "codeql-action"
+    },
+    {
+      "description": "safe-anything's action and the release its version input downloads must move together: one pull request for both",
+      "matchPackageNames": [
+        "erkamyaman/safe-anything"
+      ],
+      "groupName": "safe-anything"
     },
     {
       "description": "The web UI's development tools: one pull request for their minor and patch updates",

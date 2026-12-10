@@ -45,6 +45,12 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Security
 
+- **safe-anything scans the repository on every change** (`.github/workflows/safe-anything.yml`): secrets,
+  weaknesses in the code, workflows and configuration, and known-vulnerable dependencies in the lock files, on
+  every pull request, every push to `main` and weekly. A finding of high severity or above fails the check; every
+  finding goes to code scanning. The scanner runs with a read-only token, and a separate job uploads its results. Its first scan's six
+  findings were false positives (placeholders in `inventory/vault.example.yml`, a format pattern, Vault variable
+  names, a safe YAML loader); each is silenced on its own line, for that rule only.
 - **The Proxmox API token is no longer sent on a redirect.** The cluster inventory (`usas_pve`) and the playbooks'
   own API calls (`ansible.builtin.uri`) followed a redirect of a read with the token still in its header, to any
   host or port, or to plain HTTP. Proxmox doesn't redirect its API; a proxy in front of it, a wrong address or
