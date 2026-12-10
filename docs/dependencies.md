@@ -36,6 +36,7 @@ copied into the repository ("vendored").
 | Container image bases (`node:24-slim` for the app's build stage, `python:3.14-slim`) and the Debian packages (`openssh-client`, `tzdata`) | `Dockerfile` | image digests; Debian packages at the security archive's current version | `docker build`, release workflow |
 | Ansible collections (`community.proxmox`, `community.general`, `ansible.posix`) | `requirements.yml` | exact versions, the ones CI tests | `ansible-galaxy collection install -r requirements.yml --upgrade` (`make deps`) |
 | CI actions | `.github/workflows/*.yml` | full commit SHAs | GitHub Actions |
+| The safe-anything binary that its action downloads | `.github/workflows/safe-anything.yml` (`version`) | an exact release, the same as the action's; the action checks the download against the release's `SHA256SUMS` | GitHub Actions |
 | Python packages in CI (all of the above, resolved) | `requirements-ci.txt`, compiled from `requirements-ci.in` | exact versions with SHA-256 hashes (`pip install --require-hashes`) | CI and `make test` |
 | CI container images (gitleaks, actionlint, hadolint, Trivy) | `.github/workflows/checks.yml`, `release.yml` | image digests (`@sha256:…`) | Docker |
 | Fuzzing engine (atheris) | `requirements-fuzz.in`, pinned in `requirements-fuzz.txt` | exact version with SHA-256 hashes | the fuzzing workflow and `make fuzz` |
@@ -102,6 +103,7 @@ npm and the development tools stay in the image's build stage.
   | `webui/frontend/package.json` and its lock file | npm | `react`, `react-dom` and their type packages move together; the development tools' minor and patch updates come as one pull request; `@types/node` majors are left to the maintainer |
   | `.github/workflows/*.yml` | GitHub Actions | Minor and patch updates of the actions grouped; the three `github/codeql-action` actions always move together; `python-version` and `node-version` of the jobs follow the same limits as the images |
   | The digest-pinned images in `docker run` commands in `checks.yml` and `release.yml` (actionlint, hadolint, osv-scanner, Trivy, gitleaks) | regex custom manager | Tag and digest move together; a digest update on its own waits for the maintainer |
+  | The safe-anything release in `safe-anything.yml` (`version: … # renovate: safe-anything`) | regex custom manager (GitHub releases) | Moves in one pull request with the action's own pin, so the action and the binary it downloads stay the same release |
   | `Dockerfile`, `tests/images/pve-node/Dockerfile`, `tests/images/ubuntu-target/Dockerfile` | Dockerfile | Python stays below 3.15 (ansible-core 2.20 supports 3.12 to 3.14), Node.js on long-term-support releases (even numbers); the test target image's stages keep their release and only their digests move |
   | `requirements.yml` | Ansible Galaxy | Proposes each new collection version as its own pull request that moves the exact pin; the pull request runs the full tests, and a minor or patch release then merges by itself (a major waits for the maintainer) |
 

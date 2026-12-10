@@ -271,6 +271,9 @@ this kind:
   includes its security-relevant rules), a syntax check of every playbook, actionlint, ruff (with its
   bandit security rules) for the web UI's server, TypeScript's strict check for its app, hadolint for the
   Dockerfile, and CodeQL for the workflows, the Python code and the app's TypeScript. Any finding fails the check (`.github/workflows/checks.yml`, `.github/workflows/codeql.yml`).
+  safe-anything scans the whole repository (secrets, code, workflows, configuration and the lock files'
+  dependencies against OSV.dev); a finding of high severity or above fails the check, and every finding goes to
+  code scanning (`.github/workflows/safe-anything.yml`).
 - **Web UI tests on every pull request**: unit tests (at least 80% statement coverage) of sign-in,
   passkeys (registration, sign-in and every refusal: another origin or RP ID, a replayed or expired
   challenge, a counter going back, no user verification) with a software authenticator, sessions, the CSRF
