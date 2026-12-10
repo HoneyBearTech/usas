@@ -4,6 +4,22 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-07: the web UI says the playbooks refuse a blank certificate setting
+
+Job `webui-null-validate-certs`, [#262](https://github.com/HoneyBearTech/usas/pull/262).
+
+**Decision:** for `pve_validate_certs`, the web UI's reading of a value that isn't true/false, text or a number (a
+blank value, a list, a mapping) is "the playbooks refuse this value" instead of "the web UI can't tell". Checked on
+ansible-core 2.20.10: `check_type_bool` refuses `None`, lists and mappings, and the option's default is `true`, so a
+blank value isn't skipped. A list or mapping is refused even when it holds a template, since whatever the template
+gives, the result is still a list or a mapping.
+
+**Not changed:** the web UI's own Proxmox calls (they check unless the value is `false` itself, #255) and its
+checks, which act only on a value read as certainly on or off.
+
+**Reviews:** the code audit found that a list or mapping holding a template still read as "depends on the template";
+fixed on the branch. Both security reviews CLEAR. A small job: no separate research, test or plan-check steps.
+
 ## 2026-12-07: the Proxmox API token is never sent on a redirect
 
 Job `pve-no-redirect`, [#261](https://github.com/HoneyBearTech/usas/pull/261).

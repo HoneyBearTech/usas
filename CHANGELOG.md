@@ -75,6 +75,8 @@ steps when upgrading (for example a renamed variable); those are listed under "U
 
 ### Fixed
 
+- The web UI's Proxmox page now says the playbooks refuse a blank (`null`) `pve_validate_certs`,
+  a list or a mapping, instead of saying it can't tell.
 - The cluster inventory (`usas_pve`) takes an API host with dots (`pve.example.com`) and an IPv6 address in square
   brackets (`[fd00::1]`, quoted in YAML), in its file's `api_host` or the inventory's `pve_api_host`; before, it
   refused both. A value it refuses stops it before it calls Proxmox, and the message now names the setting and the
