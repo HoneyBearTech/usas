@@ -20,7 +20,7 @@ FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac3
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS debian-13
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS debian-12
 FROM quay.io/centos/centos:stream10@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01 AS centos-stream-10
-FROM quay.io/centos/centos:stream9@sha256:712c1f756bf584e0cdb32c8455040904dee860b4b06167aa6c8bebabd34a7b39 AS centos-stream-9
+FROM quay.io/centos/centos:stream9@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9 AS centos-stream-9
 FROM rockylinux/rockylinux:10@sha256:d24beedc58f79b9e0e9289fedaa4fcbcbe692b1438883a86f177fd7c51053ca8 AS rocky-10
 FROM rockylinux/rockylinux:9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4 AS rocky-9
 FROM almalinux:10@sha256:ccf217024b3d5e268cc208d1edb384a1edee6359370cf6ea1ecbc42254e57375 AS alma-10
