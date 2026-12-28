@@ -7,7 +7,7 @@
 # Node, npm or node_modules. npm ci installs exactly the lock file's versions and checks each package's
 # integrity hash; no dependency runs an install script (.npmrc). The files don't depend on the platform, so this
 # stage runs on the build machine's own platform, also for a multi-arch build.
-FROM --platform=$BUILDPLATFORM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS frontend
+FROM --platform=$BUILDPLATFORM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
 WORKDIR /build/webui/frontend
 COPY webui/frontend/package.json webui/frontend/package-lock.json webui/frontend/.npmrc ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
