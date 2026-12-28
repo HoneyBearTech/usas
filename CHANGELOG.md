@@ -55,6 +55,9 @@ steps when upgrading (for example a renamed variable); those are listed under "U
   own API calls (`ansible.builtin.uri`) followed a redirect of a read with the token still in its header, to any
   host or port, or to plain HTTP. Proxmox doesn't redirect its API; a proxy in front of it, a wrong address or
   someone in the middle (with certificate checks off) could. Neither follows a redirect now.
+- **Lint tools:** wcmatch, which ansible-lint uses, moves to 13.0, which fixes GHSA-5fhc-4v76-7q52 (slow matching
+  of untrusted paths against patterns with several `**`). Development and CI only; nothing on a managed server
+  uses it.
 
 ### Changed
 

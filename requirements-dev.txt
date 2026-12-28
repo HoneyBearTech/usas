@@ -5,6 +5,6 @@ ruff>=0.17.5
 black>=26.10.1  # through ansible-lint; 26.10.1 fixes GHSA-cg8m-r9f2-5wm2
 pytest>=9.2.0  # 9.0.3 fixes CVE-2025-71176 (tmpdir handling)
 pygments>=2.20  # through pytest; 2.20.0 fixes PYSEC-2026-2987, 2.15.1 fixes PYSEC-2023-117
-wcmatch>=11.2  # through ansible-lint; 11.2 fixes GHSA-53pm-wgxf-c6qf
+wcmatch>=13.0  # through ansible-lint; 13.0 fixes GHSA-5fhc-4v76-7q52
 pytest-cov>=7.0
 httpx2>=2.16.2

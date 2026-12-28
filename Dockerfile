@@ -7,7 +7,7 @@
 # Node, npm or node_modules. npm ci installs exactly the lock file's versions and checks each package's
 # integrity hash; no dependency runs an install script (.npmrc). The files don't depend on the platform, so this
 # stage runs on the build machine's own platform, also for a multi-arch build.
-FROM --platform=$BUILDPLATFORM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS frontend
+FROM --platform=$BUILDPLATFORM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
 WORKDIR /build/webui/frontend
 COPY webui/frontend/package.json webui/frontend/package-lock.json webui/frontend/.npmrc ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -21,7 +21,7 @@ RUN npm run build \
  && cp node_modules/@fontsource/atkinson-hyperlegible-next/LICENSE /build/licenses/atkinson-hyperlegible-next.txt \
  && cp node_modules/@fontsource/atkinson-hyperlegible-mono/LICENSE /build/licenses/atkinson-hyperlegible-mono.txt
 
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS build
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /build
 COPY requirements.txt requirements-webui.in requirements-webui.txt requirements.yml ./
@@ -38,7 +38,7 @@ RUN scripts/retry.sh /opt/venv/bin/ansible-galaxy collection install -r requirem
 # pip vendors, which scanners rightly report when they fall behind).
 RUN /opt/venv/bin/python -m pip uninstall --yes pip
 
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS runtime
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime
 # Security fixes published since the pinned base image. A release passes its run ID, so a build cache
 # can't reuse an older upgrade layer.
 ARG SECURITY_UPDATES=

@@ -4,6 +4,28 @@ Why things in ubuntu-server-auto-setup are the way they are: each entry gives th
 considered and not done, and review findings that were declined, with why. Newest first. What shipped when is in the
 [pass map](pass-map.md).
 
+## 2026-12-28: Renovate's waiting updates in one pull request, with the wcmatch floor
+
+Job `usas-dependency-stack`, [#281](https://github.com/HoneyBearTech/usas/pull/281).
+
+**Decision:** take #274-#280 together on one branch with the security floor `wcmatch>=13.0`, and regenerate
+`requirements-ci.txt` and `requirements-webui.txt` once, with `--upgrade-package wcmatch==13.0 --upgrade-package
+annotated-doc==0.0.7`, instead of merging Renovate's pull requests one by one.
+
+**Why:** every one of them failed the `Vulnerability scan (OSV)` check on the same advisory (GHSA-5fhc-4v76-7q52,
+wcmatch 11.2, moderate), and #274 and #280 both rewrite `requirements-ci.txt`, so merging one would have left the
+other to conflict. wcmatch is pinned to 13.0, the version #274 proposed; 13.0.2 came out on 2026-12-19 and is left
+to Renovate.
+
+**Not done:** the app image build, the smoke test and the integration tests here (they need Ansible Galaxy, which
+answered 503 during the work); they run in CI on the pull request. The frontend's tests time out at random on a
+heavily loaded machine (5-second limit), on `main` too; no test setting changed.
+
+**Reviews:** QA passed (both lock files reproduced byte for byte; each file compared with its Renovate pull
+request). Both security reviews CLEAR; the security scan found nothing. Code audit approved. Fixed in the
+description: the base images keep their tags but move a patch release (Node 24.23.0 → 24.24.0, Python 3.14.10 →
+3.14.11), which the plan had called "the same versions".
+
 ## 2026-12-07: the web UI says the playbooks refuse a blank certificate setting
 
 Job `webui-null-validate-certs`, [#262](https://github.com/HoneyBearTech/usas/pull/262).
